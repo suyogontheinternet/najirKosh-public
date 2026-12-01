@@ -1,0 +1,658 @@
+"""najirKosh - local web app.  Run:  python app.py   then open http://127.0.0.1:5000"""
+import json
+import os
+import re
+import shlex
+
+from flask import Flask, abort, jsonify, request, send_from_directory
+
+from nkp import db
+# nkp.extract pulls in BeautifulSoup (slow to import); load it only when first needed so the server starts sooner
+def norm(s):
+    from nkp.extract import norm as _norm
+    return _norm(s)
+
+
+def name_from_party(s):
+    from nkp.extract import name_from_party as _f
+    return _f(s)
+
+
+class _LazySyn:
+    def items(self):
+        from nkp.extract import SYN
+        return SYN.items()
+
+    def __contains__(self, k):
+        from nkp.extract import SYN
+        return k in SYN
+
+    def __getitem__(self, k):
+        from nkp.extract import SYN
+        return SYN[k]
+
+
+SYN = _LazySyn()
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+app = Flask(__name__, static_folder=os.path.join(HERE, "static"), static_url_path="/static")
+
+
+
+def _load_pro():
+    """The optional add-on package in pro/ (not part of the public build). NKP_EDITION=free runs without it."""
+    import importlib
+    import importlib.util
+    if os.environ.get("NKP_EDITION") == "free" or importlib.util.find_spec("pro") is None:
+        return None
+    return importlib.import_module("pro")
+
+
+PRO = _load_pro()
+
+JSON_FIELDS = ["case_numbers", "judges", "parties", "categories", "principles", "principle_tags", "acts",
+               "provisions", "cited", "institutions"]
+
+
+def pad_bs(d):
+    m = re.match(r"(\d{4})\D(\d{1,2})\D(\d{1,2})", d or "")
+    return "%s/%02d/%02d" % (m.group(1), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def row_to_case(r, full=False, written=True):
+    """written: show the page's own wording (False for code that goes on to work with the cleaned text)."""
+    c = dict(r)
+    for f in JSON_FIELDS:
+        c[f] = json.loads(c[f]) if c.get(f) else []
+    c.pop("search_blob", None)
+    c.pop("subject_norm", None)
+    c["flags"] = json.loads(c.pop("record_flags", None) or "{}")
+    if not full:
+        c.pop("full_text", None)
+    from nkp import tags as _tags, constitution as _const
+    # which constitution a bare "संविधान" / "नेपालको संविधान" means (read from this judgement's text)
+    _cres = _const.case_result(r["full_text"], c.get("decision_date_ad"), c.get("case_numbers"))
+    c["acts"], c["provisions"], c["const_notes"] = _const.resolve_laws(
+        c["id"], c.get("acts") or [], c.get("provisions") or [], c.get("decision_date_ad"), res=_cres)
+    c["acts"], c["provisions"] = _tags.clean_laws(c.get("acts") or [], c.get("provisions") or [])
+    c["judges"] = _tags.clean_judges(c.get("judges") or [])
+    c["institutions"] = _tags.clean_institutions(c.get("institutions") or [])
+    c["principle_tags"] = _tags.clean_principle_tags(c.get("principle_tags") or [], _tags.principles_text(c.get("principles")))
+    c["decision_date_bs"] = pad_bs(c.get("decision_date_bs"))
+    c["url"] = "https://nkp.gov.np/full_detail/%d" % c["id"]
+    parties = c.get("parties") or []
+    if parties:
+        a = name_from_party(parties[0]["name"])
+        b = name_from_party(parties[1]["name"]) if len(parties) > 1 else ""
+        c["short_parties"] = a + (" v. " + b if b else "")
+    else:
+        c["short_parties"] = ""
+    from nkp import ratio
+    pd, psrc = ratio.parties_detail({"full_text": r["full_text"], "parties": parties}, short_party)
+    from nkp import partyid
+    filed = {partyid.key(i["name"]): i["name"] for i in c.get("institutions") or []}
+    for p in pd:
+        if p.get("inst"):      # link only under the filed spelling, else the page it opens is empty
+            p["inst"] = filed.get(partyid.key(p["inst"]))
+    from nkp import verbatim
+    pg = verbatim.page(c["id"], r["full_text"]) if written else None
+    if pg:
+        written_parties(pg, pd)
+    c["party_line"] = party_line(pd)
+    c["short_parties"] = c["party_line"] or c["short_parties"]
+    rt = ratio.ratio_for(c["id"])
+    c["key_principle"] = ratio.clean_line(rt["primary"]["text"]) if rt["primary"] else ""
+    c["ratio_source"] = rt["source"]
+    if pg and c["key_principle"]:
+        c["key_principle"], ok = pg.block(c["key_principle"])
+        if not ok:
+            c["kp_unmatched"] = True
+    from nkp import tags
+    c["about"] = tags.tags_if_ready(c["id"])
+    if full:
+        c["parties_detail"], c["parties_source"] = pd, psrc
+        c["ratio"] = rt
+        from nkp import textmarks
+        lines = (c.get("full_text") or "").split("\n")
+        c["marks"] = {
+            "cites": textmarks.citation_spans(lines),
+            "laws": textmarks.law_spans(lines, c.get("acts") or [], c.get("provisions") or [],
+                                        _const.line_spans({**c, "full_text": r["full_text"]})),
+            "quoted": textmarks.quoted_lines(lines, ratio.windows_for(c.get("decision_no"))),
+        }
+    if pg:
+        if full:
+            show_as_written(c, pg, rt)
+        else:
+            c["subject"] = pg.title_parts()[1] or c["subject"]
+        labelled(c)
+    elif written:
+        c["not_verbatim"] = True
+    return c
+
+
+# ---- compact summaries for the hover cards (computed here; the database is not changed)
+PERSON_TAIL = re.compile(r"^(?:.*\s[बव]स्ने\s+|.*\sरहेक[ोा]\s+|.*\sथुनामा\s+(?:रहेक[ोा]\s+)?)")
+LEAD_JUNK = re.compile(r"^(?:(?:रहेक[ोाी]|घर\s*भ[ैइई]|जाहेरीले|प्रतिवेदनले|निर्णयले|पत्र|वादी|प्रतिवादी|श्री|वर्ष\s*\d+\s*(?:को|की)?|को|की|का)\s+)+")
+
+
+ADDRESSY = re.compile(r"म\.\s*न\.\s*पा|का\.\s*जि|जि\.|जिल्ला|वडा|गा\.?\s*वि\.?\s*स|गाउँ\s*विकास|नगरपालिका|गाउँपालिका|न\.\s*पा|अञ्चल|स्थित|हाल|साबिक|प्रदेश|टोल|मार्ग|घर\s*भई")
+
+
+def short_party(name, inst=None):
+    """The party's own name, without addresses or family descriptions.
+    '…बस्ने वर्ष 21 को राजेन्द्रबहादुर शाही' -> 'राजेन्द्रबहादुर शाही'; '…को जाहेरीले नेपाल सरकार' -> 'नेपाल सरकार';
+    an organisation party -> its name (from the institution extractor when it found one)."""
+    s = norm(name or "").replace("समेत", " समेत")
+    s = re.sub(r"।(?=\S)", ".", s)                         # "प्रा।लि", "नं।31" written with a danda
+    plus = " समेत" if re.search(r"समेत\s*$", s) else ""
+    if re.search(r"नेपाल\s*सरकार\s*$", s):
+        return "नेपाल सरकार"
+    if inst:
+        return inst + plus
+    if s.startswith("नेपाल सरकार,"):          # "नेपाल सरकार, गृह मन्त्रालय…" -> the ministry
+        s = s.split(",", 2)[1]
+    s = re.sub(r"\s*को\s+हकमा.*$", "", s)                  # "X को हकमा (on behalf of) …" -> X
+    # "<organisation>को तर्फबाट <person>": the person who signed for it is the named party
+    s = re.sub(r"^.*(?:को|का|की)\s*तर्फ[बव]ाट\s+(?:(?:अख्तियार|अधिकार)\s*प्राप्त\s+)?(?=\S)", "", s)
+    s = PERSON_TAIL.sub("", s)
+    s = re.sub(r"^.*(?:छोरा|छोरी|श्रीमती|श्रीमान्|नाति|नातिनी|बुहारी|पत्नी)[,\s]+", "", s)
+    s = re.sub(r"^.*वर्ष\s*\d+\s*(?:को|की|का)\s+", "", s)
+    s = re.split(r"\s*(?:का|को)\s+(?:अध्यक्ष|प्र[बव]न्ध|सञ्चालक|अख्तियार|प्रमुख|महाप्र[बव]न्धक|कार्यकारी)", s)[0]
+    s = re.sub(r"(?:का|को)\s+(?:अध्यक्ष|प्र[बव]न्ध|सञ्चालक|अख्तियार|प्रमुख|महाप्र[बव]न्धक|कार्यकारी|सचिव).*$", "", s)
+    s = LEAD_JUNK.sub("", s).strip(" ,।")
+    if ADDRESSY.search(s):
+        # still an address: the name is usually the last comma unit that isn't one
+        units = [u.strip() for u in re.split(r",\s*", s) if u.strip()]
+        names = [u for u in units if not ADDRESSY.search(u) and not re.search(r"\d", u)]
+        s = names[-1] if names else units[-1]
+        s = re.sub(r"^.*\s(?:[बव]स्ने|रहेक[ोा]|भई)\s+", "", s)
+    s = re.sub(r"\s+समेत$", "", s).strip() + plus
+    return s
+
+
+def written_parties(pg, pd):
+    """Party names and descriptions in the page's own words. A heading that can't be matched shows the whole
+    description as written instead of the app's shortened form."""
+    for p in pd:
+        raw = pg.exact(p.get("detail") or p["name"], head=True) or pg.exact(p.get("detail") or p["name"])
+        name = pg.exact(p["name"], head=True) or pg.exact(p["name"])
+        if name is None:
+            name = raw if raw is not None else p["name"]
+            if raw is None:
+                p["unverified"] = True
+        if raw is None and p.get("detail"):
+            p["unverified"] = True
+        raw = raw if raw is not None else p.get("detail", "")
+        p["name"], p["detail"] = name, raw if raw != name else ""
+        if p.get("maybe"):
+            p["maybe"] = pg.exact(p["maybe"]) or p["maybe"]
+        for k in ("role", "appeal", "orig"):
+            if p.get(k):
+                p[k] = pg.exact(p[k], head=True) or p[k]
+    return pd
+
+
+def labelled(c):
+    """Judge, act and institution names as lists show them: the wording nkp.gov.np uses most for each.
+    (The standard spellings stay in the database, where search uses them.)"""
+    lab = payload.labels()
+    if not lab:
+        return c
+    J, A, I = lab["judge"], lab["act"], lab["inst"]
+    c["judges"] = [J.get(x, x) for x in c.get("judges") or []]
+    c["acts"] = list(dict.fromkeys(A.get(x, x) for x in c.get("acts") or []))
+    provs = []
+    for p in c.get("provisions") or []:
+        a, sep, sec = p.partition(" — ")
+        provs.append(A.get(a, a) + sep + sec if sep else p)
+    c["provisions"] = list(dict.fromkeys(provs))
+    c["institutions"] = [dict(i, name=I.get(i["name"], i["name"])) for i in c.get("institutions") or []]
+    for key in ("const_notes", "const_inf"):
+        if c.get(key):
+            c[key] = {A.get(k, k): v for k, v in c[key].items()}
+    return c
+
+
+def show_as_written(c, pg, rt):
+    """Turn a full case record (built from the cleaned text) into the page's own wording."""
+    subject = pg.title_parts()[1]
+    c["subject"] = subject or c["subject"]
+    if c.get("bench"):
+        c["bench"] = pg.exact(c["bench"], head=True) or c["bench"]
+    c["case_numbers"] = [pg.exact(x, head=True) or x for x in c.get("case_numbers") or []]
+    lab = payload.labels() or {"judge": {}, "act": {}, "inst": {}}
+    # how this judgement itself words each name; None = not found in these words (the app's standard name)
+    c["written"] = {}
+    for kind, std in (("judge", c.get("judges") or []), ("act", c.get("acts") or []),
+                      ("inst", [i["name"] for i in c.get("institutions") or []])):
+        for name in std:
+            w = pg.judge(name) if kind == "judge" else pg.act(name) if kind == "act" else pg.exact(name)
+            c["written"][lab[kind].get(name, name)] = w.strip(" ,।") if w else None
+    prins, unmatched = [], []
+    for p in c.get("principles") or []:
+        text, ok = pg.block(p.get("text") or "")
+        prins.append(dict(p, text=text, unmatched=not ok))
+    c["principles"] = prins
+    items = []
+    for p in rt.get("principles") or []:
+        text, ok = pg.block(p["text"])
+        items.append(dict(p, text=text, unmatched=not ok))
+    prim = rt.get("primary")
+    if prim:
+        text, ok = pg.block(prim["text"])
+        prim = dict(prim, text=text, unmatched=not ok)
+    c["ratio"] = dict(rt, principles=items, primary=prim)
+    if c.get("full_text") is not None and pg.aligned:
+        marks = c.get("marks")
+        if marks:
+            for kind in ("cites", "laws"):
+                marks[kind] = [pg.spans(m["line"], [m])[0] for m in marks[kind]]
+                if kind == "laws":
+                    for m in marks[kind]:
+                        a, sep, sec = m["name"].partition(" — ")
+                        m["name"] = lab["act"].get(a, a) + sep + sec
+        c["full_text"] = "\n".join(pg.lines)
+    else:
+        c["not_verbatim"] = True
+
+
+def party_line(parties):
+    """'X वि. Y': the first appellant/petitioner-side party against the first respondent-side party.
+    Accepts the side-aware list from ratio.parties_detail, or the raw extracted list."""
+    if not parties:
+        return ""
+    if "side" in parties[0]:
+        a = next((p for p in parties if p["side"] == "petitioner"), None)
+        b = next((p for p in parties if p["side"] == "respondent" and (not a or p.get("pid", p["name"]) != a.get("pid", a["name"]))), None)
+        return " वि. ".join(x["name"] + (" (not matched to the page)" if x.get("unverified") else "") for x in (a, b) if x)
+    first = parties[0]
+    other = next((p for p in parties[1:] if p["role"].split("/")[0].strip() != first["role"].split("/")[0].strip()), None)
+    a = short_party(first["name"])
+    b = short_party(other["name"]) if other else ""
+    return a + (" वि. " + b if b else "")
+
+
+GARBLED = re.compile(r"ाा|िि|ेे|््|ैै|ंं")
+LEAKED = re.compile(r"बस्ने|वडा\s*नं|पुनरावेदक\s*/|प्रत्यर्थी\s*/|विपक्षी\s*[:：]|निवेदक\s*[:：]|जाहेरीले")
+
+
+def clean_sentence(t, limit=150):
+    t = re.sub(r"\s+", " ", t).strip()
+    first = re.split(r"(?<=।)\s", t)[0]
+    if len(first) <= limit:
+        return first
+    cut = first[:limit].rsplit(" ", 1)[0].rstrip(" ,;:")
+    return cut + "…"
+
+
+def key_principle(principles):
+    for p in principles:
+        t = p.get("text") or ""
+        words = t.split()
+        if len(t) < 30 or GARBLED.search(t) or LEAKED.search(t[:200]):
+            continue
+        # Preeti-garbled runs: many long words with no vowel signs
+        bare = [w for w in words if len(w) > 6 and not re.search("[ा-ौॢॣ]", w)]
+        if len(bare) > 2:
+            continue
+        return clean_sentence(t)
+    return ""
+
+
+@app.route("/")
+def index():
+    """index.html with app.js / style.css stamped by their file times, so a browser never pairs a new page
+    with an old cached script after an update (static files are cached for 5 minutes)."""
+    import re as _re
+    from flask import Response
+    with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    if PRO:
+        html = PRO.add_to_page(html)
+    def stamp(m):
+        try:
+            v = int(os.path.getmtime(os.path.join(app.static_folder, m.group(2))))
+        except OSError:
+            return m.group(0)
+        return f"{m.group(1)}?v={v}"
+    html = _re.sub(r'(/static/(app\.js|style\.css))(\?v=[^"]*)?', stamp, html)
+    resp = Response(html, mimetype="text/html")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+HELPERS = None
+
+
+def helpers():
+    return (pad_bs, party_line, key_principle, short_party)
+
+
+@app.route("/api/cases")
+def cases():
+    """Lean index of all cases, pre-gzipped and cached on disk (no full texts or headnotes)."""
+    from flask import Response
+    from nkp import payload
+    st = payload.ensure(helpers())
+    resp = Response(st["cases_gz"], mimetype="application/json")
+    resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@app.route("/api/bootstrap")
+def bootstrap():
+    """Only what the first screen shows: counts, starter topics, top precedents and the small graph."""
+    from flask import Response
+    from nkp import payload
+    return Response(payload.ensure(helpers())["boot"], mimetype="application/json")
+
+
+@app.route("/api/suggest")
+def suggest_api():
+    from nkp import payload
+    q = strip_titles(norm(request.args.get("q", "")).strip())
+    return jsonify(payload.suggest(helpers(), q) if len(q) >= 2 else {"entities": [], "cases": []})
+
+
+@app.after_request
+def compress(resp):
+    """gzip text responses; short cache for static files."""
+    import gzip as _gz
+    if request.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "public, max-age=300"
+    if (resp.status_code == 200 and "gzip" in request.headers.get("Accept-Encoding", "")
+            and not resp.headers.get("Content-Encoding")
+            and (resp.mimetype or "").split("/")[-1] in ("json", "javascript", "css", "html")):
+        resp.direct_passthrough = False
+        data = resp.get_data()
+        if len(data) > 1024:
+            resp.set_data(_gz.compress(data, 6))
+            resp.headers["Content-Encoding"] = "gzip"
+            resp.headers["Vary"] = "Accept-Encoding"
+    return resp
+
+
+@app.route("/api/case/<int:cid>")
+def case(cid):
+    con = db.connect()
+    r = con.execute("SELECT * FROM cases WHERE id=?", (cid,)).fetchone()
+    if not r:
+        abort(404)
+    return jsonify(row_to_case(r, full=True))
+
+
+def passages_as_written(cid, clean_text, found):
+    from nkp import verbatim
+    pg = verbatim.page(cid, clean_text)
+    for m in found:
+        a, b, marks = m.pop("a"), m.pop("b"), m.pop("marks")
+        if pg and pg.aligned:
+            i = m["line"]
+            m["html"] = (("…" if a > 0 else "") + pg.marked(i, a, b, marks).strip()
+                         + ("…" if b < len(pg.clean[i]) else ""))
+        else:
+            m["not_verbatim"] = True
+    return found
+
+
+@app.route("/api/case/<int:cid>/mentions")
+def case_mentions(cid):
+    """Where and how this judgement cites an act (?act=) or a section (?section=act — दफा N)."""
+    from nkp import citecontext
+    con = db.connect()
+    r = con.execute("SELECT * FROM cases WHERE id=?", (cid,)).fetchone()
+    if not r:
+        abort(404)
+    act, section = request.args.get("act"), request.args.get("section")
+    if not (act or section):
+        abort(400)
+    c = row_to_case(r, full=True, written=False)
+    lab = payload.labels() or {"act": {}}
+    back = {v: k for k, v in lab["act"].items()}          # a label from the screen -> the standard name
+    if act:
+        act = back.get(act, norm(act))
+    if section:
+        a, sep, sec = section.partition(" — ")
+        section = back.get(a, norm(a)) + sep + norm(sec)
+    found = citecontext.mentions(c, act=act, section=section)
+    return jsonify({"mentions": passages_as_written(cid, r["full_text"], found)})
+
+
+@app.route("/api/citecontext/<int:cid>/<int:dn>")
+def cite_context(cid, dn):
+    """Where and how case `cid` cites decision number `dn` (for the connection shown on hover)."""
+    from nkp import citecontext
+    con = db.connect()
+    r = con.execute("SELECT id, full_text, principles FROM cases WHERE id=?", (cid,)).fetchone()
+    if not r:
+        abort(404)
+    t = con.execute("SELECT principles FROM cases WHERE decision_no=?", (dn,)).fetchone()
+    case = {"full_text": r["full_text"], "principles": json.loads(r["principles"] or "[]")}
+    cited_p = json.loads(t["principles"] or "[]") if t else []
+    return jsonify({"passages": passages_as_written(cid, r["full_text"], citecontext.citing(case, dn, cited_p)[:3])})
+
+
+from nkp import roman, payload  # noqa: E402  (search helpers; light modules)
+
+
+# titles in front of a name are not part of it: "न्यायाधीश कल्याण श्रेष्ठ", "Justice Kalyan Shrestha"
+TITLES = re.compile(r"^(?:(?:सम्माननीय|माननीय|का\.?\s*मु\.?|प्रधान\s*न्यायाधीश|न्यायाधीश|न्यायमूर्ति|श्री|hon'?ble|honou?rable|chief\s+justice|justice|judge|mr\.?|ms\.?)\s+)+", re.I)
+
+
+def strip_titles(q):
+    s = TITLES.sub("", q.strip())
+    return s if s.strip() else q
+
+
+def terms(q, drop=()):
+    q = strip_titles(q)
+    try:
+        parts = shlex.split(q)
+    except ValueError:
+        parts = q.split()
+    out = []
+    for p in parts:
+        p = norm(p).lower()
+        if not p:
+            continue
+        alts = [p]
+        for en, ne in SYN.items():
+            if p == en or (len(p) > 3 and en.startswith(p)):
+                alts.append(norm(ne).lower())
+        if roman.has_latin(p) and not p.isdigit():
+            en_alts = [norm(x).lower() for x in payload.english_terms(p)]
+            alts += en_alts
+            if not en_alts and len(alts) == 1:
+                # romanized Nepali ("jabarjasti"); an English word with a translation is not read as Nepali
+                # sounds too ("bail" is not "विल" or "भाइलाल")
+                alts += [norm(w).lower() for w in roman.roman_words(_roman_idx(), p)]
+        out.append([a for a in dict.fromkeys(alts) if a == p or a not in drop])
+    ql = q.lower().strip()
+    if len(parts) > 1 and roman.has_latin(q):
+        # a multi-word English term ("natural justice") or a romanized name or phrase ("muluki aparadh samhita")
+        ne = payload.english_terms(ql) if ql in payload.english_map() else []
+        if not ne:
+            best = sorted((e for e in roman.roman_entities(_roman_idx(), q, 12) if e["score"] >= 1.0),
+                          key=lambda e: len(e["k"]))        # the shortest name that contains the whole query
+            ne = [re.sub(r",\s*\d{4}$", "", best[0]["v"].split(" / ")[0])] if best else []
+        if ne:
+            out = [[ql] + [a for a in (norm(x).lower() for x in ne) if a not in drop]]
+    return out
+
+
+def unmatched(ts):
+    """English-looking words we have no Nepali for: searched only as typed, so they usually find little."""
+    return [alts[0] for alts in ts if len(alts) == 1 and roman.has_latin(alts[0]) and not alts[0].isdigit()
+            and " " not in alts[0]]
+
+
+def _roman_idx():
+    from nkp import payload as _p, roman as _r
+    return _r.build_index(_p._state.get("key"), _p.cases_list(helpers()))
+
+
+@app.route("/api/search")
+def search():
+    q = strip_titles(request.args.get("q", "").strip())
+    if not q:
+        return jsonify({"ids": None})
+    drop = {norm(x).lower() for x in request.args.get("drop", "").split("|") if x.strip()}
+    resp = search_core(q, drop)
+    data = resp.get_json()
+    if data.get("terms") is not None and "number" not in data:
+        data["unmatched"] = unmatched(terms(q)) if roman.has_latin(q) else []   # (words you removed don't count)
+        data["dropped"] = sorted(drop)
+        data["query"] = q
+        if request.args.get("scope") != "principles":
+            # a party's name (any spelling, Devanagari or romanized): those cases first, then the text matches
+            # judges on the bench, by name in any spelling: their cases come first, then parties, then the text
+            jm = payload.judge_matches(helpers(), q)
+            if jm:
+                jids = list(dict.fromkeys(i for it in jm for i in it["ids"]))
+                have = set(jids)
+                data["ids"] = jids + [i for i in (data.get("ids") or []) if i not in have]
+                data["judges"] = [{"v": it["v"], "n": len(it["ids"])} for it in jm]
+                data["unmatched"] = []
+            pids = [i for it in payload.party_matches(helpers(), q, whole_words=True) for i in it["ids"]]
+            if pids:
+                pids = list(dict.fromkeys(pids))
+                have = set(pids)
+                data["ids"] = pids + [i for i in (data.get("ids") or []) if i not in have]
+                data["party_ids"] = pids
+                data["unmatched"] = []
+    return jsonify(data)
+
+
+def search_core(q, drop):
+    if request.args.get("scope") == "principles":
+        # only the headnotes / ratio of each judgement
+        from nkp import ratio
+        ts = terms(q, drop)
+        res = []
+        for cid, d in ratio.all_ratios().items():
+            texts = [p["text"] for p in d["principles"]] or ([d["primary"]["text"]] if d["primary"] else [])
+            blob = norm(" ".join(texts)).lower()
+            if blob and all(any(a in blob for a in alts) for alts in ts):
+                first = ts[0][0] if ts else ""
+                pos = max(0, blob.find(first))
+                res.append({"id": cid, "hits": sum(blob.count(a) for alts in ts for a in alts), "snippet": blob[max(0, pos - 60):pos + 120]})
+        res.sort(key=lambda x: -x["hits"])
+        return jsonify({"ids": [x["id"] for x in res], "results": res[:300], "terms": ts, "scope": "principles"})
+    con = db.connect()
+    num = roman.parse_number(q)
+    if num and (num.get("dn") or num.get("year")):
+        if num.get("dn"):
+            rows = con.execute("SELECT id FROM cases WHERE decision_no=?", (num["dn"],)).fetchall()
+        else:
+            sql, args = "SELECT id FROM cases WHERE nkp_year=?", [num["year"]]
+            if num.get("issue"):
+                sql += " AND nkp_issue=?"
+                args.append(num["issue"])
+            rows = con.execute(sql + " ORDER BY pub_order DESC", args).fetchall()
+        return jsonify({"ids": [r["id"] for r in rows], "results": [], "terms": [], "number": num})
+    ts = terms(q, drop)
+    phrase = norm(q).lower()
+    from nkp import searchindex
+    if searchindex.wait():
+        # word index in memory: candidates first, then only their texts are read for ranking and snippets
+        if '"' not in q and len(ts) > 1:
+            cand, _ = searchindex.candidates(phrase)
+            if cand and searchindex.verify(con, cand, phrase):
+                ts = [[phrase]]
+        ids = list(searchindex.search(ts, con))
+        order = {r[0]: r[1] for r in con.execute("SELECT id, pub_order FROM cases")}
+        ids.sort(key=lambda i: -(order.get(i) or 0))
+        res, first = [], ts[0] if ts else []
+        look = ids[:1500]
+        for k in range(0, len(look), 500):
+            part = look[k:k + 500]
+            for cid, blob in searchindex.blobs(con, part):
+                pos = min([blob.find(x) for x in first if blob.find(x) >= 0] or [0])
+                res.append({"id": cid, "hits": sum(blob.count(x) for alts in ts for x in alts),
+                            "snippet": blob[max(0, pos - 60):pos + 120].replace(chr(10), " ")})
+        res.sort(key=lambda x: -x["hits"])
+        rest = [i for i in ids[1500:]]
+        return jsonify({"ids": [x["id"] for x in res] + rest, "results": res[:300], "terms": ts})
+    # unquoted multi-word query: prefer the exact phrase when it occurs anywhere
+    if '"' not in q and len(ts) > 1 and con.execute(
+            "SELECT 1 FROM cases WHERE instr(search_blob, ?) > 0 LIMIT 1", (phrase,)).fetchone():
+        ts = [[phrase]]
+    sql, args = "SELECT id, search_blob FROM cases WHERE 1=1", []
+    for alts in ts:
+        sql += " AND (" + " OR ".join("instr(search_blob, ?) > 0" for _ in alts) + ")"
+        args.extend(alts)
+    rows = con.execute(sql, args).fetchall()
+    res = []
+    first = ts[0] if ts else []
+    for r in rows:
+        blob = r["search_blob"]
+        pos = min([blob.find(a) for a in first if blob.find(a) >= 0] or [0])
+        snippet = blob[max(0, pos - 60):pos + 120].replace("\n", " ")
+        hits = sum(blob.count(a) for alts in ts for a in alts)
+        res.append({"id": r["id"], "hits": hits, "snippet": snippet})
+    res.sort(key=lambda x: -x["hits"])
+    return jsonify({"ids": [x["id"] for x in res], "results": res[:300], "terms": ts})
+
+
+@app.route("/api/stats")
+def stats():
+    con = db.connect()
+    n = con.execute("SELECT COUNT(*) FROM cases").fetchone()[0]
+    rng = con.execute("SELECT MIN(nkp_year), MAX(nkp_year) FROM cases").fetchone()
+    return jsonify({"cases": n, "edition_years": [rng[0], rng[1]]})
+
+
+def _server_up(port):
+    """True if something already answers on this port (a najirKosh window left open from before)."""
+    import socket
+    s = socket.socket()
+    s.settimeout(0.5)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
+def _open_browser_when_ready(port):
+    """Open the browser only once the server answers and the first screen's data is built, so the page
+    never lands on 'can't reach this site' or a half-loaded app that needs a refresh."""
+    import time
+    import urllib.request
+    import webbrowser
+    base = "http://127.0.0.1:%d/" % port
+    t0 = time.time()
+    while time.time() - t0 < 120:
+        try:
+            urllib.request.urlopen(base + "api/bootstrap", timeout=90).read()
+            break
+        except Exception:
+            time.sleep(0.3)
+    webbrowser.open(base)
+
+
+if PRO:
+    PRO.register(app, helpers=helpers, row_to_case=row_to_case)
+
+
+if __name__ == "__main__":
+    import threading
+    port = int(os.environ.get("PORT", "5000"))
+    if _server_up(port):
+        # already running (e.g. run.bat started twice): just show it instead of starting a second copy
+        print("najirKosh is already running at http://127.0.0.1:%d - opening it." % port)
+        if not os.environ.get("NKP_NO_BROWSER"):
+            import webbrowser
+            webbrowser.open("http://127.0.0.1:%d/" % port)
+        raise SystemExit(0)
+    from nkp import ratio
+    from nkp import payload
+    # ratio analysis + full index, cached on disk for next time; starts a moment later so the first page is served first
+    threading.Timer(1.5, payload.finish_in_background, args=(helpers(),)).start()
+    if PRO:
+        PRO.start()
+    if not os.environ.get("NKP_NO_BROWSER"):
+        threading.Thread(target=_open_browser_when_ready, args=(port,), daemon=True).start()
+    print("najirKosh running at http://127.0.0.1:%d (the browser opens when it is ready)" % port)
+    app.run(host="127.0.0.1", port=port, debug=False)

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ne" data-theme="paper">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>najirKosh — नेपाल कानून पत्रिका नजिर नक्सा</title>
+<link rel="preload" as="font" type="font/woff2" href="/static/fonts/Mukta-800-devanagari-823418.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSansDevanagari-400-devanagari-f73095.woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<script>/* apply the saved theme before first paint; paper is always the default */
+document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
+/* and the saved text size (Advanced › Text size) */
+document.documentElement.style.setProperty("--fz", +localStorage.getItem("nkp-fontscale") || 1);</script>
+<link rel="stylesheet" href="/static/style.css?v=20261128nk">
+</head>
+<body>
+<aside id="sidebar">
+  <header class="masthead">
+    <div class="mark" aria-hidden="true">ने.का.प.</div>
+    <div class="markside">
+      <div class="brand">najirKosh</div>
+      <div class="mono small">No. <span id="count">…</span></div>
+    </div>
+    <button id="themetoggle" class="iconbtn" title="Switch between the paper (light) and ink (dark) themes" aria-label="Toggle dark theme">◐</button>
+  </header>
+  <div id="welcome">
+    <h2 class="display">नजिर खोज्नुहोस्</h2>
+    <p class="lede">Search a topic, section, judge or office — the most relied-on Supreme Court precedents appear first.</p>
+  </div>
+
+  <div class="searchbox">
+    <input id="q" type="search" placeholder="Search a topic, section, judge or office… e.g. जबरजस्ती करणी" autocomplete="off"
+           title="Nepali or English. A section like “मुलुकी अपराध संहिता दफा २१९” matches cases citing that section.">
+    <button id="qclear" class="hidden" title="Clear the search box, every topic and filter" aria-label="Clear search and topics">×</button>
+    <button id="go" title="Search">⌕</button>
+  </div>
+  <div id="qbar" class="qbar hidden" role="progressbar" aria-label="Searching"><span></span></div>
+  <div id="yrbox" class="yrbox hidden" title="Decision year (फैसला मिति, BS). You can also type a year or range in the search box: 2079 · २०६०–२०७० · 2060 to 2070 · since 2075">
+    <div class="yrhead"><span class="yrlab">फैसला साल · Decided</span><span id="yr-val" class="yrval"></span><button id="yr-clear" class="linkbtn inline hidden" title="All years">× clear</button></div>
+    <div class="yrtrack"><div id="yr-fill" class="yrfill"></div>
+      <input type="range" id="yr-lo" step="1" aria-label="Decided from year (BS)">
+      <input type="range" id="yr-hi" step="1" aria-label="Decided up to year (BS)">
+    </div>
+  </div>
+  <label class="chk qopt" title="Search only the headnotes / ratio decidendi of each judgement"><input type="checkbox" id="q-principles"> Search principles (ratio) only</label>
+  <div id="suggest" class="suggest"></div>
+  <div id="searchinfo" class="hint"></div>
+
+  <div id="topic" class="topic"></div>
+
+  <div id="starters">
+    <div id="recent" class="hidden">
+      <div class="label">Recent searches · हालका खोजी</div>
+      <div id="recent-chips" class="chips"></div>
+    </div>
+    <div class="label">Start with · सुरु गर्नुहोस्</div>
+    <div id="starter-cats" class="chips"></div>
+    <div id="morestarters" class="hidden">
+      <div class="label">Frequently applied laws · प्रमुख कानून</div>
+      <div id="starter-acts" class="chips"></div>
+    </div>
+    <button id="moretopics" class="linkbtn">More topics +</button>
+  </div>
+
+  <section id="keybox">
+    <div class="sectitle"><span id="keytitle">Key precedents</span>
+      <button id="keyreset" type="button" class="linkbtn keyreset hidden" title="Back to the key precedents of the whole view">whole view ×</button>
+      <span class="info" title="Ranked by a precedent score: how many cases in your topic cite it (×3), how many cases in the whole database cite it, a bonus for full/special benches, and recency as a tie-break. Precedents outside the downloaded set are included — they are often the landmark ones.">?</span></div>
+    <ol id="keylist"></ol>
+  </section>
+
+  <details id="advanced">
+    <summary>Advanced filters &amp; graph options</summary>
+    <div class="fzrow" role="group" aria-label="Text size">
+      <span class="fzlab">अक्षरको आकार · Text size</span>
+      <button id="fz-dn" class="btn small" title="Smaller text" aria-label="Smaller text">A−</button>
+      <output id="fz-val">100%</output>
+      <button id="fz-up" class="btn small" title="Larger text" aria-label="Larger text">A+</button>
+      <button id="fz-reset" class="linkbtn inline" title="Back to the normal size">reset</button>
+    </div>
+    <label>मुद्दाको किसिम · Case type (site)<select id="f-type"></select></label>
+    <label>विषय · Category<select id="f-cat"></select></label>
+    <label>कार्यविधि · Procedure<select id="f-proc"></select></label>
+    <label>इजलास · Bench<select id="f-bench"></select></label>
+    <label>फैसलाको किसिम · Outcome (site)<select id="f-out"></select></label>
+    <label>न्यायाधीश · Judge<select id="f-judge"></select></label>
+    <label>ऐन · Act<select id="f-act"></select></label>
+    <label>दफा/धारा · Section<input id="f-prov" list="provlist" placeholder="type to pick…"><datalist id="provlist"></datalist></label>
+    <label>संस्था · Institution<select id="f-inst"></select></label>
+    <label>सिद्धान्त · Principle tag<select id="f-prin"></select></label>
+    <label>विषयवस्तु · About tag<select id="f-tag"></select></label>
+    <div class="row2">
+      <label>फैसला मिति देखि (BS)<input id="f-from" placeholder="2078/01/01"></label>
+      <label>सम्म<input id="f-to" placeholder="2082/12/30"></label>
+    </div>
+    <div class="sectitle small">Extra links in the “all cases” view</div>
+    <label class="chk" title="Red arrows between cases where one cites the other"><input type="checkbox" id="e-cite" checked> Citations between cases</label>
+    <label class="chk" title="Dashed circles: older judgements cited by these cases that are not downloaded yet"><input type="checkbox" id="e-ext" checked> Older precedents they cite</label>
+    <label class="chk"><input type="checkbox" id="e-judge"> Link cases sharing a judge</label>
+    <label class="chk"><input type="checkbox" id="e-prov"> Link cases sharing a section</label>
+    <label class="chk"><input type="checkbox" id="e-act"> Link cases sharing an act</label>
+    <label class="chk"><input type="checkbox" id="e-inst"> Link cases sharing an institution</label>
+    <label class="chk"><input type="checkbox" id="e-prin"> Link cases sharing a principle tag</label>
+    <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
+    <label>Colour cases by<select id="colorby">
+      <option value="category">Case family · विषय समूह</option>
+      <option value="procedure">Procedure · कार्यविधि</option>
+      <option value="site_case_type">Case type (site)</option>
+      <option value="bench_en">Bench · इजलास</option>
+      <option value="site_outcome">Outcome (site)</option>
+      <option value="nkp_year">Edition year</option>
+    </select></label>
+    <label>“Recently published” = latest <input id="recentN" type="number" min="0" max="24" value="2" style="width:3.5em"> NKP issue(s)</label>
+    <button id="reset" class="btn small">Reset everything</button>
+  </details>
+  <footer class="hint"><a href="/static/manual.html" target="_blank" rel="noopener" title="How to use najirKosh">Manual · सहायता</a> · <button id="tourbtn" class="linkbtn inline" title="Walk through the main features again">Guided tour</button> · Data: <a href="https://nkp.gov.np/" target="_blank" rel="noopener">nkp.gov.np</a>. Extracted fields are rule-based and may be incomplete — always check the original.</footer>
+</aside>
+
+<main id="graphwrap">
+  <div id="graph"></div>
+  <div id="searching" class="searching hidden" role="status" aria-live="polite"><span>खोज्दै …</span></div>
+
+  <div id="viewbar" class="overlay">
+    <button id="sbtoggle" class="sbtoggle" aria-controls="sidebar" aria-expanded="true" title="Hide the search sidebar (S)">⟨</button>
+    <button id="back" class="btn small hidden" title="Return to the previous view">← Back</button>
+    <span id="viewtitle"></span>
+    <span class="inline topnwrap" title="How many key precedents to draw — drag the slider">Show
+      <input id="topn-range" type="range" min="5" max="100" step="1" value="15" aria-label="Number of precedents to show">
+      <output id="topn-val">top 15</output>
+      <label class="topn-all"><input type="checkbox" id="topn-all" title="Draw every matching case instead of the top precedents"> all cases</label>
+      <input type="hidden" id="topn" value="15"></span>
+  </div>
+
+  <button id="recentrebtn" class="overlay fullbtn recentre" title="Recentre the graph (C)" aria-label="Recentre the graph">⌖</button>
+  <button id="fullbtn" class="overlay fullbtn" title="Fullscreen graph (F)" aria-label="Toggle fullscreen graph" aria-pressed="false">⛶</button>
+  <div id="gravbox" class="overlay">
+    <button id="gravtoggle" class="gravhead" aria-expanded="false" title="Group the cases on the graph by what they have in common">Group by <span id="gravcount"></span></button>
+    <div id="gravbody" class="hidden">
+      <div class="hint">Pull cases together by what they share. Pick any number.</div>
+      <div id="g-factors" class="gfactors"></div>
+      <label title="How much a case's connections (through the picked factors) change its size and pull">Weight strength <span id="ws-val"></span><input id="g-weight" type="range" min="0" max="100" step="1" value="58" aria-label="Weight strength"></label>
+      <label title="How strongly cases are drawn to the label of each shared value">Cluster pull <span id="cp-val"></span><input id="g-pull" type="range" min="0" max="100" step="1" value="58" aria-label="Cluster pull"></label>
+      <label class="chk" title="Shapes turn slowly and the graph drifts gently; it pauses while you hover, drag or read"><input type="checkbox" id="g-motion"> Motion · subtle rotation</label>
+      <button id="g-explore" class="btn small" title="A table of the clusters: what sets each apart, cohesion, years, outcomes; split one by another factor">Cluster table</button>
+      <button id="g-collapse" class="btn small" title="All-cases view: show each cluster as one bubble (it also happens by itself when you zoom out)">Collapse all clusters</button>
+      <button id="g-clear" class="btn small">Clear grouping</button>
+    </div>
+  </div>
+
+  <div id="legendbox" class="overlay">
+    <button id="legendtoggle" class="gravhead" aria-expanded="false" title="What the shapes, lines and rings mean">Key</button>
+    <div id="legend" class="hidden"></div>
+  </div>
+</main>
+<div id="splitter" title="Drag to resize"></div>
+<div id="tooltip"></div>
+<div id="toast" class="hidden"></div>
+
+<aside id="panel" class="hidden">
+  <button id="close" title="Close">×</button>
+  <div id="detail"></div>
+</aside>
+
+<script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
+<script defer src="/static/app.js?v=20261128nk"></script>
+</body>
+</html>
