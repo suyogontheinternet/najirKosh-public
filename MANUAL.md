@@ -1,0 +1,93 @@
+# najirKosh — a short manual
+
+najirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (ने.का.प.) into a map you can search and explore. It holds about 10,550 judgements (2015 to 2082 BS).
+
+## Using it
+
+- **First visit:** a short guided tour points out search, the key precedents and the graph. **Skip the guide** (or Esc) ends it, and it won't come back on its own. **Guided tour** at the bottom of the sidebar plays it again.
+- **Your place is kept:** the address bar holds your search, filters, view and the case you have open. Refresh, bookmark it, share it or press Back, and you return to the same place.
+- **First visit after a quiet spell:** the site may take a minute or so to wake up. The first search can take a few seconds.
+
+## How do I find the leading precedents on a topic?
+
+1. Type the topic in the search box and press Enter. Devanagari, romanized Nepali and English all work: `जबरजस्ती करणी`, `jabarjasti karani` and `rape` find the same cases. A section works in any of these forms: `मुलुकी अपराध संहिता दफा २१९`, `criminal code section 219`, `Muluki Criminal Code 219`; `संविधान धारा १३३` and `constitution article 133` give the same result. Titles such as न्यायाधीश or Justice in front of a judge's name are ignored.
+2. While you type, suggestion chips appear (TOPIC, ABOUT, judges, acts, cases). Clicking one is more precise than free text.
+3. Under the search box, **Also searched** lists the other spellings and translations the search included. Click **×** on one that doesn't belong to search again without it (**restore** brings them back).
+4. If an English word isn't in the app's English–Nepali word list, it is searched only as typed. Since most judgements are in Nepali, that usually finds very little, so a note says so and suggests the Nepali or romanized word, or searching without that word.
+5. **Recent searches** (on the start screen) repeats one of your last eight searches in one click.
+6. The sidebar list **Key precedents for "…"** ranks the most relied-on decisions first. The score counts how often cases in your topic cite it, how often the whole database cites it, and gives a bonus for full and special benches. Precedents that are cited but not downloaded yet are included (they are often the landmark ones); click one to see which cases cite it.
+7. The graph shows the same precedents. Use the **Show top N** slider (5 to 100) at the top of the graph to draw more or fewer. Tick **all cases** to draw every matching case instead.
+8. Tick *Search principles (ratio) only* under the search box to match only the ratio decidendi (मुख्य सिद्धान्त), not the full text.
+
+**Stacking topics:** each search, and each topic, judge, act, institution or tag you pick from the suggestions, adds a dark pill under the search box instead of replacing the last one. The list and graph show cases matching **all** the pills. Switch to **any** to see cases matching at least one, or **clear** to start over. Click a pill to remove just that one. For example, search `jabarjasti karani`, then `nabalik`, then pick the judge सुशीला कार्की: the cases on all three. The pills stay in the address, so a refresh or bookmark keeps them.
+
+Your active search and filters show as chips under the search box; click a chip to remove it.
+
+## How do I open a case by its number?
+
+Type the decision number (नि.नं.) in any form: `७९२३`, `7923`, `नि.नं. ७९२३`, `ni.no. 7923`, `#7923`, or a full citation like `ने.का.प. २०६५ अङ्क १ नि.नं. ७९२३` / `NKP 2065 #7923`. Press Enter to open it. `nkp 2075 anka 5` lists a whole issue.
+
+## Reading a case: the details panel
+
+Click any case (in the list or on the graph) to open its panel on the right.
+
+- **Header:** नि.नं., title, and the case tags: area of law, the main issues, the main law, procedure and outcome, and signals such as "नजिर · 14 पटक उद्धृत" (cited 14 times). **↗** opens the original on nkp.gov.np.
+- Under the title: **Copy citation** copies it in the usual form, for example `दिपक रावल वि. नेपाल सरकार, ने.का.प. २०७५, अङ्क ५, नि.नं. १०००७`.
+- **पक्ष · Parties** and **Ratio decidendi · मुख्य सिद्धान्त**, with **Copy** to copy the principle with its citation. Every party on each side is listed (four in full, the rest under "+N more"); about 21 decisions say "No parties on the source page" because nkp.gov.np gives none.
+- Tabs: **Summary** (outcome, bench/इजलास, dates in BS and AD, case type, topics, principle tags), **Precedents** (↗ cases it cites, ↙ cases citing it), **Judges**, **Laws** and **Institutions**.
+- **Laws:** click an act or section to see the exact passages where this judgement cites it. From there you can open every case that cites that section.
+- **Which constitution?** Judgements often write just "संविधान" or "नेपालको संविधान" (the official name of both the 2019 and the 2072 constitution). The app works out which one is meant from the year if given, words like "उक्त" or "तत्कालीन", the constitution named just before, the article number, and the decision and filing dates. These are listed under the full name (for example नेपालको संविधान, 2072) with an **inferred** mark. Hover over the mark to see the original wording and the reason. Only near-certain readings are resolved: the year, the article number existing in only one constitution, "उक्त/सो संविधान" right after a named one, the same sentence as a named one, "नेपालको संविधान" when the judgement never names the other constitution of that name, or a judgement that names only the constitution in force when it was decided. Anything that could be wrong appears as **संविधान (अनिश्चित)** with an **uncertain** mark instead of a guess. Search understands "constitution 2015", "interim constitution", "संविधान २०४७" and "sambidhan 2072".
+- **Read full judgement** shows the text with an index of the precedents it cites and the passages later cases quote.
+- Click a judge, act or institution anywhere to open its own page, with all its cases.
+- **Esc** or **×** closes the panel.
+
+## Focus view: one case and everything around it
+
+Click **◎ Focus** in a case panel (or double-click a node) to see that case at the centre, with its judges, laws, institutions and citations arranged around it. Hover a neighbour to see how it relates to the centre case; click an act or section there to see the passages citing it. **← Back** or **Esc** returns to where you were.
+
+## Reading the graph
+
+- **Hover** any node for a card with its title, citation and key details.
+- Circles are downloaded cases; dashed circles are older precedents that are cited but not downloaded. Red arrows are citations. Open **Key** (bottom left) for the full legend.
+- Labels show the case title. When several cases on screen have the same title (a dozen "जबरजस्ती करणी" on a topic search), they show the parties instead, so you can tell them apart.
+- In the **all cases** view only the best-connected cases carry a नि.नं. tag at first; zoom in to see more.
+- Drag to pan, scroll to zoom, drag a node to move it. **⌖** (or **C**) recentres; **⛶** (or **F**) goes fullscreen.
+- **⟨** (or **S**) hides the sidebar for more room.
+- **◐** (top of the sidebar) switches between the paper (light) and ink (dark) themes.
+
+## Group by: how do cases cluster?
+
+Open **Group by** (top right of the graph) and tick one or more factors: Citations · नजिर, Case type · किसिम, Category · विषय, Procedure · कार्यविधि, Bench · इजलास, Outcome · फैसला, Judge · न्यायाधीश, Act · ऐन, Section · दफा, Institution · संस्था, Principle · सिद्धान्त, Decision year · साल.
+
+- **Weight strength** makes well-connected cases bigger and heavier. **Cluster pull** draws cases more tightly to their group's label. *Motion* adds a slow rotation.
+- Cases that belong to no cluster are faded so the groups stand out.
+- **Click** a cluster to open its summary. **Double-click** it to focus on only that cluster; **Esc** returns.
+- **Cluster table** lists every cluster with its size, cohesion, years, outcomes, the features that set it apart, its most-cited precedent and judges. Sort it.
+- **Split by…** on any cluster regroups just that cluster's cases by another factor (for example, a rape cluster split by Judge). A breadcrumb lets you step back up.
+- The Group by box folds away when you click anywhere outside it.
+- **Collapse all clusters** shows each cluster as a single bubble; **Clear grouping** turns it off. A highlight (a colour-key row, or a hovered or selected case) still shows on bubbles: a wedge for the share of highlighted cases and a count such as "12 / 340"; bubbles with none step back.
+
+## Filters and colours
+
+Open **Advanced filters & graph options** at the bottom of the sidebar to narrow by case type, विषय, कार्यविधि, इजलास, outcome, judge, act, section (दफा/धारा), institution, principle tag or date range (BS, e.g. 2078/01/01). The same box sets:
+
+- **Colour cases by:** Case family, Procedure, Case type, Bench, Outcome or Edition year.
+- **Case family colours are fixed:** the 45 case types are grouped into six families, always the same colour in every view and in both themes. Cool colours are civil and public law (blue: public law & writs, green: land & property, light blue: family & succession, pink: contract, debt & business); warm colours are crimes (red-orange: violent & personal crime, gold: financial & other crime). The exact case type is in the tooltip and the case panel.
+- **Hollow rings:** a ring with a pale centre means the case type was only guessed from the headnotes, so check it. A grey ring means the case has no case type.
+- **Colour key:** open **Key** at the bottom left. The top lists every colour in the view with its number of cases. Click a row to highlight those cases; click it again, or click the background, to clear.
+- Extra links in the "all cases" view (shared judge, section, act, institution or principle tag).
+- **Reset everything** to start over.
+
+## Keyboard shortcuts
+
+| Key | Does |
+| --- | --- |
+| Enter | Run the search / open the highlighted case |
+| Esc | Back out of Focus or a cluster, or close the panel |
+| S | Show or hide the sidebar |
+| F | Fullscreen graph |
+| C | Recentre the graph |
+
+## A word of caution
+
+Tags, judges, acts and principles are extracted automatically and may be incomplete. Different spellings of the same judge or act (for example `धनेन्द्र्रबहादुर सिंह` and `धनेन्द्रबहादुर सिंह`) are merged into one name automatically, which can very rarely join two names that only look alike. Always check the original judgement (↗) before you rely on it.

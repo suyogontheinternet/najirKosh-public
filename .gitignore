@@ -1,0 +1,17 @@
+# Downloaded judgements, caches and databases (never commit)
+data/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Backups and logs
+backup/
+*.log
