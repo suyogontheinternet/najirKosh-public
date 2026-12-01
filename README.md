@@ -28,6 +28,34 @@ spelling to make search work, that version is used for search only, and wording 
 original page is marked. The labels it adds (case type, topics, outcome) are worked out by rules and can be
 wrong, so always check the original judgement; each downloaded case links to it.
 
+## Screenshots
+
+Taken with the full collection downloaded; with fewer judgements, what you see will differ.
+
+**Search a topic.** The most relied-on precedents are listed first and drawn on the graph.
+
+![Search a topic](docs/screenshots/free/search.webp)
+
+**Read a case.** Tags, parties and the ratio decidendi, with copy buttons.
+
+![A case's details panel](docs/screenshots/free/case-panel.webp)
+
+**Focus view.** One case with its judges, laws, institutions and citations around it.
+
+![Focus view of one case](docs/screenshots/free/focus.webp)
+
+**An Act's page.** Its most-litigated sections and the most-cited precedents in those cases. Judges and institutions have pages too.
+
+![The page for one Act](docs/screenshots/free/act-page.webp)
+
+**Group by.** Cases clustered by bench, with a table describing each cluster.
+
+![Cases grouped by bench](docs/screenshots/free/clusters.webp)
+
+**Dark theme.**
+
+![The dark theme](docs/screenshots/free/dark.webp)
+
 ## Set it up on Windows
 
 You need a Windows PC and an internet connection for the first setup and for downloading judgements.
