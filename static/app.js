@@ -3079,7 +3079,7 @@
   }
   function enterFocus(type, key) {
     history.push(snapshot());
-    window.history.pushState({ nkpDepth: history.length }, "");
+    window.history.pushState({ nkpDepth: history.length }, ""); navKinds.push("g");
     mode = "focus"; focus = { type, key }; WOPEN.clear();
     refresh();
   }
@@ -3100,7 +3100,7 @@
   function focusCluster(cl) {
     const ids = cl.members.map((m) => m.c.id);
     history.push(snapshot());
-    window.history.pushState({ nkpDepth: history.length }, "");
+    window.history.pushState({ nkpDepth: history.length }, ""); navKinds.push("g");
     clFocus = { label: cl.label, n: ids.length };
     searchIds = new Set(ids); searchTerms = []; searchLabel = "cluster: " + cl.label;
     $("searchinfo").textContent = `${ids.length} judgement(s) in the cluster “${cl.label}”`;
@@ -3109,7 +3109,12 @@
     refresh();
     if (explorerOpen) setTimeout(() => openExplorer(true), 400);   // the table now lists the sub-groups inside this cluster
   }
-  window.addEventListener("popstate", () => { if (history.length || mode === "focus") goBack(); });
+  // browser Back steps this app added, newest last: "g" = a graph view (focus, cluster), "p" = a panel page (a section's page)
+  const navKinds = [];
+  window.addEventListener("popstate", () => {
+    if (navKinds.pop() === "p") { panelBackNow(); return; }
+    if (history.length || mode === "focus") goBack();
+  });
   const requestBack = () => { if (history.length) window.history.back(); else goBack(); };
   // ---- graph-focused fullscreen (button ⛶, key F, Esc to leave)
   const resizeGraph = () => setTimeout(() => { Graph.width(el.clientWidth).height(el.clientHeight); fitSince = Date.now(); autoFit(); }, 60);
@@ -3333,11 +3338,26 @@
   function selNode() { return selected == null ? null : Graph.graphData().nodes.find((x) => x.id === selected) || null; }
   function selCase() { return typeof selected === "number" ? selected : null; }
   window.NKPSel = () => ({ selected, panel: panelStack.length ? panelStack[panelStack.length - 1].sel : null, depth: panelStack.length });
-  function showPanel(html, again, page) {
+  // where the reader was on the page now showing: scroll, open tab, opened sections and the full text's own scroll
+  function panelPlace() {
+    const d = $("detail"), t = d.querySelector(".tab.on"), ft = d.querySelector(".fulltext");
+    return { scroll: $("panel").scrollTop, tab: t ? t.dataset.tab : null, open: [...d.querySelectorAll("details")].map((x) => x.open), ftScroll: ft ? ft.scrollTop : 0 };
+  }
+  function restorePlace(pl) {
+    if (!pl) return;
+    const d = $("detail");
+    if (pl.tab) { const t = d.querySelector(`.tab[data-tab="${pl.tab}"]`); if (t) t.click(); }
+    d.querySelectorAll("details").forEach((x, i) => { if (i < pl.open.length) x.open = pl.open[i]; });
+    const ft = d.querySelector(".fulltext"); if (ft) ft.scrollTop = pl.ftScroll;
+    $("panel").scrollTop = pl.scroll;
+    requestAnimationFrame(() => { $("panel").scrollTop = pl.scroll; if (ft) ft.scrollTop = pl.ftScroll; });   // after layout settles
+  }
+  function showPanel(html, again, page, kind) {
     restoreKeybox();
     const top = panelStack[panelStack.length - 1];
-    if (!again && top && top.sel != null && top.sel === selected && (top.page || null) === (page || null)) panelStack[panelStack.length - 1] = { html, sel: selected, page: page || null, keys: keyCluster };   // the same page again (a double-click): no duplicate Back step
-    else if (!again) { panelStack.push({ html, sel: selected, page: page || null, keys: keyCluster }); if (panelStack.length > 30) panelStack.shift(); }
+    if (!again && top && !$("panel").classList.contains("hidden")) top.place = panelPlace();
+    if (!again && top && top.sel != null && top.sel === selected && (top.page || null) === (page || null) && (top.kind || null) === (kind || null)) panelStack[panelStack.length - 1] = { html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster, nav: top.nav };   // the same page again (a double-click): no duplicate Back step
+    else if (!again) { panelStack.push({ html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster }); if (panelStack.length > 30) panelStack.shift(); }
     panelPage = again ? (panelStack[panelStack.length - 1] || {}).page || null : page || null;
     const back = panelStack.length > 1 ? `<button class="btn small pback" title="Back to the previous page (Esc)">← Back</button>` : "";
     const wasW = el.clientWidth, sn = selNode(), s0 = sn && sn.x != null ? Graph.graph2ScreenCoords(sn.x, sn.y) : null;
@@ -3348,7 +3368,14 @@
     holdInPlace(sn, s0, wasW);
     wirePanel();
   }
+  // in-app Back (button, Esc): a page that added a browser Back step goes back through the browser, so both stay in step
   function panelBack() {
+    if (panelStack.length < 2) return;
+    const top = panelStack[panelStack.length - 1];
+    if (top.nav && navKinds[navKinds.length - 1] === "p") { window.history.back(); return; }
+    panelBackNow();
+  }
+  function panelBackNow() {
     if (panelStack.length < 2) return;
     panelStack.pop();
     const p = panelStack[panelStack.length - 1];
@@ -3357,6 +3384,7 @@
     showClusterKeys(p.keys || null);
     select(p.sel);
     showPanel(p.html, true);
+    restorePlace(p.place);
   }
   function wirePanel() {
     const d = $("detail");
@@ -3695,7 +3723,10 @@
         <button class="btn primary" data-ent="${type}" data-v="${esc(v)}">All ${n} case(s) citing this ${type === "prov" ? "section" : "act"} →</button>
         <button class="btn" data-focus="${type}|${esc(v)}">◎ Focus on it</button>
       </div>
-      ${items.join("") || `<div class="hint" style="margin-top:12px">No passage in the stored text mentions it under this spelling. It may be cited through a variant or an abbreviation — check the full text on the Summary tab.</div>`}`);
+      ${items.join("") || `<div class="hint" style="margin-top:12px">No passage in the stored text mentions it under this spelling. It may be cited through a variant or an abbreviation — check the full text on the Summary tab.</div>`}`, false, null, "mentions");
+    // a section's page (with its official text) is its own Back step, in the panel and in the browser
+    const top = panelStack[panelStack.length - 1];
+    if (top && top.kind === "mentions" && !top.nav && panelStack.length > 1) { top.nav = true; window.history.pushState(window.history.state, ""); navKinds.push("p"); }
   }
 
   // ------------------------------------------------------------------ citing a case
