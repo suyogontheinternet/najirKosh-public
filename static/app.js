@@ -4,6 +4,7 @@
   const NE = (s) => String(s ?? "").replace(/[0-9]/g, (d) => "०१२३४५६७८९"[d]);
   const ASCII = (s) => String(s ?? "").replace(/[०-९]/g, (d) => "०१२३४५६७८९".indexOf(d));
   const FONT = '"Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
+  let LZ = 1;   // graph-label size factor from the text-size control (capped)
   const DISPLAY = '"Mukta", "Nirmala UI", "Inter Tight", sans-serif';
   const MONO = '"IBM Plex Mono", "Cascadia Mono", Consolas, monospace';
   const PALETTE = [];   // filled from the theme in readTheme()
@@ -620,20 +621,38 @@
     syncClear(); $("q").focus();
   };
   $("q").addEventListener("input", syncClear);
-  // ---- text size (Advanced): scales the sidebar and the case panel; remembered in this browser
+  // ---- text size (Aa button in the masthead): scales the sidebar, case panel, graph overlays, tooltip and graph labels; remembered in this browser
   const FZ = [0.85, 0.92, 1, 1.08, 1.16, 1.25, 1.35, 1.5];
-  function setFz(v) {
-    document.documentElement.style.setProperty("--fz", v);
-    if (v === 1) localStorage.removeItem("nkp-fontscale"); else localStorage.setItem("nkp-fontscale", v);
-    $("fz-val").textContent = Math.round(v * 100) + "%";
+  const rootEl = document.documentElement;
+  const DEF_FZ = 1.08;   // default: a little larger than the old 100%, for readers who want bigger text
+  const wantFz = () => +localStorage.getItem("nkp-fontscale") || DEF_FZ;
+  const labelsOn = () => localStorage.getItem("nkp-fz-labels") !== "0";
+  function applyFz() {
+    const v = wantFz(), cap = window.innerWidth < 1100 ? 1.25 : 1.5, e = Math.min(v, cap);   // narrow windows never go past 125%
+    rootEl.style.setProperty("--fz", e);
+    rootEl.style.setProperty("--fzo", window.innerWidth < 1100 ? 1 : Math.min(e, 1.25));                  // overlays on the graph
+    rootEl.style.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1);      // panels widen a little to keep lines readable
+    LZ = labelsOn() ? Math.min(e, 1.3) : 1;
+    $("fz-val").textContent = Math.round(v * 100) + "%" + (v === DEF_FZ ? " (default)" : "") + (e < v ? " (max here " + Math.round(e * 100) + "%)" : "");
     $("fz-dn").disabled = v <= FZ[0]; $("fz-up").disabled = v >= FZ[FZ.length - 1];
+    $("fz-labels").checked = labelsOn();
+    try { Graph.refresh(); } catch (_) {}
   }
-  const curFz = () => +getComputedStyle(document.documentElement).getPropertyValue("--fz") || 1;
-  const stepFz = (d) => { const c = curFz(); let i = FZ.findIndex((x) => x >= c - 0.001); if (i < 0) i = FZ.length - 1; setFz(FZ[Math.max(0, Math.min(FZ.length - 1, i + d))]); };
+  function setFz(v) { if (v === DEF_FZ) localStorage.removeItem("nkp-fontscale"); else localStorage.setItem("nkp-fontscale", v); applyFz(); }
+  const stepFz = (d) => { const c = wantFz(); let i = FZ.findIndex((x) => x >= c - 0.001); if (i < 0) i = FZ.length - 1; setFz(FZ[Math.max(0, Math.min(FZ.length - 1, i + d))]); };
   $("fz-dn").onclick = () => stepFz(-1);
   $("fz-up").onclick = () => stepFz(1);
-  $("fz-reset").onclick = () => setFz(1);
-  setFz(curFz());
+  $("fz-reset").onclick = () => setFz(DEF_FZ);
+  $("fz-labels").onchange = (e) => { if (e.target.checked) localStorage.removeItem("nkp-fz-labels"); else localStorage.setItem("nkp-fz-labels", "0"); applyFz(); };
+  $("fz-btn").onclick = () => { const p = $("fzpop"); p.classList.toggle("hidden"); $("fz-btn").setAttribute("aria-expanded", !p.classList.contains("hidden")); };
+  document.addEventListener("keydown", (e) => {   // Ctrl + / Ctrl − / Ctrl 0 step the app's text size instead of the browser page zoom
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.key === "+" || e.key === "=") stepFz(1); else if (e.key === "-" || e.key === "_") stepFz(-1); else if (e.key === "0") setFz(DEF_FZ); else return;
+    e.preventDefault();
+  });
+  window.addEventListener("resize", applyFz);
+  applyFz();
+
   $("go").onclick = doSearch;
   $("q").addEventListener("input", suggest);
   $("q-principles").onchange = () => { if ($("q").value.trim()) doSearch(); };
@@ -1411,7 +1430,7 @@
       for (const c of list.slice(0, max)) {
         if (c.members.length < 3 && scale < 2) continue;
         // readable at any zoom: 13–24 px on screen, bold ink on a paper halo, the cluster's colour as a rule underneath
-        const fs = (13 + Math.min(11, Math.sqrt(c.members.length) * 1.6)) / scale;
+        const fs = LZ * (13 + Math.min(11, Math.sqrt(c.members.length) * 1.6)) / scale;
         ctx.font = `800 ${fs}px ${DISPLAY}`;
         const lab = trunc(/[A-Za-z]/.test(c.label) && !/[ऀ-ॿ]/.test(c.label) ? c.label.toUpperCase() : c.label, 34);
         const w = ctx.measureText(lab).width / 2, hh = fs * 0.62, sub = fs * 0.62;
@@ -1448,7 +1467,7 @@
   })(Graph.onRenderFramePost()));
   function drawBadges(ctx, scale) {
     const nodes = Graph.graphData().nodes;
-    const fs = 10 / scale, padX = 3 / scale, h = fs + 4 / scale;
+    const fs = LZ * 10 / scale, padX = 3 / scale, h = fs + 4 / scale;
     let list = nodes.filter((n) => (n.kind === "case" || n.kind === "ext") && !n.dim && n.x != null && (mode !== "top" || !n.small) && !isCollapsed(n) &&
       (!isLoose(n) || n === hoverNode || n.id === selected));
     const crowded = mode === "all";
@@ -1493,7 +1512,7 @@
   Graph.onRenderFramePost(((prev) => (ctx, scale) => {
     prev(ctx, scale);
     if (!CONN) return;
-    const fs = 10.5 / scale;
+    const fs = LZ * 10.5 / scale;
     ctx.font = `600 ${fs}px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     for (const l of CONN.links) {
       const s = l.source, t = l.target;
@@ -1774,9 +1793,9 @@
         ctx.lineWidth = 2 / scale; ctx.setLineDash([4 / scale, 3 / scale]); ctx.strokeStyle = T.ink; ctx.stroke(); ctx.setLineDash([]);
       }
       const txt = lit ? `${NE(lit)} / ${NE(n)}` : NE(n);
-      ctx.font = `${lit ? 700 : 600} ${Math.max(11 / scale, 3)}px ${MONO}`;
+      ctx.font = `${lit ? 700 : 600} ${Math.max(LZ * 11 / scale, 3)}px ${MONO}`;
       if (lit) {   // ink on a paper halo, so it reads over both the wedge and the bubble
-        ctx.lineJoin = "round"; ctx.lineWidth = Math.max(11 / scale, 3) * 0.35; ctx.strokeStyle = rgba(T.paper, 0.92);
+        ctx.lineJoin = "round"; ctx.lineWidth = Math.max(LZ * 11 / scale, 3) * 0.35; ctx.strokeStyle = rgba(T.paper, 0.92);
         ctx.strokeText(txt, b.x, b.y); ctx.fillStyle = T.ink;
       } else ctx.fillStyle = T.dark ? T.ink : T.paper;
       ctx.fillText(txt, b.x, b.y);
@@ -1787,7 +1806,7 @@
     const order = CL.bubbles.slice().sort((p, q) => (q.cl === CL.hover) - (p.cl === CL.hover) || (q.lit > 0) - (p.lit > 0) || q.cl.members.length - p.cl.members.length);
     for (const b of order) {
       ctx.globalAlpha = CL.k * (hlOn && !b.lit ? 0.35 : 1);
-      const fs = Math.max((13 + Math.min(7, Math.sqrt(b.cl.members.length) * 0.5)) / scale, 3);
+      const fs = Math.max(LZ * (13 + Math.min(7, Math.sqrt(b.cl.members.length) * 0.5)) / scale, 3);
       ctx.font = `800 ${fs}px ${DISPLAY}`;
       const lab = trunc(b.cl.label, 30), ly = b.y - b.r - fs * 0.85, w = ctx.measureText(lab).width / 2 + fs * 0.2, h = fs * 0.62;
       if (placed.some((o) => Math.abs(o.x - b.x) < o.w + w && Math.abs(o.y - ly) < o.h + h)) continue;
@@ -2205,7 +2224,7 @@
     else ctx.arc(x, y, r, 0, 2 * Math.PI);
   }
   function label(ctx, text, x, y, scale, col, size = 11, bold = false, font = DISPLAY) {
-    const fs = Math.max(size / scale, 1.8);
+    const fs = Math.max(LZ * size / scale, 1.8);
     ctx.font = `${bold ? "700 " : "500 "}${fs}px ${font}`; ctx.textAlign = "center"; ctx.textBaseline = "top";
     ctx.lineWidth = 3 / scale; ctx.strokeStyle = rgba(T.paper, 0.9); ctx.lineJoin = "round"; ctx.strokeText(text, x, y);
     ctx.fillStyle = col; ctx.fillText(text, x, y);
@@ -3060,7 +3079,7 @@
     }
     ctx.beginPath(); ctx.arc(from.x, from.y, r, 0, 2 * Math.PI); ctx.stroke();
     ctx.setLineDash([]);
-    const fs = 11 / scale, txt = "\u2190 came from " + trailName(from);
+    const fs = LZ * 11 / scale, txt = "\u2190 came from " + trailName(from);
     ctx.font = `700 ${fs}px ${DISPLAY}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     const w = ctx.measureText(txt).width + 10 / scale, h = fs + 7 / scale, y = from.y + r + h / 2 + 3 / scale;
     ctx.fillStyle = T.paper; ctx.fillRect(from.x - w / 2, y - h / 2, w, h);

@@ -531,6 +531,21 @@ body.fs #viewbar { max-width: calc(100% - 230px); }
 .fzrow .linkbtn { padding: 0; }
 /* the chosen text size scales the sidebar and the case panel (not the graph, which zooms on its own) */
 #sidebar > *:not(.masthead), #detail { zoom: var(--fz, 1); }
+#viewbar, #legendbox, #gravbox { zoom: var(--fzo, 1); }
+#tooltip { font-size: calc(12.5px * var(--fzo, 1)); }
+/* panels widen a little at large sizes (--fzw), so lines do not get too short */
+#sidebar { width: calc(340px * var(--fzw, 1)); min-width: calc(340px * var(--fzw, 1)); }
+#panel { width: calc(500px * var(--fzw, 1)); min-width: calc(500px * var(--fzw, 1)); }
+@media (max-width: 1400px) {
+  #sidebar { width: calc(310px * var(--fzw, 1)); min-width: calc(310px * var(--fzw, 1)); }
+  #panel { width: calc(440px * var(--fzw, 1)); min-width: calc(440px * var(--fzw, 1)); }
+}
+#fzpop { padding: 4px 0 8px; border-bottom: 1px solid var(--rule); }
+#fzpop.hidden { display: none; }
+#fzpop .fzrow { margin: 6px 0 0; }
+.fzchk { flex: 1 0 100%; font-size: 12px; color: var(--ink-2); display: flex; gap: 6px; align-items: center; }
+#fz-btn { margin-left: auto; width: auto; padding: 0 7px; font-size: 13px; font-weight: 700; }
+#fz-btn + .iconbtn { margin-left: 6px; }
 #sidebar { overflow-x: hidden; }
 #keybox .keyreset { font-size: 11px; white-space: nowrap; }
 .pmaybe { font-size: 11px; font-style: italic; color: var(--ink-3); margin-top: 2px; }

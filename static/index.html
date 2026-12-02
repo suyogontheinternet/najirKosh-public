@@ -10,8 +10,9 @@
 <script>/* apply the saved theme before first paint; paper is always the default */
 document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
 /* and the saved text size (Advanced › Text size) */
-document.documentElement.style.setProperty("--fz", +localStorage.getItem("nkp-fontscale") || 1);</script>
-<link rel="stylesheet" href="/static/style.css?v=20261128nk">
+(function () { var v = +localStorage.getItem("nkp-fontscale") || 1.08, e = Math.min(v, innerWidth < 1100 ? 1.25 : 1.5), s = document.documentElement.style;
+s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.min(e, 1.25)); s.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1); })();</script>
+<link rel="stylesheet" href="/static/style.css?v=20261202fz4">
 </head>
 <body>
 <aside id="sidebar">
@@ -21,8 +22,19 @@ document.documentElement.style.setProperty("--fz", +localStorage.getItem("nkp-fo
       <div class="brand">najirKosh</div>
       <div class="mono small">No. <span id="count">…</span></div>
     </div>
+    <button id="fz-btn" class="iconbtn" title="Text size (Ctrl + / Ctrl − / Ctrl 0)" aria-label="Text size" aria-expanded="false" aria-controls="fzpop">Aa</button>
     <button id="themetoggle" class="iconbtn" title="Switch between the paper (light) and ink (dark) themes" aria-label="Toggle dark theme">◐</button>
   </header>
+  <div id="fzpop" class="hidden">
+    <div class="fzrow" role="group" aria-label="Text size">
+      <span class="fzlab">अक्षरको आकार · Text size</span>
+      <button id="fz-dn" class="btn small" title="Smaller text" aria-label="Smaller text">A−</button>
+      <output id="fz-val">100%</output>
+      <button id="fz-up" class="btn small" title="Larger text" aria-label="Larger text">A+</button>
+      <button id="fz-reset" class="linkbtn inline" title="Back to the normal size">reset</button>
+      <label class="fzchk"><input type="checkbox" id="fz-labels" checked> also enlarge graph labels</label>
+    </div>
+  </div>
   <div id="welcome">
     <h2 class="display">नजिर खोज्नुहोस्</h2>
     <p class="lede">Search a topic, section, judge or office — the most relied-on Supreme Court precedents appear first.</p>
@@ -71,13 +83,6 @@ document.documentElement.style.setProperty("--fz", +localStorage.getItem("nkp-fo
 
   <details id="advanced">
     <summary>Advanced filters &amp; graph options</summary>
-    <div class="fzrow" role="group" aria-label="Text size">
-      <span class="fzlab">अक्षरको आकार · Text size</span>
-      <button id="fz-dn" class="btn small" title="Smaller text" aria-label="Smaller text">A−</button>
-      <output id="fz-val">100%</output>
-      <button id="fz-up" class="btn small" title="Larger text" aria-label="Larger text">A+</button>
-      <button id="fz-reset" class="linkbtn inline" title="Back to the normal size">reset</button>
-    </div>
     <label>मुद्दाको किसिम · Case type (site)<select id="f-type"></select></label>
     <label>विषय · Category<select id="f-cat"></select></label>
     <label>कार्यविधि · Procedure<select id="f-proc"></select></label>
@@ -162,6 +167,6 @@ document.documentElement.style.setProperty("--fz", +localStorage.getItem("nkp-fo
 </aside>
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
-<script defer src="/static/app.js?v=20261128nk"></script>
+<script defer src="/static/app.js?v=20261202fz4"></script>
 </body>
 </html>

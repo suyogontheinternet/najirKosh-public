@@ -54,6 +54,7 @@ Click **◎ Focus** in a case panel (or double-click a node) to see that case at
 - Drag to pan, scroll to zoom, drag a node to move it. **⌖** (or **C**) recentres; **⛶** (or **F**) goes fullscreen.
 - **⟨** (or **S**) hides the sidebar for more room.
 - **◐** (top of the sidebar) switches between the paper (light) and ink (dark) themes.
+- **Aa** (top of the sidebar, next to ◐) sets the text size: **A−** / **A+** from 85% to 150%, **reset** for the default (108%, slightly larger than the old normal size). It scales the sidebar, the case panel, the boxes on the graph, the hover card and the graph labels (untick "also enlarge graph labels" to keep labels as they were). **Ctrl +**, **Ctrl −** and **Ctrl 0** do the same from the keyboard. Your choice is remembered in this browser. In a window narrower than about 1100 px the size stops at 125% so the graph keeps room.
 
 ## Group by: how do cases cluster?
 
