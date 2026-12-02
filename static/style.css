@@ -406,6 +406,21 @@ body.fs #detail #keybox .sectitle { margin-top: 4px; }
 .clacts { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 select.clsplit { font-size: 11.5px; padding: 3px 4px; max-width: 200px; }
 .actions select.clsplit { vertical-align: middle; }
+/* Copy links: checklist of a cluster's cases */
+.clpick { border: 1px solid var(--rule); border-radius: 6px; margin: 8px 0 4px; padding: 8px 10px; }
+.clpickbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.clpickn { margin-left: auto; color: var(--ink-2); font-size: 11px; font-family: var(--mono); }
+.clpickwarn:empty { display: none; }
+.clpickwarn { margin-top: 4px; }
+.clpicklist { list-style: none; padding: 0 !important; margin: 6px 0 0; max-height: 280px; overflow-y: auto; }
+.clpicklist li { border-top: 1px dashed var(--rule); }
+.clpicklist label { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; cursor: pointer; }
+.clpicklist label .nn { flex: none; }
+.clpicklist input { flex: none; width: auto; margin: 0; align-self: center; }
+.clpicklist label > span:last-child { flex: 1; min-width: 0; }
+.clpickbar .linkbtn { padding: 0; }
+.clpicklist label .sub { display: block; color: var(--ink-3); font-size: 11px; font-family: var(--mono); }
+.clpicklist label.nolink { opacity: .55; cursor: default; }
 
 /* ---- top-N slider in the view bar */
 #viewbar .topnwrap input[type=range] { width: 130px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; height: auto; accent-color: var(--ink); }

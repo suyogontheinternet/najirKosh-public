@@ -962,43 +962,59 @@
     return { nodes, links: keep };
   }
 
-  // neighbourhood graph around a case or an entity
+  // ---- Focus view layout: each kind of neighbour gets its own wedge around the centre, always in the same direction
+  // (a case: judges up, acts right, citations below, institutions left), the most important nearest the centre.
+  // A wedge shows its top few; its "+N more" chip opens the rest (WOPEN), "Show fewer" closes it again.
+  let WEDGES = [], WBOX = [], WOPEN = new Set(), WHOVER = null;
+  const entCount = new Map();
+  const entDeg = (type, v) => {
+    const k = type + "|" + v + "|" + CASES.length;
+    if (!entCount.has(k)) entCount.set(k, casesOfEntity(type, v).length);
+    return entCount.get(k);
+  };
+  // neighbourhood graph around a case or an entity; every neighbour carries its wedge (wg) and importance (ws)
   function dataFocus(f) {
-    const nodes = [], links = [], have = new Map();
+    const nodes = [], links = [], have = new Map(), tot = {};
     const addN = (n) => { if (!have.has(n.id)) { have.set(n.id, n); nodes.push(n); } return have.get(n.id); };
     const ent = (type, v, extra = {}) => addN({ id: `e:${type}:${v}`, kind: "ent", ent: type, label: v, deg: 1, ...extra });
     const caseN = (c, extra = {}) => addN({ id: c.id, kind: "case", c, ...extra });
     const link = (a, b, type) => links.push({ source: a, target: b, type });
+    const nCited = (c) => (citedBy.get(c.id) || []).length;
     if (f.type === "case") {
       const c = byId.get(f.key);
       const ctr = caseN(c, { centre: true, sz: 16 });
-      for (const j of c.judges) link(ctr.id, ent("judge", j, { deg: casesOfEntity("judge", j).length }).id, "judge");
+      for (const j of c.judges) { const d = entDeg("judge", j); link(ctr.id, ent("judge", j, { deg: d, wg: "judge", ws: d }).id, "judge"); }
       const acts = new Map();
       for (const p of c.provisions.slice(0, 14)) { const a = actOf(p); if (!acts.has(a)) acts.set(a, []); acts.get(a).push(p); }
-      for (const a of c.acts) if (!acts.has(a) && acts.size < 8) acts.set(a, []);
+      for (const a of c.acts) if (!acts.has(a) && acts.size < 12) acts.set(a, []);
       for (const [a, ps] of acts) {
-        const an = ent("act", a); link(ctr.id, an.id, "act");
-        for (const p of ps.slice(0, 4)) link(an.id, ent("prov", p, { sz: 4 }).id, "prov");
+        const d = entDeg("act", a), an = ent("act", a, { deg: d, wg: "act", ws: ps.length * 1e5 + d });
+        link(ctr.id, an.id, "act");
+        for (const p of ps.slice(0, 4)) link(an.id, ent("prov", p, { sz: 4, wp: an.id }).id, "prov");
       }
-      for (const i of c.institutions) link(ctr.id, ent("inst", i.name, { role: i.role }).id, "inst");
+      for (const i of c.institutions) { const d = entDeg("inst", i.name); link(ctr.id, ent("inst", i.name, { role: i.role, deg: d, wg: "inst", ws: d }).id, "inst"); }
       for (const k of c.cited) {
-        const t = byDec.get(k.decision_no);
-        const n = t ? caseN(t) : addN({ id: "x:" + k.decision_no, kind: "ext", ref: k, deg: citeAll.get(k.decision_no) || 1 });
+        const t = byDec.get(k.decision_no), w = citeAll.get(k.decision_no) || 0;
+        const n = t ? caseN(t, { wg: "cite", ws: w }) : addN({ id: "x:" + k.decision_no, kind: "ext", ref: k, deg: w || 1, wg: "cite", ws: w });
         link(ctr.id, n.id, "cite");
       }
-      for (const i of citedBy.get(c.id) || []) link(caseN(byId.get(i)).id, ctr.id, "cite");
-      return { nodes, links };
+      for (const i of citedBy.get(c.id) || []) { const t = byId.get(i); link(caseN(t, { wg: "citedby", ws: nCited(t) * 1e5 + (t.pub_order || 0) }).id, ctr.id, "cite"); }
+      return layoutWedges(f, { nodes, links }, tot);
     }
     if (f.type === "ext") {
       const ref = extRef.get(f.key) || { decision_no: f.key };
       const ctr = addN({ id: "x:" + f.key, kind: "ext", ref, deg: citeAll.get(f.key) || 1, centre: true, sz: 14 });
-      const citers = CASES.filter((c) => c.cited.some((k) => k.decision_no === f.key)).slice(0, 60);
-      for (const c of citers) link(caseN(c).id, ctr.id, "cite");
-      for (const [a, k] of notGeneric(counts((c) => c.acts, citers)).slice(0, 6)) {
-        const an = ent("act", a, { deg: k }); link(ctr.id, an.id, "act");
+      const all = CASES.filter((c) => c.cited.some((k) => k.decision_no === f.key)).sort((a, b) => nCited(b) - nCited(a) || b.pub_order - a.pub_order);
+      const citers = all.slice(0, 60);
+      tot.citer = all.length;
+      for (const c of citers) link(caseN(c, { wg: "citer", ws: nCited(c) * 1e5 + (c.pub_order || 0) }).id, ctr.id, "cite");
+      const acts = notGeneric(counts((c) => c.acts, citers));
+      tot.act = acts.length;
+      for (const [a, k] of acts.slice(0, WOPEN.has("act") ? 20 : 8)) {
+        const an = ent("act", a, { deg: k, wg: "act", ws: k }); link(ctr.id, an.id, "act");
         for (const c of citers) if (c.acts.includes(a)) link(c.id, an.id, "act-weak");
       }
-      return { nodes, links };
+      return layoutWedges(f, { nodes, links }, tot);
     }
     // entity focus
     const cases = casesOfEntity(f.type, f.key);
@@ -1006,18 +1022,133 @@
     const ranked = rankPrecedents(cases);
     const keySet = new Set(ranked.slice(0, 40).map((x) => x.key));
     const shown = cases.slice().sort((a, b) => (keySet.has(b.id) - keySet.has(a.id)) || (b.pub_order - a.pub_order)).slice(0, 60);
-    for (const c of shown) {
-      const role = f.type === "inst" ? (c.institutions.find((i) => i.name === f.key) || {}).role : null;
-      link(caseN(c, { role }).id, ctr.id, f.type);
-    }
+    tot.case = cases.length;
+    shown.forEach((c, i) => {
+      const role = f.type === "inst" ? (c.institutions.find((x) => x.name === f.key) || {}).role : null;
+      link(caseN(c, { role, wg: "case", ws: -i }).id, ctr.id, f.type);
+    });
     const rel = relatedEntities(f.type, f.key, cases);
-    for (const [type, list] of Object.entries(rel)) for (const [v, n] of list.slice(0, 8)) {
-      const en = ent(type, v, { deg: n });
-      link(ctr.id, en.id, type);
-      for (const c of shown) if (entityValues(type, c).includes(v)) link(c.id, en.id, type + "-weak");
+    for (const [type, list] of Object.entries(rel)) {
+      tot[type] = list.length;
+      for (const [v, n] of list.slice(0, WOPEN.has(type) ? 20 : 8)) {
+        const en = ent(type, v, { deg: n, wg: type, ws: n });
+        link(ctr.id, en.id, type);
+        for (const c of shown) if (entityValues(type, c).includes(v)) link(c.id, en.id, type + "-weak");
+      }
     }
-    return { nodes, links };
+    return layoutWedges(f, { nodes, links }, tot);
   }
+  // cap each wedge, then give every neighbour its place (wx, wy) on rows of arcs inside its wedge
+  function layoutWedges(f, data, tot) {
+    const spec = f.type === "case" ? [["judge", "Judges"], ["act", "Acts & sections"], ["cite", "Cites"], ["citedby", "Cited by"], ["inst", "Institutions"]]
+      : f.type === "ext" ? [["citer", "Cases citing it"], ["act", "Acts they share"]]
+      : [["case", "Cases"], ["judge", "Judges"], ["act", "Acts"], ["prov", "Sections"]];
+    const homeAng = f.type === "case" ? -Math.PI / 2 : Math.PI / 2;   // the first wedge's direction: judges up, or cases down
+    const ctr = data.nodes.find((n) => n.centre);
+    const drop = new Set(), groups = [];
+    for (const [g, title] of spec) {
+      const ms = data.nodes.filter((n) => n.wg === g && !n.centre).sort((a, b) => b.ws - a.ws);
+      if (!ms.length) continue;
+      const big = g === "case" || g === "citer", cap = WOPEN.has(g) ? Infinity : big ? 15 : 6;
+      for (const n of ms.slice(cap)) drop.add(n.id);
+      groups.push({ g, title, ms: ms.slice(0, cap), total: Math.max(tot[g] || 0, ms.length) });
+    }
+    for (const n of data.nodes) if (n.wp && drop.has(n.wp)) drop.add(n.id);
+    data.nodes = data.nodes.filter((n) => !drop.has(n.id));
+    data.links = data.links.filter((l) => !drop.has(l.source) && !drop.has(l.target));
+    // wedge widths follow how much each holds (a lone judge still gets room for its name)
+    const gap = 0.1, weight = (gr) => Math.pow(Math.max(2, gr.ms.length), 0.75);
+    const sum = groups.reduce((s, gr) => s + weight(gr), 0), avail = 2 * Math.PI - gap * groups.length;
+    const R0 = (ctr ? radius(ctr) : 16) + 72;
+    let a = homeAng - (groups.length ? (avail * weight(groups[0])) / sum / 2 : 0);
+    WEDGES = [];
+    for (const gr of groups) {
+      const w = (avail * weight(gr)) / sum, a0 = a + 0.03, a1 = a + w - 0.03, mid = a + w / 2;
+      a += w + gap;
+      const sz = Math.max(...gr.ms.map((n) => radius(n)));
+      const withProv = gr.g === "act" && f.type === "case";
+      const step = Math.max(36, 2 * sz + 18), rowGap = withProv ? 74 : Math.max(42, 2 * sz + 16);
+      let r = R0, i = 0, last = R0;
+      while (i < gr.ms.length) {
+        const fit = Math.max(1, Math.floor(((a1 - a0) * r) / step) + 1), row = gr.ms.slice(i, i + fit);
+        const span = row.length > 1 ? Math.min(a1 - a0, ((row.length - 1) * step) / r) : 0;
+        row.forEach((n, j) => {
+          const t = row.length > 1 ? mid - span / 2 + (span * j) / (row.length - 1) : mid;
+          n.wx = r * Math.cos(t); n.wy = r * Math.sin(t); n.wr = i + j; n.wa = t; n.wrad = r;
+        });
+        last = r; i += fit; r += rowGap;
+      }
+      if (withProv) {   // the top acts' sections sit just outside them, fanned along the same direction
+        const off = new Set();
+        for (const an of gr.ms) {
+          const ps = data.nodes.filter((n) => n.wp === an.id);
+          if (an.wr >= 3) { for (const p of ps) off.add(p.id); continue; }
+          ps.forEach((p, j) => {
+            const t = an.wa + (j - (ps.length - 1) / 2) * (30 / (an.wrad + 34));
+            p.wx = (an.wrad + 34) * Math.cos(t); p.wy = (an.wrad + 34) * Math.sin(t); p.wr = an.wr + 0.5;
+          });
+        }
+        data.nodes = data.nodes.filter((n) => !off.has(n.id));
+        data.links = data.links.filter((l) => !off.has(l.source) && !off.has(l.target));
+        last += 34;
+      }
+      WEDGES.push({ g: gr.g, title: gr.title, ang: mid, r: last + sz + 22, shown: gr.ms.length, total: gr.total, open: WOPEN.has(gr.g) });
+    }
+    return data;
+  }
+  // a wedge's chips: open it fully, close it, or (a judge's 1,000 cases) list them all in the panel
+  function wedgeChips(w) {
+    const out = [], hidden = w.total - w.shown;
+    if (!w.open && hidden > 0) out.push({ t: `+${NE(hidden)} more`, go: () => { WOPEN.add(w.g); refresh(); } });
+    if (w.open) out.push({ t: "Show fewer", go: () => { WOPEN.delete(w.g); refresh(); } });
+    if (w.open && hidden > 0 && focus) {
+      const list = focus.type === "ext" && w.g === "citer" ? () => openExt(focus.key) : ENT[focus.type] && w.g === "case" ? () => openEntity(focus.type, focus.key) : null;
+      if (list) out.push({ t: `All ${NE(w.total)} in the list →`, go: list });
+    }
+    return out;
+  }
+  function drawWedges(ctx, scale) {
+    WBOX = [];
+    if (mode !== "focus" || !WEDGES.length) return;
+    const fs = (LZ * 11.5) / scale, cs = (LZ * 10.5) / scale;
+    ctx.textBaseline = "middle";
+    for (const w of WEDGES) {
+      const c = Math.cos(w.ang), s = Math.sin(w.ang), x = w.r * c, y = w.r * s;
+      const align = Math.abs(c) < 0.35 ? "center" : c > 0 ? "left" : "right";
+      const head = `${w.title} · ${NE(w.total)}`;
+      ctx.textAlign = align;
+      ctx.font = `700 ${fs}px ${DISPLAY}`;
+      ctx.globalAlpha = highlight.size ? 0.55 : 1;
+      ctx.lineJoin = "round"; ctx.lineWidth = fs * 0.35; ctx.strokeStyle = rgba(T.paper, 0.9); ctx.strokeText(head, x, y);
+      ctx.fillStyle = T.ink2; ctx.fillText(head, x, y);
+      // chips under the heading, side by side
+      ctx.font = `600 ${cs}px ${DISPLAY}`;
+      const chips = wedgeChips(w), padX = 7 / scale, h = cs + 8 / scale, gapX = 5 / scale;
+      const ws = chips.map((ch) => ctx.measureText(ch.t).width + 2 * padX);
+      const total = ws.reduce((p, q) => p + q, 0) + gapX * Math.max(0, chips.length - 1);
+      let cx = align === "center" ? x - total / 2 : align === "left" ? x : x - total;
+      const cy = y + fs * 0.6 + 4 / scale;
+      ctx.textAlign = "center";
+      chips.forEach((ch, i) => {
+        const bx = { x0: cx, x1: cx + ws[i], y0: cy, y1: cy + h, go: ch.go, k: w.g + i };
+        const hot = WHOVER === bx.k;
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx.x0, bx.y0, ws[i], h, h / 2); else ctx.rect(bx.x0, bx.y0, ws[i], h);
+        ctx.fillStyle = hot ? T.surface : T.paper; ctx.fill();
+        ctx.lineWidth = 1 / scale; ctx.strokeStyle = hot ? T.ink2 : T.ruleStrong; ctx.stroke();
+        ctx.fillStyle = T.ink; ctx.fillText(ch.t, cx + ws[i] / 2, cy + h / 2 + 0.5 / scale);
+        WBOX.push(bx);
+        cx += ws[i] + gapX;
+      });
+    }
+    ctx.globalAlpha = 1;
+  }
+  const wedgeChipAt = (e) => {
+    if (mode !== "focus" || !WBOX.length) return null;
+    const r = el.getBoundingClientRect(), p = Graph.screen2GraphCoords(e.clientX - r.left, e.clientY - r.top);
+    return WBOX.find((b) => p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1) || null;
+  };
 
   // ------------------------------------------------------------------ entities
   function entityValues(type, c) {
@@ -1044,7 +1175,7 @@
     const cases = nodes.filter((n) => n.kind === "case" && !n.dim);
     for (const n of nodes) { n.w = 0; n.wn = 0; n.centres = null; }
     G.centres = [];
-    if (!G.picked.size) {
+    if (!G.picked.size || mode === "focus") {
       G.maxW = 1; CL.list = []; CL.byNode = new Map();
       if (mode === "all" && cases.length > 1500) computeClusters(nodes, ["cat"]);   // big views group by topic so they can collapse
       return;
@@ -1193,7 +1324,7 @@
     let ns = [];
     // a case held by a gravity centre feels only a little of the pull to the middle: otherwise the heaviest cases of
     // every cluster sink into one dense core and the clusters smear into each other
-    const f = (alpha) => { for (const n of ns) { const kk = k * (n.centres && G.pull ? 0.15 : 1 + 2 * (n.wn || 0) * G.weight) * alpha; n.vx -= n.x * kk; n.vy -= n.y * kk; } };
+    const f = (alpha) => { for (const n of ns) { if (n.wx != null && mode === "focus") continue; const kk = k * (n.centres && G.pull ? 0.15 : 1 + 2 * (n.wn || 0) * G.weight) * alpha; n.vx -= n.x * kk; n.vy -= n.y * kk; } };
     f.initialize = (x) => { ns = x; };
     return f;
   }
@@ -1205,6 +1336,7 @@
       if (mode !== "focus") { for (const n of ns) if (n.fx != null) { n.fx = null; n.fy = null; } return; }
       for (const n of ns) {
         if (n.centre) { n.fx = 0; n.fy = 0; continue; }
+        if (n.wx != null) { n.vx += (n.wx - n.x) * 0.3; n.vy += (n.wy - n.y) * 0.3; continue; }   // its place in its wedge
         const r = n.kind === "ent" ? R[n.ent] : R[n.kind] || 150;
         const d = Math.hypot(n.x, n.y) || 1, k = (r - d) / d * 0.2 * alpha;
         n.vx += n.x * k; n.vy += n.y * k;
@@ -1242,7 +1374,7 @@
     const wn = (x) => (typeof x === "object" ? x.wn || 0 : 0);
     // in the all-cases view, cases held in a cluster repel each other less, so a cluster stays a compact island
     const sep = (n) => (mode === "all" && n.centres && G.pull ? 0.35 : 1);
-    Graph.d3Force("charge").strength((n) => (mode === "focus" ? -70 : mode === "top" ? (n.key ? -180 : -20) : -60) * sep(n) * (1 + 1.5 * (n.wn || 0) * Math.min(G.weight, 1.5)));
+    Graph.d3Force("charge").strength((n) => (mode === "focus" ? (n.wx != null ? -4 : -70) : mode === "top" ? (n.key ? -180 : -20) : -60) * sep(n) * (1 + 1.5 * (n.wn || 0) * Math.min(G.weight, 1.5)));
     // with gravity clusters on, a link that crosses from one cluster to another (or to a shared, unclustered precedent)
     // is only a weak tie: otherwise citations drag members out of their cluster and the clusters smear together
     const byId2 = new Map(Graph.graphData().nodes.map((n) => [n.id, n]));
@@ -1252,7 +1384,8 @@
       const a = clOf(l.source), b = clOf(l.target);
       return a && b ? (a === b ? 1 : 0.06) : a || b ? 0.1 : 1;
     };
-    Graph.d3Force("link").strength((l) => (l.type && l.type.endsWith("-weak") ? 0.01 : 1 / Math.min(deg.get(id(l.source)) || 1, deg.get(id(l.target)) || 1)) *
+    const placed = (x) => typeof x === "object" && (x.wx != null || x.centre);
+    Graph.d3Force("link").strength((l) => (mode === "focus" && placed(l.source) && placed(l.target) ? 0 : l.type && l.type.endsWith("-weak") ? 0.01 : 1 / Math.min(deg.get(id(l.source)) || 1, deg.get(id(l.target)) || 1)) *
       (1 + Math.max(wn(l.source), wn(l.target)) * G.weight) * cross(l));
     Graph.d3Force("link").distance((l) => (mode === "top" ? 28 : l.type === "cite" ? 40 : 55));
   }
@@ -1544,11 +1677,19 @@
     }
   })(Graph.onRenderFramePost()));
   Graph.onRenderFramePost(((prev) => (ctx, scale) => { prev(ctx, scale); drawTrail(ctx, scale); })(Graph.onRenderFramePost()));
+  Graph.onRenderFramePost(((prev) => (ctx, scale) => { prev(ctx, scale); drawWedges(ctx, scale); })(Graph.onRenderFramePost()));
+  // a wedge's chip ("+12 more", "Show fewer") takes the click before anything under it
+  el.addEventListener("click", (e) => { const b = wedgeChipAt(e); if (b) { e.stopPropagation(); nodeClickAt = Date.now(); b.go(); } }, true);
+  el.addEventListener("mousemove", (e) => {
+    const b = wedgeChipAt(e), k = b ? b.k : null;
+    if (k !== WHOVER) { WHOVER = k; if (!hoverNode) el.style.cursor = b ? "pointer" : null; }
+  });
   window.addEventListener("resize", () => Graph.width(el.clientWidth).height(el.clientHeight));
   // a narrow graph area keeps the view title to one line (style.css #viewbar.narrow)
   if (window.ResizeObserver) new ResizeObserver(() => $("viewbar").classList.toggle("narrow", el.clientWidth < 880)).observe(el);
   let mouse = { x: 0, y: 0 }, labelBoxes = [];
   window.NKPLabels = () => labelBoxes.map((b) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }));
+  window.NKPWedges = () => ({ wedges: WEDGES, chips: WBOX.map((b) => ({ ...Graph.graph2ScreenCoords((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2), k: b.k })), open: [...WOPEN] });
   function placeTip() {
     const t = $("tooltip"); if (t.style.display !== "block") return;
     const r = t.getBoundingClientRect();
@@ -1870,7 +2011,8 @@
     select(null);
     showClusterKeys(cl);
     showPanel(`<div class="etype">Cluster · ${NE(cs.length)} cases</div><h2>${esc(cl.label)}</h2>${crumbsHTML()}
-      <div class="actions"><button class="btn primary" data-clf="${esc(cl.key)}" title="Show only this cluster's cases on the graph (Esc to return)">Focus</button> <button class="btn" data-cluster-topic="1">Use as topic</button> ${splitSelect(cl)} <button class="linkbtn" data-clexp="1">All clusters ›</button></div>
+      <div class="actions"><button class="btn primary" data-clf="${esc(cl.key)}" title="Show only this cluster's cases on the graph (Esc to return)">Focus</button> <button class="btn" data-cluster-topic="1">Use as topic</button> <button class="btn" data-cllinks="1" aria-expanded="false" title="Pick cases and copy their nkp.gov.np links, one per line (to paste as sources in NotebookLM)">Copy links</button> ${splitSelect(cl)} <button class="linkbtn" data-clexp="1">All clusters ›</button></div>
+      <div class="clpick hidden"></div>
       <div class="clgrid">
         <div><span class="cllab">Cohesion</span>${d.cohesion == null ? `<span class="hint">—</span>` : `<b>${pct(d.cohesion)}</b><span class="clsub">${esc(d.cohesionOf)}</span>`}</div>
         <div><span class="cllab">Decided</span>${yearSpark(d)}</div>
@@ -1879,12 +2021,60 @@
       <h3>What sets it apart</h3><div class="clfeats">${d.feats.map(featChip).join("") || `<span class="hint">nothing stands out from the rest of the screen</span>`}</div>
       <h3>Most-cited precedents in this cluster</h3><ul class="rows">${rankPrecedents(cs).filter((x) => x.topic > 0).slice(0, 8).map(precRow).join("")}</ul>
       <h3>Cases</h3><ul class="rows">${cs.slice(0, 80).map((c) => caseRow(c)).join("")}</ul>`);
+    const lb = $("detail").querySelector("[data-cllinks]");
+    if (lb) lb.onclick = () => toggleLinkPicker(cs, lb, $("detail").querySelector(".clpick"));
     const btn = $("detail").querySelector("[data-cluster-topic]");
     if (btn) btn.onclick = () => {
       const [f, v] = cl.key.split("|");
       if (FILTER_OF[f]) setFilter(FILTER_OF[f], v);
       else { searchIds = new Set(cs.map((c) => c.id)); searchTerms = []; searchLabel = "cluster: " + cl.label; $("searchinfo").textContent = `${cs.length} judgement(s) in this cluster`; goTop(); }
     };
+  }
+  // Copy links: every case's own nkp.gov.np page (the full_detail address it was downloaded from), one per line,
+  // ready to paste as website sources in NotebookLM. Only real full_detail links; anything else is skipped.
+  const NOTEBOOKLM_MAX = 50;   // sources per notebook on NotebookLM's free plan (paid plans allow more)
+  const realLink = (c) => /^https:\/\/nkp\.gov\.np\/full_detail\/\d+$/.test(c.url || "");
+  // the Copy links button opens a checklist of the cluster's cases (all ticked) under the buttons; Copy copies the ticked ones
+  function toggleLinkPicker(cs, lb, box) {
+    const open = box.classList.toggle("hidden") === false;
+    lb.setAttribute("aria-expanded", open);
+    if (!open || box.dataset.ready) return;
+    box.dataset.ready = "1";
+    box.innerHTML = `<div class="clpickbar"><button class="linkbtn" data-pk="all">All</button> · <button class="linkbtn" data-pk="none">None</button>
+        <span class="clpickn"></span><button class="btn small primary" data-pk="copy">Copy</button></div>
+      <div class="clpickwarn hint"></div>
+      <ul class="clpicklist">${cs.map((c, i) => `<li><label${realLink(c) ? "" : ` class="nolink" title="No nkp.gov.np link stored for this case"`}><input type="checkbox" data-i="${i}"${realLink(c) ? " checked" : " disabled"}>${nn(c.decision_no)}<span>${c.party_line ? esc(c.party_line) : `<span class="hint">parties not found</span>`}<span class="sub">${NE(c.decision_date_bs || "")}${realLink(c) ? "" : " · no nkp.gov.np link"}</span></span></label></li>`).join("")}</ul>`;
+    const boxes = [...box.querySelectorAll("input[data-i]:not(:disabled)")];
+    const picked = () => boxes.filter((x) => x.checked).map((x) => cs[+x.dataset.i]);
+    const copyBtn = box.querySelector('[data-pk="copy"]');
+    const count = () => {
+      const n = picked().length;
+      box.querySelector(".clpickn").textContent = `${NE(n)} of ${NE(boxes.length)} selected`;
+      copyBtn.textContent = `Copy ${NE(n)} link${n === 1 ? "" : "s"}`; copyBtn.disabled = !n;
+      box.querySelector(".clpickwarn").textContent = n > NOTEBOOKLM_MAX ? `NotebookLM's free plan takes ${NOTEBOOKLM_MAX} sources per notebook.` : "";
+    };
+    box.querySelector('[data-pk="all"]').onclick = () => { boxes.forEach((x) => { x.checked = true; }); count(); };
+    box.querySelector('[data-pk="none"]').onclick = () => { boxes.forEach((x) => { x.checked = false; }); count(); };
+    box.querySelector(".clpicklist").onchange = count;
+    copyBtn.onclick = () => copyClusterLinks(picked(), copyBtn, count);
+    count();
+  }
+  async function copyClusterLinks(cs, b, after) {
+    const urls = [...new Set(cs.filter(realLink).map((c) => c.url))];
+    if (!urls.length) { toast("No cases with an nkp.gov.np link are selected"); return; }
+    const text = urls.join("\n");
+    let ok = await navigator.clipboard.writeText(text).then(() => true, () => false);
+    if (!ok) {   // some browsers refuse the clipboard API; the older copy command still works from a click
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;left:-9999px;top:0";
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      ta.remove();
+    }
+    if (!ok) { toast("Couldn't copy to the clipboard"); return; }
+    b.textContent = `Copied ${NE(urls.length)} ✓`; setTimeout(after, 2500);
+    toast(`Copied ${NE(urls.length)} link${urls.length === 1 ? "" : "s"}`
+      + (urls.length > NOTEBOOKLM_MAX ? `. NotebookLM's free plan takes ${NOTEBOOKLM_MAX} sources per notebook, so paste them in batches or untick some cases.` : ""));
   }
   function expandCluster(cl) {
     CL.state = "off"; updateCollapseBtn(); showClusterKeys(cl);
@@ -2071,7 +2261,7 @@
     const d = DRILL[i]; if (!d) return;
     DRILL.length = i;
     const h = d.snap;
-    mode = h.mode; focus = h.focus;
+    mode = h.mode; focus = h.focus; WOPEN.clear();
     for (const [k, x] of Object.entries(FILTERS)) $(x.el).value = h.f[k];
     $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
@@ -2129,6 +2319,12 @@
     for (const n of sel) {
       const p = pos(n), r = (n._r || radius(n)) + 14;
       x0 = Math.min(x0, p.x - r); x1 = Math.max(x1, p.x + r); y0 = Math.min(y0, p.y - r); y1 = Math.max(y1, p.y + r);
+    }
+    // Focus view: the wedge headings and their "+N more" chips stay in the frame too
+    if (mode === "focus") for (const w of WEDGES) {
+      const c = Math.cos(w.ang), x = w.r * c, y = w.r * Math.sin(w.ang);
+      x0 = Math.min(x0, c < -0.35 ? x - 140 : x - 60); x1 = Math.max(x1, c > 0.35 ? x + 140 : x + 60);
+      y0 = Math.min(y0, y - 16); y1 = Math.max(y1, y + 40);
     }
     // Focus view: one fit that already has the focused node in the middle (the box is made symmetric around it),
     // instead of fitting the neighbourhood and then panning a second time
@@ -2268,6 +2464,8 @@
   // the visible part of the graph, refreshed once per frame by the grid pass
   let VIEW = null;
   const onScreen = (n) => !VIEW || (n.x >= VIEW.x0 && n.x <= VIEW.x1 && n.y >= VIEW.y0 && n.y <= VIEW.y1);
+  // in a focus view the centre is selected, which lights every neighbour: name only each wedge's top three then
+  const wedgeQuiet = (n) => mode === "focus" && (n.wr != null || n.wp) && (!hoverNode || hoverNode.centre);
   function drawNode(n, ctx, scale) {
     if (isCollapsed(n)) return;
     const target = radius(n) * (n.small || n.kind === "ent" || n.centre ? 1 : 1 + 0.9 * (n.cn || 0) ** 1.5);
@@ -2302,8 +2500,8 @@
       if (n.role) { ctx.lineWidth = 2; ctx.strokeStyle = n.role === "petitioner" ? T.olive : T.red; ctx.stroke(); }
       if (selected === n.id || n.centre) { ctx.beginPath(); ctx.arc(n.x, n.y, r + 1.8, 0, 2 * Math.PI); ctx.lineWidth = selected === n.id ? 2 : 1.2; ctx.strokeStyle = selected === n.id ? T.red : T.ink2; ctx.stroke(); }
       // labels only where they help: hover, selection, the focus centre, a few key precedents, or when zoomed in
-      const show = onScreen(n, ctx) && (hoverNode === n || selected === n.id || n.centre || (lit && keyPick == null) || scale > 2.6) ||
-        (n.key && n.prec && n.prec.rank < 6) || (mode === "focus" && focusCases <= 12);
+      const show = onScreen(n, ctx) && (hoverNode === n || selected === n.id || n.centre || (lit && keyPick == null && !wedgeQuiet(n)) || scale > 2.6) ||
+        (n.key && n.prec && n.prec.rank < 6) || (mode === "focus" && (n.wr != null ? n.wr < 3 : focusCases <= 12));
       if (show && !faded && !n.small) {
         label(ctx, nodeTitle(n.c), n.x, n.y + r + 2, scale, T.ink, n.key || n.centre ? 12.5 : 11, true);
       }
@@ -2328,7 +2526,7 @@
       shapePathRot(ctx, st.shape, n.x, n.y, r, ang);
       ctx.fillStyle = st.color; ctx.fill();
       if (n.centre || selected === n.id) { shapePathRot(ctx, st.shape, n.x, n.y, r + 2.2, ang); ctx.lineWidth = selected === n.id ? 2 : 1.2; ctx.strokeStyle = selected === n.id ? T.red : T.ink2; ctx.stroke(); }
-      if (n.centre || selected === n.id || mode === "focus" || scale > 1.8 || hoverNode === n || (lit && keyPick == null)) label(ctx, trunc(n.label, n.centre ? 60 : 34), n.x, n.y + r + 2, scale, T.ink, n.centre ? 13 : 10.5, n.centre || n.ent === "judge");
+      if (n.centre || selected === n.id || (mode === "focus" && !n.wp && (n.wr == null || n.wr < 3)) || scale > 1.8 || hoverNode === n || (lit && keyPick == null && !wedgeQuiet(n))) label(ctx, trunc(n.label, n.centre ? 60 : 34), n.x, n.y + r + 2, scale, T.ink, n.centre ? 13 : 10.5, n.centre || n.ent === "judge");
     }
     ctx.globalAlpha = 1;
   }
@@ -2714,7 +2912,8 @@
       else if (nd.centres) {
         nd.x = nd.centres.reduce((s, c) => s + c.ax, 0) / nd.centres.length + (Math.random() - 0.5) * 20;
         nd.y = nd.centres.reduce((s, c) => s + c.ay, 0) / nd.centres.length + (Math.random() - 0.5) * 20;
-      } else if (mode === "focus") { const a = Math.random() * 6.283; nd.x = nd.centre ? 0 : 120 * Math.cos(a); nd.y = nd.centre ? 0 : 120 * Math.sin(a); }
+      } else if (mode === "focus" && nd.wx != null) { nd.x = nd.wx; nd.y = nd.wy; }
+      else if (mode === "focus") { const a = Math.random() * 6.283; nd.x = nd.centre ? 0 : 120 * Math.cos(a); nd.y = nd.centre ? 0 : 120 * Math.sin(a); }
     }
     G.calm = restore ? 300 : old.size && mode !== "focus" ? 60 : 0;
     G.ease = 1; G.fadeT = 0;
@@ -2881,13 +3080,13 @@
   function enterFocus(type, key) {
     history.push(snapshot());
     window.history.pushState({ nkpDepth: history.length }, "");
-    mode = "focus"; focus = { type, key };
+    mode = "focus"; focus = { type, key }; WOPEN.clear();
     refresh();
   }
   function goBack() {
     const h = history.pop();
     if (!h) { if (mode === "focus") { mode = $("topn").value === "all" ? "all" : "top"; focus = null; refresh(); } return; }
-    mode = h.mode; focus = h.focus;
+    mode = h.mode; focus = h.focus; WOPEN.clear();
     for (const [k, x] of Object.entries(FILTERS)) $(x.el).value = h.f[k];
     $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
