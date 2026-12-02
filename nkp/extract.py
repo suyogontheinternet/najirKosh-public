@@ -31,6 +31,7 @@ def ne_digits(s):
 # ---------------------------------------------------------------- dictionaries
 BENCH_MAP = [  # (Nepali keyword, English label) - order matters
     ("वृहद पूर्ण", "extended full bench"), ("वृहत् पूर्ण", "extended full bench"), ("बृहत् पूर्ण", "extended full bench"), ("बृहद पूर्ण", "extended full bench"),
+    ("बृहद् पूर्ण", "extended full bench"), ("बृहत पूर्ण", "extended full bench"), ("वृहत पूर्ण", "extended full bench"), ("वृहद् पूर्ण", "extended full bench"),
     ("विशेष", "special bench"), ("स्पेशल", "special bench"),
     ("पूर्ण", "full bench"), ("फूल", "full bench"), ("तीन न्यायाधीश", "full bench"),
     ("संयुक्त", "joint bench"), ("डिभिजन", "joint bench"),
@@ -165,8 +166,9 @@ CODE_PROC = {"WO": "रिट / Writ", "WH": "रिट / Writ", "WS": "रि�
              "RV": "पुनरावलोकन / Revision", "RE": "मुद्दा दोहोर्‍याई / Review leave",
              "RC": "साधक / Confirmation (saadhak)", "RB": "साधक / Confirmation (saadhak)",
              "CR": "पुनरावेदन / Appeal", "CI": "पुनरावेदन / Appeal", "FN": "निवेदन / Petition",
-             "MS": "निवेदन / Petition", "DF": "पूर्ण इजलास / Full-bench matter", "CF": "पूर्ण इजलास / Full-bench matter",
-             "RF": "पूर्ण इजलास / Full-bench matter", "NF": "पूर्ण इजलास / Full-bench matter", "LE": "निवेदन / Petition", "NF": "निवेदन / Petition"}
+             "MS": "निवेदन / Petition", "LE": "निवेदन / Petition", "NF": "निवेदन / Petition"}
+# DF / CF / RF (full-bench registers) say which bench heard it, not how the case came to court: the bench comes
+# from nkp.gov.np's own इजलास tag (nkp/bench.py), so they give no procedure here
 
 # doctrine / principle keywords (Nepali) -> tag
 DOCTRINES = [
@@ -526,8 +528,10 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
         if "इजलास" in l or "बेञ्च" in l or "बेन्च" in l:
             bench = l.split(",")[-1].strip()
             break
-    out["bench"] = bench
-    out["bench_en"] = bench_label(bench)
+    out["bench"] = bench                       # as printed in the judgement
+    # the broad family comes from nkp.gov.np's own इजलास tag when there is one (nkp/bench.py), else from the line
+    from .bench import family
+    out["bench_en"] = family((listing or {}).get("bench_tag")) or bench_label(bench)
 
     # judges (lines before the date line)
     judges = []
@@ -861,7 +865,8 @@ def extract_ids(con, ids):
         r = con.execute("SELECT html FROM raw WHERE id=? AND status=200", (cid,)).fetchone()
         if not r:
             continue
-        o = parse(cid, db.unpack(r["html"]), None, tagmap.get(cid), finder)
+        lr = con.execute("SELECT * FROM listing WHERE id=?", (cid,)).fetchone()
+        o = parse(cid, db.unpack(r["html"]), dict(lr) if lr else None, tagmap.get(cid), finder)
         store(con, o)
         out.append(o)
     con.commit()

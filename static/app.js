@@ -99,7 +99,20 @@
     ];
     return rows.filter(([k]) => f[k]).map(([k, say]) => `<p class="cnote">${say(f[k])}</p>`).join("");
   }
+  // one "case type": nkp.gov.np's own मुद्दाको किसिम, then the route to this court read from the judgement
+  // (पुनरावेदन, मुद्दा दोहोर्‍याई, साधक ...), left out when it only repeats the type ("रिट · रिट").
+  // Same rule as case_kind() in nkp/tags.py, which the tag row's links use.
+  const procNe = (c) => (c.procedure || "").split(" / ")[0];
+  const kindOf = (c) => {
+    const t = c.site_case_type, p = procNe(c);
+    return !t ? p || null : !p || p === t ? t : `${t} · ${p}`;
+  };
+  const PROC_TIP = "Read from the judgement's opening paragraph or its case-number code, not nkp.gov.np's own label";
   const unclear = (why) => ` <span class="cmark unc" title="${why}">uncertain</span>`;
+  // the bench type in nkp.gov.np's own words ("संयुक्त इजलास"); bench_type is "site words / English gloss"
+  const benchNe = (c) => (c.bench_type ? c.bench_type.split(" / ")[0] : c.bench_en || "");
+  const benchUnc = (c) => ((c.bench_unc || (c.flags || {}).bench)
+    ? unclear(`nkp.gov.np lists this under ${benchNe(c)}, but the judgement itself says ${c.bench || "something else"}${c.judges && c.judges.length ? ` and names ${c.judges.length} judge(s)` : ""}`) : "");
   const dateUnc = (c) => {
     const d = (c.flags || {}).date;
     return !d ? "" : unclear(d === "impossible" ? "As written on nkp.gov.np, but this is not a possible date"
@@ -123,10 +136,9 @@
 
   // ------------------------------------------------------------------ filters
   const FILTERS = {
-    type: { el: "f-type", label: "Case type", get: (c) => c.site_case_type },
+    type: { el: "f-type", label: "Case type", get: (c) => [c.site_case_type, kindOf(c)] },
     cat: { el: "f-cat", label: "Category", get: (c) => c.categories },
-    proc: { el: "f-proc", label: "Procedure", get: (c) => c.procedure },
-    bench: { el: "f-bench", label: "Bench", get: (c) => c.bench_en },
+    bench: { el: "f-bench", label: "Bench", get: (c) => c.bench_type || c.bench_en },
     out: { el: "f-out", label: "Outcome", get: (c) => c.site_outcome },
     judge: { el: "f-judge", label: "Judge", get: (c) => c.judges },
     act: { el: "f-act", label: "Act", get: (c) => c.acts },
@@ -138,10 +150,9 @@
   // ------------------------------------------------------------------ gravity factors
   const GFACTORS = [
     ["cite", "Citations · नजिर", (c) => c.cited.map((k) => "n" + k.decision_no).concat(c.decision_no ? ["n" + c.decision_no] : [])],
-    ["type", "Case type · किसिम", (c) => c.site_case_type],
+    ["type", "Case type · किसिम", kindOf],
     ["cat", "Category · विषय", (c) => c.categories],
-    ["proc", "Procedure · कार्यविधि", (c) => c.procedure],
-    ["bench", "Bench · इजलास", (c) => c.bench_en],
+    ["bench", "Bench · इजलास", (c) => c.bench_type || c.bench_en],
     ["out", "Outcome · फैसला", (c) => c.site_outcome],
     ["judge", "Judge · न्यायाधीश", (c) => c.judges],
     ["act", "Act · ऐन", (c) => c.acts],
@@ -229,6 +240,13 @@
       sel.innerHTML = `<option value="">— सबै / all —</option>` +
         counts(f.get).map(([v, n]) => `<option value="${esc(v)}">${esc(v)} (${n})</option>`).join("");
       sel.onchange = goTop;
+    }
+    // case type: nkp.gov.np's types, each with the routes to court (read from the judgements) nested under it
+    {
+      const kinds = counts(kindOf), opt = (v, n, txt) => `<option value="${esc(v)}">${txt} (${n})</option>`;
+      $("f-type").innerHTML = `<option value="">— सबै / all —</option>` + counts((c) => c.site_case_type).map(([t, n]) =>
+        opt(t, n, esc(t)) + kinds.filter(([k]) => k.startsWith(t + " · ")).map(([k, m]) => opt(k, m, `&nbsp;&nbsp;&nbsp;↳ ${esc(k.slice(t.length + 3))}`)).join("")).join("") +
+        kinds.filter(([k]) => !CASES.some((c) => c.site_case_type && (k === c.site_case_type || k.startsWith(c.site_case_type + " · ")))).map(([k, m]) => opt(k, m, esc(k))).join("");
     }
     $("provlist").innerHTML = counts((c) => c.provisions).slice(0, 3000).map(([v, n]) => `<option value="${esc(v)}">${n} cases</option>`).join("");
     for (const x of ["f-prov", "f-from", "f-to"]) $(x).onchange = goTop;
@@ -831,7 +849,7 @@
       <li class="${x.c ? "" : "ext"}" data-key="${x.key}" tabindex="0" title="Cited by ${x.topic} case(s) in this ${where}, ${x.all} in the whole database. Click to read.">
         <div class="kt">${nn(x.dn)} ${x.c ? esc(trunc(x.c.subject, 60)) : ""}</div>
         ${x.c ? aboutLine(x.c) : ""}
-        <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && x.c.bench_en ? ` · ${x.c.bench_en}` : ""}</div>
+        <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && benchNe(x.c) ? ` · ${esc(benchNe(x.c))}` : ""}</div>
         <div class="kc"><span>cited in ${where}</span><span class="dots"></span><b>${NE(x.topic)}</b></div>
         ${x.c && x.c.party_line ? `<div class="kparty">${esc(x.c.party_line)}</div>` : ""}
         ${x.c ? (x.c.key_principle ? `<div class="kp" title="Click to expand">${esc(x.c.key_principle)}${x.c.kp_unmatched ? " (not matched word for word to the page)" : ""}</div>` : "") : `<div class="kr">not downloaded yet — click to ${EXT.fetchButton ? "fetch it" : "see who cites it"}</div>`}
@@ -855,6 +873,7 @@
   function colorKey(c) {
     const by = $("colorby").value;
     if (by === "category") return famOf(c.categories[0]);
+    if (by === "kind") return kindOf(c) || "(none)";
     return c[by] != null ? String(c[by]) : "(none)";
   }
   function buildColors(list) {
@@ -1595,7 +1614,7 @@
   // weighted label propagation over the shared values of only the picked factors. Clusters get a soft hull,
   // a label, a hover card, and (in the all-cases view, zoomed out) collapse into one bubble each.
   const CL = { list: [], byNode: new Map(), state: "auto", k: 0, hulls: [], hullFrame: 0, bubbles: [] };
-  const FILTER_OF = { type: "type", cat: "cat", proc: "proc", bench: "bench", out: "out", judge: "judge", act: "act", inst: "inst", prin: "prin" };
+  const FILTER_OF = { type: "type", cat: "cat", bench: "bench", out: "out", judge: "judge", act: "act", inst: "inst", prin: "prin" };
   function computeClusters(nodes, override) {
     CL.list = []; CL.byNode = new Map();
     const cases = nodes.filter((n) => n.kind === "case" && !n.dim);
@@ -1617,7 +1636,7 @@
     } else {
       // weighted label propagation: a node joins the community its values point to most strongly;
       // big shared values (e.g. a bench type) count less than specific ones (a section, a citation)
-      const W = { cite: 3, prov: 1.6, act: 1.1, judge: 1, inst: 1, prin: 1.2, cat: 1.2, type: 0.6, proc: 0.6, bench: 0.4, out: 0.5, year: 0.5 };
+      const W = { cite: 3, prov: 1.6, act: 1.1, judge: 1, inst: 1, prin: 1.2, cat: 1.2, type: 0.6, bench: 0.4, out: 0.5, year: 0.5 };
       const memb = new Map();            // value key -> nodes
       const vals = new Map();            // node -> [value keys]
       for (const n of cases) {
@@ -1884,7 +1903,7 @@
   // What sets a cluster apart: values over-represented in it compared with all the cases on screen.
   // score = p·ln(p/q) (p = share in the cluster, q = share on screen) favours values that are both common
   // in the cluster and rare elsewhere, so a value every cluster has (e.g. a bench type) is not a label.
-  const DESC_FIELDS = ["cat", "act", "prov", "judge", "prin", "type", "proc", "out", "bench", "inst"];
+  const DESC_FIELDS = ["cat", "act", "prov", "judge", "prin", "type", "out", "bench", "inst"];
   const fieldVals = (f, c) => {
     const vs = [].concat(GF[f].get(c) || []).filter(Boolean);
     return f === "act" ? vs.filter((a) => !GENERIC_ACTS.some((g) => a.startsWith(g))) : vs;
@@ -1946,7 +1965,7 @@
     };
     return cl.desc;
   }
-  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle", type: "Case type", proc: "Procedure", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
+  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
   const featChip = (x) => `<span class="clfeat" title="${esc(FIELD_LABEL[x.f] || x.f)}: ${esc(x.v)} — ${x.cnt} of the cluster's cases (${pct(x.p)}), ${x.lift.toFixed(1)}× as common as on screen"><i>${esc(FIELD_LABEL[x.f] || x.f)}</i>${esc(shortVal(x.f, x.v))} <small>${pct(x.p)} · ×${x.lift < 10 ? x.lift.toFixed(1) : Math.round(x.lift)}</small></span>`;
   // outcome colours are fixed by how common each outcome is on screen, so bars compare across clusters
   function outcomeColours() {
@@ -2521,7 +2540,7 @@
     if (n.kind === "case") {
       const c = n.c, x = rankIndex.get(c.decision_no);
       const date = c.decision_date_bs ? `${NE(c.decision_date_bs)}${c.decision_date_ad ? ` <small>${c.decision_date_ad}</small>` : ""}` : "";
-      const meta = [c.site_case_type, (c.procedure || "").split(" / ")[0], c.site_outcome].filter(Boolean).map(esc).join(" · ");
+      const meta = [kindOf(c), c.site_outcome].filter(Boolean).map(esc).join(" · ");
       const js = c.judges.length > 2 ? c.judges.map(surname) : c.judges;
       const laws = c.provisions.filter((p) => p.includes("महल") || !GENERIC_ACTS.some((g) => p.startsWith(g))).slice(0, 3);
       const lawsTxt = (laws.length ? laws.map(lawShort) : c.acts.filter((a) => realAct(a) && !GENERIC_ACTS.some((g) => a.startsWith(g))).slice(0, 2).map(shortAct)).map(esc).join(" · ");
@@ -2534,7 +2553,7 @@
         L("tags", topAbout(c).map((t) => aboutChip(t, false)).join("")) +
         L("parties", esc(c.party_line || c.short_parties || "")) +
         L("meta", meta) +
-        L("meta", [c.bench_en, js.join(", ")].filter(Boolean).map(esc).join(" · ")) +
+        L("meta", [benchNe(c), js.join(", ")].filter(Boolean).map(esc).join(" · ")) +
         L("laws", lawsTxt) +
         (c.key_principle ? L("prin", `<span class="tc-rl">${c.ratio_source === "text" ? "Holding (from text)" : "Ratio"}</span>${esc(c.key_principle)}`) : "") +
         L("why", why) +
@@ -2561,7 +2580,7 @@
       const acts = notGeneric(counts((c) => c.acts, all)).filter(([a]) => realAct(a)).slice(0, 3).map(([a]) => shortAct(a));
       const co = counts((c) => c.judges, all).filter(([j]) => j !== v).slice(0, 3).map(([j]) => j);
       return head + L("meta", yrs.length ? `Decisions ${NE(Math.min(...yrs))}–${NE(Math.max(...yrs))} BS` : "") +
-        L("meta", splitStr(counts((c) => c.bench_en, all), 3)) +
+        L("meta", splitStr(counts(benchNe, all), 3)) +
         L("laws", acts.map(esc).join(" · ")) +
         L("meta", co.length ? `Often sat with ${co.map(esc).join(", ")}` : "") +
         L("meta", splitStr(counts((c) => c.site_outcome, all))) + L("hint", "Click: judge page · Focus from there");
@@ -2592,7 +2611,7 @@
     if (n.kind === "case") {
       const c = n.c, by = (citedBy.get(c.id) || []).length;
       h = `${nn(c.decision_no)} <b>${esc(c.subject)}</b><br><span class="m">${nkpRef(c)}</span><br>${esc(c.short_parties)}<br>` +
-          `<span class="m">Decided ${NE(c.decision_date_bs || "?")} · ${esc(c.bench_en || "")}${c.site_outcome ? " · " + esc(c.site_outcome) : ""}</span>` +
+          `<span class="m">Decided ${NE(c.decision_date_bs || "?")} · ${esc(benchNe(c))}${c.site_outcome ? " · " + esc(c.site_outcome) : ""}</span>` +
           (n.prec ? `<br>Cited by <b>${n.prec.topic}</b> case(s) in this topic · ${n.prec.all} in all` : by ? `<br>Cited by ${by} downloaded case(s)` : "") +
           (n.role ? `<br>Institution's role here: <b>${n.role}</b>` : "") +
           (isRecent(c) ? `<br><span class="recent">● published in the latest NKP issue(s)</span>` : "") +
@@ -3020,7 +3039,7 @@
     if (ds.af2 && FILTERS[ds.af2]) $(FILTERS[ds.af2].el).value = ds.av2;
     setFilter(ds.af, ds.av);
   }
-  const caseRow = (c, extra = "") => `<li>${nn(c.decision_no)}<span class="clickable" data-case="${c.id}">${esc(trunc(c.subject, 60))}${aboutLine(c)}${c.party_line ? `<span class="rparty">${esc(c.party_line)}</span>` : ""}${c.key_principle ? `<span class="rratio">${esc(c.key_principle)}</span>` : ""}<span class="sub">${NE(c.decision_date_bs || "")} · ${esc(c.bench_en || "")}${c.site_outcome ? " · " + esc(c.site_outcome) : ""}</span></span>${extra}</li>`;
+  const caseRow = (c, extra = "") => `<li>${nn(c.decision_no)}<span class="clickable" data-case="${c.id}">${esc(trunc(c.subject, 60))}${aboutLine(c)}${c.party_line ? `<span class="rparty">${esc(c.party_line)}</span>` : ""}${c.key_principle ? `<span class="rratio">${esc(c.key_principle)}</span>` : ""}<span class="sub">${NE(c.decision_date_bs || "")} · ${esc(benchNe(c))}${c.site_outcome ? " · " + esc(c.site_outcome) : ""}</span></span>${extra}</li>`;
   const entLink = (type, v, n) => `<li><span class="clickable" data-ent="${type}" data-v="${esc(v)}">${esc(v)}</span>${n != null ? `<span class="n">${n} case${n === 1 ? "" : "s"}</span>` : ""}</li>`;
   const precRow = (x) => x.c
     ? `<li>${nn(x.dn)}<span class="clickable" data-case="${x.c.id}">${esc(trunc(x.c.subject, 60))}${aboutLine(x.c)}<span class="sub">${nkpRef(x.c)} · ${esc(trunc(firstPrinciple(x.c), 90))}</span></span><span class="n">cited ${x.topic}×</span></li>`
@@ -3227,11 +3246,11 @@
     const summary = `
       <dl class="kv">
         <dt>Outcome</dt><dd>${esc(c.site_outcome || "—")}</dd>
-        <dt>Bench</dt><dd>${esc(c.bench || "—")}${c.bench_en ? ` (${esc(c.bench_en)})` : ""}</dd>
+        <dt>Bench</dt><dd>${c.bench_type ? `<span class="badge clickable" data-filter="bench" data-v="${esc(c.bench_type)}" title="nkp.gov.np's इजलास type. Click for all cases of this bench type">${esc(c.bench_type)}</span>` : esc(c.bench || "—")}${benchUnc(c)}${c.bench_type && c.bench && c.bench.replace(/\s/g, "") !== benchNe(c).replace(/\s/g, "") ? `<span class="aswritten">as written in the judgement: ${esc(c.bench)}</span>` : ""}</dd>
         <dt>Decided</dt><dd>${NE(c.decision_date_bs || "?")} BS${c.decision_date_ad ? ` · ${c.decision_date_ad} AD` : ""}${dateUnc(c)}</dd>
         <dt>Published</dt><dd>ने.का.प. ${NE(c.nkp_year || "")}, ${esc(c.nkp_month_name || "")}, अङ्क ${NE(c.nkp_issue || "")} (भाग ${NE(c.nkp_volume || "")})${volUnc(c)}</dd>
         <dt>Case no.</dt><dd>${c.case_numbers.map(esc).join(", ") || "—"}</dd>
-        <dt>Type</dt><dd>${esc(c.site_case_type || "—")} · ${esc(c.procedure || "—")}</dd>
+        <dt>Case type</dt><dd>${c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(c.site_case_type)}" title="nkp.gov.np's मुद्दाको किसिम. Click for all cases of this type">${esc(c.site_case_type)}</span>` : ""}${procNe(c) && kindOf(c) !== c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(kindOf(c))}" title="${PROC_TIP}. Click for all cases of this type that came this way">${esc(procNe(c))}</span><span class="cmark" title="${PROC_TIP}">inferred</span>` : ""}${!c.site_case_type && !procNe(c) ? "—" : ""}</dd>
         <dt>Topics</dt><dd>${c.categories.map((x) => `<span class="badge clickable" data-filter="cat" data-v="${esc(x)}">${esc(x)}</span>`).join("") || "—"}${catUnc(c)}</dd>
         <dt>Principle tags</dt><dd>${c.principle_tags.map((x) => `<span class="badge clickable" data-filter="prin" data-v="${esc(x)}">${esc(x)}</span>`).join("") || "—"}</dd>
       </dl>

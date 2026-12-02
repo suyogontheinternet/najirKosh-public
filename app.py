@@ -7,6 +7,7 @@ import shlex
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 from nkp import db
+from nkp.bench import display as bench_display
 # nkp.extract pulls in BeautifulSoup (slow to import); load it only when first needed so the server starts sooner
 def norm(s):
     from nkp.extract import norm as _norm
@@ -67,6 +68,7 @@ def row_to_case(r, full=False, written=True):
     c.pop("search_blob", None)
     c.pop("subject_norm", None)
     c["flags"] = json.loads(c.pop("record_flags", None) or "{}")
+    c["bench_type"] = bench_display(c.pop("bench_tag", None))   # nkp.gov.np's own इजलास tag + English
     if not full:
         c.pop("full_text", None)
     from nkp import tags as _tags, constitution as _const
@@ -377,7 +379,7 @@ def compress(resp):
 @app.route("/api/case/<int:cid>")
 def case(cid):
     con = db.connect()
-    r = con.execute("SELECT * FROM cases WHERE id=?", (cid,)).fetchone()
+    r = con.execute("SELECT *, (SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases WHERE id=?", (cid,)).fetchone()
     if not r:
         abort(404)
     return jsonify(row_to_case(r, full=True))
@@ -402,7 +404,7 @@ def case_mentions(cid):
     """Where and how this judgement cites an act (?act=) or a section (?section=act — दफा N)."""
     from nkp import citecontext
     con = db.connect()
-    r = con.execute("SELECT * FROM cases WHERE id=?", (cid,)).fetchone()
+    r = con.execute("SELECT *, (SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases WHERE id=?", (cid,)).fetchone()
     if not r:
         abort(404)
     act, section = request.args.get("act"), request.args.get("section")

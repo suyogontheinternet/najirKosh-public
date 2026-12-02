@@ -21,8 +21,9 @@ import threading
 from collections import Counter, defaultdict
 
 from . import db
+from .bench import SITE_BENCH, display as bench_display
 
-VERSION = "v12"
+VERSION = "v13"
 
 # ---------------------------------------------------------------- spelling-tolerant matching
 _VOWELS = str.maketrans({"ी": "ि", "ू": "ु", "ॅ": "", "‌": "", "‍": "", "ँ": "ं", "व": "ब", "श": "स", "ष": "स"})
@@ -832,6 +833,17 @@ def _short_section(p):
 
 
 # -------------------------------------------------------------- build
+def case_kind(site_type, procedure):
+    """The one "case type" label: nkp.gov.np's own मुद्दाको किसिम, then the route to this court that we read from
+    the judgement (पुनरावेदन, मुद्दा दोहोर्‍याई, साधक ...), left out when it only repeats the type ("रिट · रिट")."""
+    proc = (procedure or "").split(" / ")[0]
+    if not site_type:
+        return proc or None
+    if not proc or proc == site_type:
+        return site_type
+    return "%s · %s" % (site_type, proc)
+
+
 def _family(r):
     t = r["site_case_type"]
     if t in FAMILY:
@@ -850,7 +862,8 @@ def _family(r):
 def _build():
     con = db.connect()
     rows = con.execute("SELECT id, decision_no, subject, bench_en, site_case_type, site_outcome, procedure, categories, category_basis, "
-                       "principles, acts, provisions, cited, full_text FROM cases").fetchall()
+                       "principles, acts, provisions, cited, full_text, "
+                       "(SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases").fetchall()
     cite_n = Counter()
     for r in rows:
         for k in json.loads(r["cited"] or "[]"):
@@ -962,17 +975,26 @@ def _build():
             else:
                 tags.append({"t": "law", "l": _short_act(a), "en": "Main law relied on", "f": "act", "v": a})
         # 4. procedure + outcome
+        #    the procedure is left out when it only repeats the case type or family ("रिट · रिट"); clicking
+        #    filters on the combined case type (case_kind) and the outcome
         proc = (r["procedure"] or "").split(" / ")
+        if proc[0] in (r["site_case_type"], fam):
+            proc = [""]
+        kind = case_kind(r["site_case_type"], r["procedure"])
         if proc[0] or r["site_outcome"]:
             l = " · ".join(x for x in (proc[0], r["site_outcome"]) if x)
-            en = " · ".join(x for x in (proc[1] if len(proc) > 1 else "", OUTCOME_EN.get(r["site_outcome"] or "", "")) if x)
-            tags.append({"t": "proc", "l": l, "en": en, "f": "out" if r["site_outcome"] else "proc",
-                         "v": r["site_outcome"] or r["procedure"], "f2": "proc" if r["site_outcome"] and r["procedure"] else None,
-                         "v2": r["procedure"]})
+            en = " · ".join(x for x in ((proc[1] + " (read from the judgement)") if len(proc) > 1 else "",
+                                        OUTCOME_EN.get(r["site_outcome"] or "", "")) if x)
+            pick = kind if proc[0] else None
+            tags.append({"t": "proc", "l": l, "en": en, "f": "out" if r["site_outcome"] else "type",
+                         "v": r["site_outcome"] or pick, "f2": "type" if r["site_outcome"] and pick else None,
+                         "v2": pick})
         # 5. signals
         if r["bench_en"] in BENCH_NE:
             ne, en = BENCH_NE[r["bench_en"]]
-            tags.append({"t": "signal", "l": ne, "en": en, "f": "bench", "v": r["bench_en"]})
+            if r["bench_tag"] in SITE_BENCH:        # nkp.gov.np's own wording for the bench ("फूल बेन्च इजलास")
+                ne, en = r["bench_tag"], SITE_BENCH[r["bench_tag"]][0]
+            tags.append({"t": "signal", "l": ne, "en": en, "f": "bench", "v": bench_display(r["bench_tag"]) or r["bench_en"]})
         n = cite_n.get(r["decision_no"], 0)
         if n >= landmark_min:
             tags.append({"t": "signal", "l": "नजिर · %d पटक उद्धृत" % n, "en": "Landmark: cited by %d downloaded cases" % n, "s": "landmark", "n": n})

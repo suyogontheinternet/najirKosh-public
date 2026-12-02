@@ -12,7 +12,7 @@ document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "
 /* and the saved text size (Advanced › Text size) */
 (function () { var v = +localStorage.getItem("nkp-fontscale") || 1.08, e = Math.min(v, innerWidth < 1100 ? 1.25 : 1.5), s = document.documentElement.style;
 s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.min(e, 1.25)); s.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1); })();</script>
-<link rel="stylesheet" href="/static/style.css?v=20261202fz4">
+<link rel="stylesheet" href="/static/style.css?v=20261202ct1">
 </head>
 <body>
 <aside id="sidebar">
@@ -83,9 +83,8 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 
   <details id="advanced">
     <summary>Advanced filters &amp; graph options</summary>
-    <label>मुद्दाको किसिम · Case type (site)<select id="f-type"></select></label>
+    <label title="nkp.gov.np's मुद्दाको किसिम, with the route to court (appeal, review leave, साधक …) read from the judgement nested under it">मुद्दाको किसिम · Case type<select id="f-type"></select></label>
     <label>विषय · Category<select id="f-cat"></select></label>
-    <label>कार्यविधि · Procedure<select id="f-proc"></select></label>
     <label>इजलास · Bench<select id="f-bench"></select></label>
     <label>फैसलाको किसिम · Outcome (site)<select id="f-out"></select></label>
     <label>न्यायाधीश · Judge<select id="f-judge"></select></label>
@@ -109,8 +108,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
     <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
     <label>Colour cases by<select id="colorby">
       <option value="category">Case family · विषय समूह</option>
-      <option value="procedure">Procedure · कार्यविधि</option>
-      <option value="site_case_type">Case type (site)</option>
+      <option value="kind">Case type · मुद्दाको किसिम</option>
       <option value="bench_en">Bench · इजलास</option>
       <option value="site_outcome">Outcome (site)</option>
       <option value="nkp_year">Edition year</option>
@@ -167,6 +165,6 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 </aside>
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
-<script defer src="/static/app.js?v=20261202fz4"></script>
+<script defer src="/static/app.js?v=20261202ct1"></script>
 </body>
 </html>

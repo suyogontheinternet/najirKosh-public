@@ -10,10 +10,10 @@ import re
 import threading
 from collections import Counter
 
-from . import db
+from . import bench, db
 from .extract import norm
 
-VERSION = "v24"
+VERSION = "v25"
 CACHE_DIR = os.path.join(os.path.dirname(db.DB_PATH), "cache")
 LEAN_JSON = ["case_numbers", "judges", "categories", "principle_tags", "acts", "provisions", "cited", "institutions"]
 LEAN_COLS = ["id", "decision_no", "subject", "nkp_volume", "nkp_year", "nkp_month_name", "nkp_issue", "pub_order",
@@ -120,7 +120,8 @@ def build_cases(helpers, with_ratio):
     amap = tags.act_map()
     jmap = tags.judge_map()
     con = db.connect()
-    rows = con.execute("SELECT %s, parties, principles, substr(full_text, 1, 5000) AS head FROM cases" % ", ".join(LEAN_COLS)).fetchall()
+    rows = con.execute("SELECT %s, parties, principles, substr(full_text, 1, 5000) AS head, "
+                       "(SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases" % ", ".join(LEAN_COLS)).fetchall()
     out, party_lists = [], {}
     for r in rows:
         c = {k: r[k] for k in LEAN_COLS}
@@ -138,8 +139,12 @@ def build_cases(helpers, with_ratio):
             c["const_inf"] = {n: ("u" if v["basis"] == "uncertain" else "i") for n, v in cn.items() if not v.get("explicit")}
         c["judges"] = tags.clean_judges(c["judges"], jmap)
         c["institutions"] = tags.clean_institutions(c["institutions"])
-        if json.loads(c.pop("record_flags") or "{}").get("date"):   # the year filter then goes by publication year
+        rflags = json.loads(c.pop("record_flags") or "{}")
+        if rflags.get("date"):              # the year filter then goes by publication year
             c["date_unc"] = 1
+        c["bench_type"] = bench.display(r["bench_tag"])   # nkp.gov.np's own इजलास tag + English gloss
+        if rflags.get("bench"):             # the judgement's own bench line names another kind of bench
+            c["bench_unc"] = 1
         c["principle_tags"] = tags.clean_principle_tags(c["principle_tags"], tags.principles_text(json.loads(r["principles"] or "[]")))
         c["decision_date_bs"] = pad_bs(c["decision_date_bs"])
         c["url"] = "https://nkp.gov.np/full_detail/%d" % c["id"]

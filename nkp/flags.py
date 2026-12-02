@@ -7,8 +7,9 @@ Writes only:
   cases.record_flags  JSON warnings shown on the case: duplicate copies, a page that repeats another case's text,
                       a decision number used by two cases, a date or volume number that cannot be right
   cases.subject_norm  the मुद्दा line in its most common spelling, for search only (cases.subject is untouched)
-  cases.search_blob   gets subject_norm (and a newly filled bench type) appended
-  cases.bench_en      the bench type, only where it was empty (cases.bench keeps the site's spelling)
+  cases.search_blob   gets subject_norm and nkp.gov.np's इजलास tag appended
+  cases.bench_en      the broad bench family, from nkp.gov.np's इजलास tag (nkp/bench.py); from the judgement's
+                      bench line only when there is no tag and it was empty (cases.bench keeps the page's spelling)
 Run it again after extracting or re-labelling cases, which rebuild the search text.
 """
 import difflib
@@ -18,6 +19,7 @@ import sys
 from collections import Counter, defaultdict
 
 from . import db
+from .bench import SITE_BENCH, conflict, family
 from .extract import bench_label, norm
 
 SQUASH = re.compile(r"[\W_]+")
@@ -98,6 +100,9 @@ def record_flags(rows):
             flags.setdefault(r["id"], {})["date"] = "after_publication"
         if r["nkp_volume"] and r["nkp_volume"] > 100:     # the journal has had fewer than 100 volumes
             flags.setdefault(r["id"], {})["volume"] = "impossible"
+        # the judgement's own bench line names another kind of bench than nkp.gov.np's इजलास tag
+        if conflict(r.get("bench_tag"), r["bench"]):
+            flags.setdefault(r["id"], {})["bench"] = "page_differs"
     return flags
 
 
@@ -118,7 +123,8 @@ def plan(con):
     cols = {r[1] for r in con.execute("PRAGMA table_info(cases)")}
     extra = [c for c in ("record_flags", "subject_norm") if c in cols]
     rows = [dict(r) for r in con.execute(
-        "SELECT id, decision_no, subject, nkp_year, nkp_volume, decision_date_bs, bench, bench_en, full_text, search_blob%s "
+        "SELECT id, decision_no, subject, nkp_year, nkp_volume, decision_date_bs, bench, bench_en, full_text, search_blob%s, "
+        "(SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag "
         "FROM cases" % "".join(", " + c for c in extra))]
     flags, subs = record_flags(rows), subject_norms(rows)
     changes = {}
@@ -132,7 +138,15 @@ def plan(con):
             new["subject_norm"] = s
         blob = r["search_blob"] or ""
         add = []
-        if r["bench_en"] is None and bench_label(r["bench"]):
+        tag = r["bench_tag"] if r["bench_tag"] in SITE_BENCH else None
+        if tag:
+            if family(tag) != r["bench_en"]:
+                new["bench_en"] = family(tag)
+            if norm(tag).lower() not in blob:
+                add.append(norm(tag).lower())
+            if family(tag) not in blob:
+                add.append(family(tag))
+        elif r["bench_en"] is None and bench_label(r["bench"]):
             new["bench_en"] = bench_label(r["bench"])
             add.append(new["bench_en"])
         if s and norm(s).lower() not in blob:
@@ -168,15 +182,9 @@ def main():
     changes, flags, rows = plan(con)
     print("%d cases would change; by field: %s" % (len(changes), dict(Counter(k for n in changes.values() for k in n))))
     print("warnings:", dict(Counter(k for f in flags.values() for k in f)))
-    print("bench types filled:", dict(Counter(n["bench_en"] for n in changes.values() if "bench_en" in n)))
-    filled = {}
-    for r in rows:
-        if r["bench_en"] is None and bench_label(r["bench"]):
-            filled[r["bench"]] = bench_label(r["bench"])
-    for k, v in sorted(filled.items(), key=lambda x: x[1]):
-        print("   %s -> %s" % (k, v))
-    left = Counter(r["bench"] for r in rows if r["bench_en"] is None and not bench_label(r["bench"]))
-    print("bench left empty:", dict(left))
+    print("bench family changed:", dict(Counter((r["bench_en"], changes[r["id"]]["bench_en"]) for r in rows
+                                                 if "bench_en" in changes.get(r["id"], {}))))
+    print("bench left empty:", dict(Counter(r["bench"] for r in rows if r["bench_en"] is None and "bench_en" not in changes.get(r["id"], {}))))
     if writing:
         print("Applied to %d cases." % apply(con, changes))
     return changes, flags
