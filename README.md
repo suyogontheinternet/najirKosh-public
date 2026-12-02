@@ -21,6 +21,15 @@ described below.
   where they are cited, and which later cases quote it.
 - **Follow the chain of precedent:** see what a case cites and what cites it, and step through them.
 - **Explore by judge, Act, section or institution,** or group cases by type, bench, outcome or year.
+  Benches use nkp.gov.np's own 11 इजलास types (संयुक्त इजलास, पूर्ण इजलास, विशेष इजलास and the rest), and the
+  case type combines the site's मुद्दाको किसिम with the route to court, such as "कर्तव्य ज्यान · पुनरावेदन".
+- **See a busy case clearly.** Focus view groups its connections into fixed wedges (judges above, laws to
+  the right, citations below, institutions to the left), shows the most important few in each and offers
+  "+N more" for the rest.
+- **Copy links for NotebookLM.** In a cluster's panel, **Copy links** opens a checklist of its cases (all
+  ticked) and copies the nkp.gov.np link of each one you keep, ready to paste as sources.
+- **Adjust the text size** with the **Aa** button in the header (or Ctrl + / Ctrl − / Ctrl 0), including
+  the labels on the graph.
 - **Copy a citation,** or a case's principle with its citation.
 
 **Judgement text is meant to appear exactly as nkp.gov.np publishes it.** Where najirKosh uses a tidied-up
@@ -173,6 +182,7 @@ nkp/constitution.py     which constitution a bare "संविधान" means
 nkp/citecontext.py      where and how a judgement cites an act or section
 nkp/textmarks.py        highlights for the full-judgement view
 nkp/institutions.py     institutions from party lines
+nkp/bench.py            nkp.gov.np's 11 bench (इजलास) types
 nkp/roman.py            romanized Nepali, English terms, decision-number parsing
 nkp/searchindex.py      in-memory full-text word index
 nkp/payload.py          first-screen payload and the case index sent to the browser
