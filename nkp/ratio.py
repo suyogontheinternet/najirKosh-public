@@ -240,6 +240,7 @@ def parse_parties_from_text(text):
 
 def parties_detail(case, short_party):
     """Parties for the case header: from the judgement text (both roles kept); the extracted list is the fallback."""
+    from . import partycheck
     ps = parse_parties_from_text(case.get("full_text"))
     source = "text"
     if not ps and case.get("parties"):
@@ -269,8 +270,15 @@ def parties_detail(case, short_party):
         insts = institutions.extract([{"role": p["role"], "name": p["name"]}])
         inst = insts[0]["name"] if insts and insts[0]["name"] != "नेपाल सरकार" or (insts and "नेपाल सरकार" in p["name"][-20:]) else None
         short = short_party(p["name"], inst)
+        # a party is a person or an organisation: a shortened name that is an address, a role word, representation
+        # or bench text is re-read from the description, or shown as written and marked uncertain (nkp/partycheck.py)
+        short, unsure = partycheck.settle(short, p["name"])
+        if unsure:
+            inst = None
         out.append({"role": p["role"], "appeal": p["appeal"], "orig": p["orig"], "side": p["side"], "block": p["block"],
                     "name": short, "detail": p["name"] if p["name"] != short else "", "inst": inst})
+        if unsure:
+            out[-1]["uncertain"] = unsure
     from nkp import partyid
     return partyid.mark(out), source
 

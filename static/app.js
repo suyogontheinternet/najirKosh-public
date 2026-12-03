@@ -265,7 +265,7 @@
     };
     $("topn-range").onchange = applyTopn;
     $("topn-all").onchange = () => { $("topn").value = $("topn-all").checked ? "all" : $("topn-range").value; $("topn").onchange(); };
-    $("reset").onclick = clearTopic;
+    $("reset").onclick = () => { closeMore(); clearTopic(); };
     // starters
     renderStarters(counts((c) => c.categories).slice(0, 14), counts((c) => c.acts).filter(([v]) => !GENERIC_ACTS.some((g) => v.startsWith(g))).slice(0, 8));
     $("moretopics").onclick = () => {
@@ -493,6 +493,8 @@
     $("yr-lo").style.zIndex = lo > b.max - span / 10 ? 3 : "";   // both thumbs at the right end: the left one stays grabbable
     const all = lo === b.min && hi === b.max;
     $("yr-val").textContent = all ? `all years · ${NE(b.min)}–${NE(b.max)}` : lo === hi ? NE(lo) : `${NE(lo)}–${NE(hi)}`;
+    $("yrchip-val").textContent = all ? "" : " · " + (lo === hi ? NE(lo) : `${NE(lo)}–${NE(hi)}`);
+    $("yrchip").classList.toggle("on", !all);
     $("yrbox").classList.toggle("on", !all);
     $("yr-clear").classList.toggle("hidden", all);
   }
@@ -647,16 +649,15 @@
   const rootEl = document.documentElement;
   const DEF_FZ = 1.08;   // default: a little larger than the old 100%, for readers who want bigger text
   const wantFz = () => +localStorage.getItem("nkp-fontscale") || DEF_FZ;
-  const labelsOn = () => localStorage.getItem("nkp-fz-labels") !== "0";
+  localStorage.removeItem("nkp-fz-labels");   // the old "also enlarge graph labels" switch: labels now always follow the text size
   function applyFz() {
     const v = wantFz(), cap = window.innerWidth < 1100 ? 1.25 : 1.5, e = Math.min(v, cap);   // narrow windows never go past 125%
     rootEl.style.setProperty("--fz", e);
     rootEl.style.setProperty("--fzo", window.innerWidth < 1100 ? 1 : Math.min(e, 1.25));                  // overlays on the graph
     rootEl.style.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1);      // panels widen a little to keep lines readable
-    LZ = labelsOn() ? Math.min(e, 1.3) : 1;
+    LZ = Math.min(e, 1.3);
     $("fz-val").textContent = Math.round(v * 100) + "%" + (v === DEF_FZ ? " (default)" : "") + (e < v ? " (max here " + Math.round(e * 100) + "%)" : "");
     $("fz-dn").disabled = v <= FZ[0]; $("fz-up").disabled = v >= FZ[FZ.length - 1];
-    $("fz-labels").checked = labelsOn();
     try { Graph.refresh(); } catch (_) {}
   }
   function setFz(v) { if (v === DEF_FZ) localStorage.removeItem("nkp-fontscale"); else localStorage.setItem("nkp-fontscale", v); applyFz(); }
@@ -664,7 +665,6 @@
   $("fz-dn").onclick = () => stepFz(-1);
   $("fz-up").onclick = () => stepFz(1);
   $("fz-reset").onclick = () => setFz(DEF_FZ);
-  $("fz-labels").onchange = (e) => { if (e.target.checked) localStorage.removeItem("nkp-fz-labels"); else localStorage.setItem("nkp-fz-labels", "0"); applyFz(); };
   $("fz-btn").onclick = () => { const p = $("fzpop"); p.classList.toggle("hidden"); $("fz-btn").setAttribute("aria-expanded", !p.classList.contains("hidden")); };
   document.addEventListener("keydown", (e) => {   // Ctrl + / Ctrl − / Ctrl 0 step the app's text size instead of the browser page zoom
     if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -673,6 +673,43 @@
   });
   window.addEventListener("resize", applyFz);
   applyFz();
+
+  // ---- the ⋯ menu in the masthead (manual, tour, reset, data; the premium add-on puts the NKP update here too)
+  function closeMore() { $("morepop").classList.add("hidden"); $("morebtn").setAttribute("aria-expanded", false); }
+  $("morebtn").onclick = () => { const open = $("morepop").classList.toggle("hidden") === false; $("morebtn").setAttribute("aria-expanded", open); };
+  // ---- the filters drawer under the search box (opened by the Filters and साल chips)
+  function setFilters(open) {
+    $("filters").classList.toggle("hidden", !open);
+    for (const b of ["fbtn", "yrchip"]) $(b).setAttribute("aria-expanded", open);
+  }
+  $("fbtn").onclick = () => setFilters($("filters").classList.contains("hidden"));
+  $("yrchip").onclick = () => { setFilters(true); $("yr-lo").focus({ preventScroll: true }); };
+  $("fclose").onclick = () => setFilters(false);
+  $("fclear").onclick = () => {
+    for (const f of Object.values(FILTERS)) $(f.el).value = "";
+    $("f-prov").value = $("f-from").value = $("f-to").value = "";
+    goTop();
+  };
+  // ---- Graph options (bottom left, next to Key): extra links, colours, "recently published"
+  $("gotoggle").onclick = () => {
+    const open = $("gobody").classList.toggle("hidden") === false;
+    $("gobox").classList.toggle("open", open); $("gotoggle").setAttribute("aria-expanded", open);
+  };
+  // the ⋯ menu, the text-size box and Graph options fold away on a click elsewhere or Esc
+  document.addEventListener("pointerdown", (e) => {
+    if (!$("morepop").classList.contains("hidden") && !e.target.closest("#morepop, #morebtn")) closeMore();
+    if (!$("gobody").classList.contains("hidden") && !e.target.closest("#gobox")) $("gotoggle").click();
+  }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("morepop").classList.contains("hidden")) { closeMore(); $("morebtn").focus(); } });
+  // ---- key precedents: compact (one line each, the default) or detailed (tags, parties, headnote); remembered
+  function setKeyView(v) {
+    $("keylist").classList.toggle("compact", v !== "detailed");
+    $("kv-compact").classList.toggle("on", v !== "detailed"); $("kv-detailed").classList.toggle("on", v === "detailed");
+    if (v === "detailed") localStorage.setItem("nkp-keyview", "detailed"); else localStorage.removeItem("nkp-keyview");
+  }
+  $("kv-compact").onclick = () => setKeyView("compact");
+  $("kv-detailed").onclick = () => setKeyView("detailed");
+  setKeyView(localStorage.getItem("nkp-keyview") || "compact");
 
   $("go").onclick = doSearch;
   $("q").addEventListener("input", suggest);
@@ -789,6 +826,9 @@
     if ($("f-from").value || $("f-to").value) chips.push(`<span class="chip on" data-x="date" title="Remove the year filter">${esc(yearFilterLabel())}</span>`);
     $("topic").innerHTML = chips.join("");
     syncYearSlider();
+    const nf = Object.values(FILTERS).filter((f) => $(f.el).value).length + ($("f-prov").value ? 1 : 0);
+    $("fcount").textContent = nf ? ` · ${nf}` : "";
+    $("fbtn").classList.toggle("on", nf > 0);
     for (const ch of $("topic").querySelectorAll("[data-x]")) ch.onclick = () => {
       const x = ch.dataset.x;
       if (x === "pill") { STACK.splice(+ch.dataset.i, 1); combineStack(); if (!STACK.length) { $("q").value = ""; $("searchinfo").textContent = ""; } }
@@ -832,6 +872,12 @@
     if (c) return `ने.का.प. ${NE(c.nkp_year || "")}, अङ्क ${NE(c.nkp_issue || "")}, नि.नं. ${NE(c.decision_no || "")}`;
     return `${ref.year ? `ने.का.प. ${NE(ref.year)}, ${ref.issue ? `अङ्क ${NE(ref.issue)}, ` : ""}` : ""}नि.नं. ${NE(ref.decision_no)}`;
   }
+  // the compact list's one line under the title: year · bench · ने.का.प. year/issue (the नि.नं. is already in the title)
+  function keyMeta(x) {
+    if (!x.c) return `${x.ref.year ? `ने.का.प. ${NE(x.ref.year)}${x.ref.issue ? "/" + NE(x.ref.issue) : ""} · ` : ""}not downloaded yet`;
+    const c = x.c;
+    return [c.decision_date_bs ? NE(c.decision_date_bs.slice(0, 4)) : "", esc(benchNe(c) || ""), c.nkp_year ? `ने.का.प. ${NE(c.nkp_year)}${c.nkp_issue ? "/" + NE(c.nkp_issue) : ""}` : ""].filter(Boolean).join(" · ");
+  }
   const firstPrinciple = (c) => (c && c.key_principle ? trunc(c.key_principle, 150) : "");
 
   // the list shows the current view's key precedents; while a cluster is being browsed it shows that cluster's
@@ -853,6 +899,7 @@
         <div class="kt">${nn(x.dn)} ${x.c ? esc(trunc(x.c.subject, 60)) : ""}</div>
         ${x.c ? aboutLine(x.c) : ""}
         <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && benchNe(x.c) ? ` · ${esc(benchNe(x.c))}` : ""}</div>
+        <div class="km"><i class="fam" style="background:${x.c ? catColour(x.c.categories[0] || "") : "transparent"}"></i>${keyMeta(x)}</div>
         <div class="kc"><span>cited in ${where}</span><span class="dots"></span><b>${NE(x.topic)}</b></div>
         ${x.c && x.c.party_line ? `<div class="kparty">${esc(x.c.party_line)}</div>` : ""}
         ${x.c ? (x.c.key_principle ? `<div class="kp" title="Click to expand">${esc(x.c.key_principle)}${x.c.kp_unmatched ? " (not matched word for word to the page)" : ""}</div>` : "") : `<div class="kr">not downloaded yet — click to ${EXT.fetchButton ? "fetch it" : "see who cites it"}</div>`}
@@ -3186,7 +3233,7 @@
     panelStack.length = 0; select(null);
   }
   function restoreKeybox() {
-    if ($("detail").contains($("keybox"))) $("sidebar").insertBefore($("keybox"), $("advanced"));
+    if ($("detail").contains($("keybox"))) $("sidebar").insertBefore($("keybox"), $("sidebar").querySelector("footer"));
   }
   // fullscreen is the main page, just filling the whole screen: same sidebar, panel and layout behaviour.
   // (The old split-view layout keyed on body.fs is no longer switched on, so those code paths stay idle.)
@@ -3564,6 +3611,7 @@
                    : `<span class="pname">${esc(p.name)}</span>`}
           <div class="ptags">${p.tags.map((t) => `<span class="ptag" title="appeal-stage role · role in the original case">${esc(t)}</span>`).join("")}</div>
           ${p.unverified ? unmatchedNote : ""}
+          ${p.uncertain ? `<div class="aswritten unc" title="${esc(p.uncertain)}">uncertain: the party's name couldn't be picked out of this description with confidence, so it is shown as written</div>` : ""}
           ${p.maybe ? `<div class="pmaybe" title="The names or addresses differ enough that they are kept apart">uncertain: may be the same party as ${esc(p.maybe)}</div>` : ""}
           ${p.names.length > 1 ? `<div class="pdetail">also written: ${p.names.slice(1).map(esc).join(" · ")}</div>` : ""}
           ${p.details.map((d) => `<div class="pdetail">${esc(d)}</div>`).join("")}</div>`;
@@ -3896,7 +3944,7 @@
     { el: "#q", title: "Search any way you like", text: "Type a topic, a section, a judge or a decision number (नि.नं.). Nepali, romanized Nepali and English all work: जबरजस्ती करणी, jabarjasti karani and rape find the same cases. Suggestions appear as you type." },
     { el: "#keybox", title: "The key precedents", text: "The decisions your topic relies on most, ranked by how often they are cited. Click one to read its parties, ratio decidendi, judges, laws and citations." },
     { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it. Group by (top right) clusters cases by judge, act, outcome and more." },
-    { el: "#tourbtn", title: "Your place is kept", text: "The address bar holds your search and the case you have open, so a refresh, a bookmark or Back brings you to the same place. The Manual explains the rest, and this link plays the guide again." },
+    { el: "#morebtn", title: "Your place is kept", text: "The address bar holds your search and the case you have open, so a refresh, a bookmark or Back brings you to the same place. This ⋯ menu has the Manual, and plays this guide again." },
   ];
   if (EXT.tourStep) TOUR.splice(TOUR.length - 1, 0, EXT.tourStep);
   const TOUR_KEY = "nkp-tour";
@@ -3962,6 +4010,6 @@
     window.removeEventListener("resize", tourPlace);
     if ($("tour")) $("tour").remove();
   }
-  $("tourbtn").onclick = () => { if (!sidebarShown()) toggleSidebar(); startTour(); };
+  $("tourbtn").onclick = () => { closeMore(); if (!sidebarShown()) toggleSidebar(); startTour(); };
   if (!localStorage.getItem(TOUR_KEY)) setTimeout(() => { if (!localStorage.getItem(TOUR_KEY)) { if (!sidebarShown()) toggleSidebar(); startTour(); } }, 1200);
 })();

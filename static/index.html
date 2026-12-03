@@ -12,7 +12,7 @@ document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "
 /* and the saved text size (Advanced › Text size) */
 (function () { var v = +localStorage.getItem("nkp-fontscale") || 1.08, e = Math.min(v, innerWidth < 1100 ? 1.25 : 1.5), s = document.documentElement.style;
 s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.min(e, 1.25)); s.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1); })();</script>
-<link rel="stylesheet" href="/static/style.css?v=20261202ct1">
+<link rel="stylesheet" href="/static/style.css?v=20261203sb1">
 </head>
 <body>
 <aside id="sidebar">
@@ -22,8 +22,18 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
       <div class="brand">najirKosh</div>
       <div class="mono small">No. <span id="count">…</span></div>
     </div>
-    <button id="fz-btn" class="iconbtn" title="Text size (Ctrl + / Ctrl − / Ctrl 0)" aria-label="Text size" aria-expanded="false" aria-controls="fzpop">Aa</button>
-    <button id="themetoggle" class="iconbtn" title="Switch between the paper (light) and ink (dark) themes" aria-label="Toggle dark theme">◐</button>
+    <div class="mtools" id="mtools">
+      <button id="fz-btn" class="iconbtn" title="Text size (Ctrl + / Ctrl − / Ctrl 0)" aria-label="Text size" aria-expanded="false" aria-controls="fzpop">Aa</button>
+      <button id="morebtn" class="iconbtn" title="More: help, guided tour, reset, about the data" aria-label="More" aria-haspopup="true" aria-expanded="false" aria-controls="morepop">⋯<span id="moredot" class="mdot hidden"></span></button>
+    </div>
+    <div id="morepop" class="mpop hidden">
+      <div id="more-ext"></div>
+      <a class="mit" href="/static/manual.html" target="_blank" rel="noopener" title="How to use najirKosh">Manual · सहायता</a>
+      <button id="tourbtn" class="mit" title="Walk through the main features again">Guided tour</button>
+      <div class="msep"></div>
+      <button id="reset" class="mit" title="Clear the search, every topic and filter">Reset everything</button>
+      <a class="mit" href="https://nkp.gov.np/" target="_blank" rel="noopener" title="The data comes from Nepal Kanoon Patrika">About the data <small>nkp.gov.np ↗</small></a>
+    </div>
   </header>
   <div id="fzpop" class="hidden">
     <div class="fzrow" role="group" aria-label="Text size">
@@ -32,12 +42,10 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
       <output id="fz-val">100%</output>
       <button id="fz-up" class="btn small" title="Larger text" aria-label="Larger text">A+</button>
       <button id="fz-reset" class="linkbtn inline" title="Back to the normal size">reset</button>
-      <label class="fzchk"><input type="checkbox" id="fz-labels" checked> also enlarge graph labels</label>
     </div>
   </div>
   <div id="welcome">
     <h2 class="display">नजिर खोज्नुहोस्</h2>
-    <p class="lede">Search a topic, section, judge or office — the most relied-on Supreme Court precedents appear first.</p>
   </div>
 
   <div class="searchbox">
@@ -47,14 +55,40 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
     <button id="go" title="Search">⌕</button>
   </div>
   <div id="qbar" class="qbar hidden" role="progressbar" aria-label="Searching"><span></span></div>
-  <div id="yrbox" class="yrbox hidden" title="Decision year (फैसला मिति, BS). You can also type a year or range in the search box: 2079 · २०६०–२०७० · 2060 to 2070 · since 2075">
-    <div class="yrhead"><span class="yrlab">फैसला साल · Decided</span><span id="yr-val" class="yrval"></span><button id="yr-clear" class="linkbtn inline hidden" title="All years">× clear</button></div>
-    <div class="yrtrack"><div id="yr-fill" class="yrfill"></div>
-      <input type="range" id="yr-lo" step="1" aria-label="Decided from year (BS)">
-      <input type="range" id="yr-hi" step="1" aria-label="Decided up to year (BS)">
-    </div>
+  <div class="qchips">
+    <button id="fbtn" class="chip drop" aria-expanded="false" aria-controls="filters" title="Filter by act, section, judge, case type, bench and more">Filters<b id="fcount"></b></button>
+    <button id="yrchip" class="chip drop" aria-expanded="false" aria-controls="filters" title="Decision year (फैसला मिति, BS)">साल · Year<b id="yrchip-val"></b></button>
+    <label class="chip tog" title="Search only the headnotes / ratio decidendi of each judgement"><input type="checkbox" id="q-principles"> Ratio only</label>
   </div>
-  <label class="chk qopt" title="Search only the headnotes / ratio decidendi of each judgement"><input type="checkbox" id="q-principles"> Search principles (ratio) only</label>
+  <div id="filters" class="fdrawer hidden">
+    <div class="fgrp">फैसला साल · Decided</div>
+    <div id="yrbox" class="yrbox hidden" title="Decision year (फैसला मिति, BS). You can also type a year or range in the search box: 2079 · २०६०–२०७० · 2060 to 2070 · since 2075">
+      <div class="yrhead"><span id="yr-val" class="yrval"></span><button id="yr-clear" class="linkbtn inline hidden" title="All years">× clear</button></div>
+      <div class="yrtrack"><div id="yr-fill" class="yrfill"></div>
+        <input type="range" id="yr-lo" step="1" aria-label="Decided from year (BS)">
+        <input type="range" id="yr-hi" step="1" aria-label="Decided up to year (BS)">
+      </div>
+    </div>
+    <div class="fgrp">Most used</div>
+    <label>ऐन · Act<select id="f-act"></select></label>
+    <label>दफा/धारा · Section<input id="f-prov" list="provlist" placeholder="type to pick…"><datalist id="provlist"></datalist></label>
+    <label>न्यायाधीश · Judge<select id="f-judge"></select></label>
+    <label title="nkp.gov.np's मुद्दाको किसिम, with the route to court (appeal, review leave, साधक …) read from the judgement nested under it">मुद्दाको किसिम · Case type<select id="f-type"></select></label>
+    <label>इजलास · Bench<select id="f-bench"></select></label>
+    <details id="morefilters" class="fmore">
+      <summary>More filters (6)</summary>
+      <label>विषय · Category<select id="f-cat"></select></label>
+      <label>फैसलाको किसिम · Outcome (site)<select id="f-out"></select></label>
+      <label>संस्था · Institution<select id="f-inst"></select></label>
+      <label>सिद्धान्त · Principle tag<select id="f-prin"></select></label>
+      <label>विषयवस्तु · About tag<select id="f-tag"></select></label>
+      <div class="row2">
+        <label>फैसला मिति देखि (BS)<input id="f-from" placeholder="2078/01/01"></label>
+        <label>सम्म<input id="f-to" placeholder="2082/12/30"></label>
+      </div>
+    </details>
+    <div class="ffoot"><button id="fclear" class="linkbtn" title="Clear the filters (keeps your search)">Clear filters</button><button id="fclose" class="linkbtn">Close</button></div>
+  </div>
   <div id="suggest" class="suggest"></div>
   <div id="searchinfo" class="hint"></div>
 
@@ -76,47 +110,13 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 
   <section id="keybox">
     <div class="sectitle"><span id="keytitle">Key precedents</span>
+      <span class="kview" role="group" aria-label="How much to show for each precedent"><button id="kv-compact" class="linkbtn" title="One line per precedent, so more fit on screen">Compact</button> · <button id="kv-detailed" class="linkbtn" title="Show tags, parties and the headnote too">Detailed</button></span>
       <button id="keyreset" type="button" class="linkbtn keyreset hidden" title="Back to the key precedents of the whole view">whole view ×</button>
       <span class="info" title="Ranked by a precedent score: how many cases in your topic cite it (×3), how many cases in the whole database cite it, a bonus for full/special benches, and recency as a tie-break. Precedents outside the downloaded set are included — they are often the landmark ones.">?</span></div>
     <ol id="keylist"></ol>
   </section>
 
-  <details id="advanced">
-    <summary>Advanced filters &amp; graph options</summary>
-    <label title="nkp.gov.np's मुद्दाको किसिम, with the route to court (appeal, review leave, साधक …) read from the judgement nested under it">मुद्दाको किसिम · Case type<select id="f-type"></select></label>
-    <label>विषय · Category<select id="f-cat"></select></label>
-    <label>इजलास · Bench<select id="f-bench"></select></label>
-    <label>फैसलाको किसिम · Outcome (site)<select id="f-out"></select></label>
-    <label>न्यायाधीश · Judge<select id="f-judge"></select></label>
-    <label>ऐन · Act<select id="f-act"></select></label>
-    <label>दफा/धारा · Section<input id="f-prov" list="provlist" placeholder="type to pick…"><datalist id="provlist"></datalist></label>
-    <label>संस्था · Institution<select id="f-inst"></select></label>
-    <label>सिद्धान्त · Principle tag<select id="f-prin"></select></label>
-    <label>विषयवस्तु · About tag<select id="f-tag"></select></label>
-    <div class="row2">
-      <label>फैसला मिति देखि (BS)<input id="f-from" placeholder="2078/01/01"></label>
-      <label>सम्म<input id="f-to" placeholder="2082/12/30"></label>
-    </div>
-    <div class="sectitle small">Extra links in the “all cases” view</div>
-    <label class="chk" title="Red arrows between cases where one cites the other"><input type="checkbox" id="e-cite" checked> Citations between cases</label>
-    <label class="chk" title="Dashed circles: older judgements cited by these cases that are not downloaded yet"><input type="checkbox" id="e-ext" checked> Older precedents they cite</label>
-    <label class="chk"><input type="checkbox" id="e-judge"> Link cases sharing a judge</label>
-    <label class="chk"><input type="checkbox" id="e-prov"> Link cases sharing a section</label>
-    <label class="chk"><input type="checkbox" id="e-act"> Link cases sharing an act</label>
-    <label class="chk"><input type="checkbox" id="e-inst"> Link cases sharing an institution</label>
-    <label class="chk"><input type="checkbox" id="e-prin"> Link cases sharing a principle tag</label>
-    <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
-    <label>Colour cases by<select id="colorby">
-      <option value="category">Case family · विषय समूह</option>
-      <option value="kind">Case type · मुद्दाको किसिम</option>
-      <option value="bench_en">Bench · इजलास</option>
-      <option value="site_outcome">Outcome (site)</option>
-      <option value="nkp_year">Edition year</option>
-    </select></label>
-    <label>“Recently published” = latest <input id="recentN" type="number" min="0" max="24" value="2" style="width:3.5em"> NKP issue(s)</label>
-    <button id="reset" class="btn small">Reset everything</button>
-  </details>
-  <footer class="hint"><a href="/static/manual.html" target="_blank" rel="noopener" title="How to use najirKosh">Manual · सहायता</a> · <button id="tourbtn" class="linkbtn inline" title="Walk through the main features again">Guided tour</button> · Data: <a href="https://nkp.gov.np/" target="_blank" rel="noopener">nkp.gov.np</a>. Extracted fields are rule-based and may be incomplete — always check the original.</footer>
+  <footer class="hint">Data: <a href="https://nkp.gov.np/" target="_blank" rel="noopener">nkp.gov.np</a>. Fields are extracted by rules and may be incomplete; always check the original.</footer>
 </aside>
 
 <main id="graphwrap">
@@ -134,6 +134,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
       <input type="hidden" id="topn" value="15"></span>
   </div>
 
+  <button id="themetoggle" class="overlay fullbtn themebtn" title="Switch between the paper (light) and ink (dark) themes" aria-label="Switch theme">◐</button>
   <button id="recentrebtn" class="overlay fullbtn recentre" title="Recentre the graph (C)" aria-label="Recentre the graph">⌖</button>
   <button id="fullbtn" class="overlay fullbtn" title="Fullscreen graph (F)" aria-label="Toggle fullscreen graph" aria-pressed="false">⛶</button>
   <div id="gravbox" class="overlay">
@@ -151,9 +152,33 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
     </div>
   </div>
 
-  <div id="legendbox" class="overlay">
-    <button id="legendtoggle" class="gravhead" aria-expanded="false" title="What the shapes, lines and rings mean">Key</button>
-    <div id="legend" class="hidden"></div>
+  <div id="btools">
+    <div id="legendbox" class="overlay">
+      <button id="legendtoggle" class="gravhead" aria-expanded="false" title="What the shapes, lines and rings mean">Key</button>
+      <div id="legend" class="hidden"></div>
+    </div>
+    <div id="gobox" class="overlay">
+      <button id="gotoggle" class="gravhead" aria-expanded="false" aria-controls="gobody" title="Extra links between cases, colours, and what counts as recently published">Graph options</button>
+      <div id="gobody" class="hidden">
+        <div class="sectitle small">Extra links in the “all cases” view</div>
+        <label class="chk" title="Red arrows between cases where one cites the other"><input type="checkbox" id="e-cite" checked> Citations between cases</label>
+        <label class="chk" title="Dashed circles: older judgements cited by these cases that are not downloaded yet"><input type="checkbox" id="e-ext" checked> Older precedents they cite</label>
+        <label class="chk"><input type="checkbox" id="e-judge"> Link cases sharing a judge</label>
+        <label class="chk"><input type="checkbox" id="e-prov"> Link cases sharing a section</label>
+        <label class="chk"><input type="checkbox" id="e-act"> Link cases sharing an act</label>
+        <label class="chk"><input type="checkbox" id="e-inst"> Link cases sharing an institution</label>
+        <label class="chk"><input type="checkbox" id="e-prin"> Link cases sharing a principle tag</label>
+        <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
+        <label>Colour cases by<select id="colorby">
+          <option value="category">Case family · विषय समूह</option>
+          <option value="kind">Case type · मुद्दाको किसिम</option>
+          <option value="bench_en">Bench · इजलास</option>
+          <option value="site_outcome">Outcome (site)</option>
+          <option value="nkp_year">Edition year</option>
+        </select></label>
+        <label>“Recently published” = latest <input id="recentN" type="number" min="0" max="24" value="2" style="width:3.5em"> NKP issue(s)</label>
+      </div>
+    </div>
   </div>
 </main>
 <div id="splitter" title="Drag to resize"></div>
@@ -166,6 +191,6 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 </aside>
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
-<script defer src="/static/app.js?v=20261202fw1"></script>
+<script defer src="/static/app.js?v=20261203sb1"></script>
 </body>
 </html>

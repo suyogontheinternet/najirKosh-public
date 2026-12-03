@@ -4,7 +4,7 @@ najirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (
 
 ## Using it
 
-- **First visit:** a short guided tour points out search, the key precedents and the graph. **Skip the guide** (or Esc) ends it, and it won't come back on its own. **Guided tour** at the bottom of the sidebar plays it again.
+- **First visit:** a short guided tour points out search, the key precedents and the graph. **Skip the guide** (or Esc) ends it, and it won't come back on its own. **Guided tour** in the **⋯** menu (top of the sidebar) plays it again.
 - **Your place is kept:** the address bar holds your search, filters, view and the case you have open. Refresh, bookmark it, share it or press Back, and you return to the same place.
 - **First visit after a quiet spell:** the site may take a minute or so to wake up. The first search can take a few seconds.
 
@@ -15,9 +15,9 @@ najirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (
 3. Under the search box, **Also searched** lists the other spellings and translations the search included. Click **×** on one that doesn't belong to search again without it (**restore** brings them back).
 4. If an English word isn't in the app's English–Nepali word list, it is searched only as typed. Since most judgements are in Nepali, that usually finds very little, so a note says so and suggests the Nepali or romanized word, or searching without that word.
 5. **Recent searches** (on the start screen) repeats one of your last eight searches in one click.
-6. The sidebar list **Key precedents for "…"** ranks the most relied-on decisions first. The score counts how often cases in your topic cite it, how often the whole database cites it, and gives a bonus for full and special benches. Precedents that are cited but not downloaded yet are included (they are often the landmark ones); click one to see which cases cite it.
+6. The sidebar list **Key precedents for "…"** ranks the most relied-on decisions first. **Compact** (the default) shows one line per precedent: its नि.नं. and title, the year, bench and ने.का.प. issue, a dot in its case-family colour, and on the right how many cases in your topic cite it. **Detailed** adds the tags, the parties and the headnote. Your choice is remembered. The score counts how often cases in your topic cite it, how often the whole database cites it, and gives a bonus for full and special benches. Precedents that are cited but not downloaded yet are included (they are often the landmark ones); click one to see which cases cite it.
 7. The graph shows the same precedents. Use the **Show top N** slider (5 to 100) at the top of the graph to draw more or fewer. Tick **all cases** to draw every matching case instead.
-8. Tick *Search principles (ratio) only* under the search box to match only the ratio decidendi (मुख्य सिद्धान्त), not the full text.
+8. Click **Ratio only** under the search box to match only the ratio decidendi (मुख्य सिद्धान्त), not the full text.
 
 **Stacking topics:** each search, and each topic, judge, act, institution or tag you pick from the suggestions, adds a dark pill under the search box instead of replacing the last one. The list and graph show cases matching **all** the pills. Switch to **any** to see cases matching at least one, or **clear** to start over. Click a pill to remove just that one. For example, search `jabarjasti karani`, then `nabalik`, then pick the judge सुशीला कार्की: the cases on all three. The pills stay in the address, so a refresh or bookmark keeps them.
 
@@ -53,8 +53,8 @@ Click **◎ Focus** in a case panel (or double-click a node) to see that case at
 - In the **all cases** view only the best-connected cases carry a नि.नं. tag at first; zoom in to see more.
 - Drag to pan, scroll to zoom, drag a node to move it. **⌖** (or **C**) recentres; **⛶** (or **F**) goes fullscreen.
 - **⟨** (or **S**) hides the sidebar for more room.
-- **◐** (top of the sidebar) switches between the paper (light) and ink (dark) themes.
-- **Aa** (top of the sidebar, next to ◐) sets the text size: **A−** / **A+** from 85% to 150%, **reset** for the default (108%, slightly larger than the old normal size). It scales the sidebar, the case panel, the boxes on the graph, the hover card and the graph labels (untick "also enlarge graph labels" to keep labels as they were). **Ctrl +**, **Ctrl −** and **Ctrl 0** do the same from the keyboard. Your choice is remembered in this browser. In a window narrower than about 1100 px the size stops at 125% so the graph keeps room.
+- **◐** (top right of the graph, next to Group by) switches between the paper (light) and ink (dark) themes.
+- **Aa** (top of the sidebar) sets the text size: **A−** / **A+** from 85% to 150%, **reset** for the default (108%, slightly larger than the old normal size). It scales the sidebar, the case panel, the boxes on the graph, the hover card and the graph labels. **Ctrl +**, **Ctrl −** and **Ctrl 0** do the same from the keyboard. Your choice is remembered in this browser. In a window narrower than about 1100 px the size stops at 125% so the graph keeps room.
 
 ## Group by: how do cases cluster?
 
@@ -70,14 +70,17 @@ Open **Group by** (top right of the graph) and tick one or more factors: Citatio
 
 ## Filters and colours
 
-Open **Advanced filters & graph options** at the bottom of the sidebar to narrow by case type, विषय, कार्यविधि, इजलास, outcome, judge, act, section (दफा/धारा), institution, principle tag or date range (BS, e.g. 2078/01/01). The इजलास list has the same 11 bench types as nkp.gov.np's own search, in its own words: संयुक्त इजलास, डिभिजन वेन्च इजलास, फूल बेन्च इजलास, पूर्ण इजलास, विशेष इजलास, एकल इजलास, एक न्यायाधीशको इजलास, सिङ्गल बेञ्च इजलास, वृहद पूर्ण इजलास, स्पेशल बेञ्च इजलास and तीन न्यायाधीशको इजलास. The older names (डिभिजन, फूल, स्पेशल and सिङ्गल बेञ्च) stay separate from the newer ones, as they are on the site. A few cases are listed under one bench type on nkp.gov.np while the judgement itself names another. Those are marked **uncertain**, and the case shows both. The same box sets:
+Click **Filters** under the search box. The box that opens has the decision-year slider (**साल · Year** opens it too), then the filters used most: act, section (दफा/धारा), judge, case type and इजलास. **More filters** adds विषय, outcome, institution, principle tag and an exact date range (BS, e.g. 2078/01/01). **Filters · 2** shows how many are on; **Clear filters** removes them and keeps your search. The इजलास list has the same 11 bench types as nkp.gov.np's own search, in its own words: संयुक्त इजलास, डिभिजन वेन्च इजलास, फूल बेन्च इजलास, पूर्ण इजलास, विशेष इजलास, एकल इजलास, एक न्यायाधीशको इजलास, सिङ्गल बेञ्च इजलास, वृहद पूर्ण इजलास, स्पेशल बेञ्च इजलास and तीन न्यायाधीशको इजलास. The older names (डिभिजन, फूल, स्पेशल and सिङ्गल बेञ्च) stay separate from the newer ones, as they are on the site. A few cases are listed under one bench type on nkp.gov.np while the judgement itself names another. Those are marked **uncertain**, and the case shows both.
+
+**Graph options** (bottom left of the graph, next to **Key**) sets how the graph is drawn:
 
 - **Colour cases by:** Case family, Procedure, Case type, Bench, Outcome or Edition year.
 - **Case family colours are fixed:** the 45 case types are grouped into six families, always the same colour in every view and in both themes. Cool colours are civil and public law (blue: public law & writs, green: land & property, light blue: family & succession, pink: contract, debt & business); warm colours are crimes (red-orange: violent & personal crime, gold: financial & other crime). The exact case type is in the tooltip and the case panel.
 - **Hollow rings:** a ring with a pale centre means the case type was only guessed from the headnotes, so check it. A grey ring means the case has no case type.
 - **Colour key:** open **Key** at the bottom left. The top lists every colour in the view with its number of cases. Click a row to highlight those cases; click it again, or click the background, to clear.
 - Extra links in the "all cases" view (shared judge, section, act, institution or principle tag).
-- **Reset everything** to start over.
+- **Hide non-matching cases** (otherwise they are dimmed) and how many NKP issues count as "recently published".
+- **Reset everything** (in the **⋯** menu) starts over.
 
 ## Keyboard shortcuts
 
