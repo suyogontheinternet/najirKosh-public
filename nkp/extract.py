@@ -622,7 +622,8 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
         in_bench = False
         if (prev_party and not buf and not principles and not AGAINST_RX.match(l) and not l.startswith("§")
                 and not PRAKARAN_RX.match(l) and not re.match(r"^(मुद्दा|विषय|बिषय)\s*[:ः-]", l)
-                and not re.search(r"^शुरु|^शुरू|फैसला\s*गर्ने|निर्णय\s*गर्ने|गर्ने\s*[:ः]|मिति|न्या\s*\.|न्यायाधीश|न्यायमूर्ति|इजलास|सदस्य\s*श्री", l)
+                and not re.search(r"^शुरु|^शुरू|फैसला\s*गर्ने|निर्णय\s*गर्ने|गर्ने\s*[:ः]|मिति|न्या\s*\.|न्यायाधीश|न्यायमूर्ति|इजलास|बेञ्च|सदस्य\s*श्री|"
+                               r"राय\s*बाझ|रायबाझ|मुद्दा\s*छिन्ने|[:ःः]\s*[–—-]*\s*$", l)
                 and (has_sect or (len(l) < 100 and PARTY_CONT_RX.search(l)))):
             # further parties of the same side listed one per line ("प्रत्यर्थीः X" then "Y", "Z"):
             # without this they were read as the start of the first headnote

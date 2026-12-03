@@ -13,7 +13,7 @@ from collections import Counter
 from . import bench, db
 from .extract import norm
 
-VERSION = "v27"
+VERSION = "v28"
 CACHE_DIR = os.path.join(os.path.dirname(db.DB_PATH), "cache")
 LEAN_JSON = ["case_numbers", "judges", "categories", "principle_tags", "acts", "provisions", "cited", "institutions"]
 LEAN_COLS = ["id", "decision_no", "subject", "nkp_volume", "nkp_year", "nkp_month_name", "nkp_issue", "pub_order",
