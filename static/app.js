@@ -695,10 +695,11 @@
     const open = $("gobody").classList.toggle("hidden") === false;
     $("gobox").classList.toggle("open", open); $("gotoggle").setAttribute("aria-expanded", open);
   };
-  // the ⋯ menu, the text-size box and Graph options fold away on a click elsewhere or Esc
+  // the ⋯ menu, Graph options and Key fold away on a click elsewhere; the ⋯ menu on Esc too
   document.addEventListener("pointerdown", (e) => {
     if (!$("morepop").classList.contains("hidden") && !e.target.closest("#morepop, #morebtn")) closeMore();
     if (!$("gobody").classList.contains("hidden") && !e.target.closest("#gobox")) $("gotoggle").click();
+    if (!$("legend").classList.contains("hidden") && !e.target.closest("#legendbox")) $("legendtoggle").click();
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("morepop").classList.contains("hidden")) { closeMore(); $("morebtn").focus(); } });
   // ---- key precedents: compact (one line each, the default) or detailed (tags, parties, headnote); remembered
@@ -959,13 +960,37 @@
         links.push({ source: c.id, target: tid, type: "cite" });
       }
     }
-    // citations among the key precedents themselves
+    // citations among the key precedents themselves (Graph options › Citations between cases)
     const seen = new Set(links.map((l) => l.source + ">" + l.target));
-    for (const x of top) if (x.c) for (const k of x.c.cited) {
+    if ($("e-cite").checked) for (const x of top) if (x.c) for (const k of x.c.cited) {
       const t = byDec.get(k.decision_no), tid = t ? t.id : "x:" + k.decision_no;
       if (have.has(tid) && !seen.has(x.c.id + ">" + tid)) { links.push({ source: x.c.id, target: tid, type: "cite" }); seen.add(x.c.id + ">" + tid); }
     }
+    // Graph options › Link cases sharing a judge / section / act / institution / principle tag: between the key precedents
+    addShared(nodes.filter((nd) => nd.kind === "case" && nd.key), nodes, links);
     return { nodes, links };
+  }
+  // one hub node per shared judge, section, act, institution or principle tag that two or more of the cases have
+  function addShared(cases, nodes, links) {
+    const hubKinds = [["judge", "e-judge", (c) => c.judges], ["prov", "e-prov", (c) => c.provisions], ["act", "e-act", (c) => c.acts],
+                      ["inst", "e-inst", instNames], ["prin", "e-prin", (c) => c.principle_tags]];
+    for (const [kind, box, get] of hubKinds) {
+      if (!$(box).checked) continue;
+      const groups = new Map();
+      for (const n of cases) for (const v of get(n.c) || []) { if (!groups.has(v)) groups.set(v, []); groups.get(v).push(n.id); }
+      for (const [v, ids] of groups) {
+        if (ids.length < 2) continue;
+        const hid = `e:${kind}:${v}`;
+        nodes.push({ id: hid, kind: "ent", ent: kind, label: v, deg: ids.length });
+        for (const i of ids) links.push({ source: i, target: hid, type: kind });
+      }
+    }
+  }
+  // Older precedents and Hide non-matching only change the "all cases" view: greyed out elsewhere
+  function syncGraphOptions() {
+    const all = mode === "all";
+    for (const id of ["e-ext", "hide"]) { $(id).disabled = !all; $(id).closest("label").classList.toggle("off", !all); }
+    $("go-allnote").classList.toggle("hidden", all);
   }
 
   const ALL_CAP = 3000;
@@ -996,19 +1021,7 @@
     for (const [xid, x] of ext) if (x.deg < minDeg) ext.delete(xid);
     const keep = links.filter((l) => !(typeof l.target === "string" && !ext.has(l.target)));
     nodes.push(...ext.values());
-    const hubKinds = [["judge", "e-judge", (c) => c.judges], ["prov", "e-prov", (c) => c.provisions], ["act", "e-act", (c) => c.acts],
-                      ["inst", "e-inst", instNames], ["prin", "e-prin", (c) => c.principle_tags]];
-    for (const [kind, box, get] of hubKinds) {
-      if (!$(box).checked) continue;
-      const groups = new Map();
-      for (const n of nodes) if (n.kind === "case" && !n.dim) for (const v of get(n.c) || []) { if (!groups.has(v)) groups.set(v, []); groups.get(v).push(n.id); }
-      for (const [v, ids] of groups) {
-        if (ids.length < 2) continue;
-        const hid = `e:${kind}:${v}`;
-        nodes.push({ id: hid, kind: "ent", ent: kind, label: v, deg: ids.length });
-        for (const i of ids) keep.push({ source: i, target: hid, type: kind });
-      }
-    }
+    addShared(nodes.filter((n) => n.kind === "case" && !n.dim), nodes, keep);
     return { nodes, links: keep };
   }
 
@@ -2977,6 +2990,7 @@
     if (mode === "focus" && focus) data = dataFocus(focus);
     else if (mode === "all") data = dataAll(vis);
     else data = dataTop(vis, ranked, n);
+    syncGraphOptions();
     trailInto(data);   // a new view keeps the node you came from
     computeGravity(data.nodes);
     focusCases = data.nodes.filter((x) => x.kind === "case").length;

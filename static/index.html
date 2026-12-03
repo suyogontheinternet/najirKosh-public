@@ -160,7 +160,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
     <div id="gobox" class="overlay">
       <button id="gotoggle" class="gravhead" aria-expanded="false" aria-controls="gobody" title="Extra links between cases, colours, and what counts as recently published">Graph options</button>
       <div id="gobody" class="hidden">
-        <div class="sectitle small">Extra links in the “all cases” view</div>
+        <div class="sectitle small">Links between cases</div>
         <label class="chk" title="Red arrows between cases where one cites the other"><input type="checkbox" id="e-cite" checked> Citations between cases</label>
         <label class="chk" title="Dashed circles: older judgements cited by these cases that are not downloaded yet"><input type="checkbox" id="e-ext" checked> Older precedents they cite</label>
         <label class="chk"><input type="checkbox" id="e-judge"> Link cases sharing a judge</label>
@@ -169,6 +169,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
         <label class="chk"><input type="checkbox" id="e-inst"> Link cases sharing an institution</label>
         <label class="chk"><input type="checkbox" id="e-prin"> Link cases sharing a principle tag</label>
         <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
+        <div id="go-allnote" class="hint hidden">The two greyed options change the “all cases” view only (tick <b>all cases</b> at the top).</div>
         <label>Colour cases by<select id="colorby">
           <option value="category">Case family · विषय समूह</option>
           <option value="kind">Case type · मुद्दाको किसिम</option>

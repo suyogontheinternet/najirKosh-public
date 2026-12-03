@@ -77,8 +77,8 @@ Click **Filters** under the search box. The box that opens has the decision-year
 - **Colour cases by:** Case family, Procedure, Case type, Bench, Outcome or Edition year.
 - **Case family colours are fixed:** the 45 case types are grouped into six families, always the same colour in every view and in both themes. Cool colours are civil and public law (blue: public law & writs, green: land & property, light blue: family & succession, pink: contract, debt & business); warm colours are crimes (red-orange: violent & personal crime, gold: financial & other crime). The exact case type is in the tooltip and the case panel.
 - **Hollow rings:** a ring with a pale centre means the case type was only guessed from the headnotes, so check it. A grey ring means the case has no case type.
-- **Colour key:** open **Key** at the bottom left. The top lists every colour in the view with its number of cases. Click a row to highlight those cases; click it again, or click the background, to clear.
-- Extra links in the "all cases" view (shared judge, section, act, institution or principle tag).
+- **Colour key:** open **Key** at the bottom left. The top lists every colour in the view with its number of cases. Click a row to highlight those cases; click it again, or click the background, to clear. Key and Graph options fold away when you click anywhere outside them.
+- **Links between cases:** citations, and links between cases that share a judge, section, act, institution or principle tag. In the top-N view these link the key precedents; in the **all cases** view, every case shown. *Older precedents they cite* and *Hide non-matching cases* change only the all-cases view, so they are greyed out elsewhere.
 - **Hide non-matching cases** (otherwise they are dimmed) and how many NKP issues count as "recently published".
 - **Reset everything** (in the **⋯** menu) starts over.
 
