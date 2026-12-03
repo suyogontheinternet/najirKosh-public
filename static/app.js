@@ -254,7 +254,7 @@
     $("provlist").innerHTML = counts((c) => c.provisions).slice(0, 3000).map(([v, n]) => `<option value="${esc(v)}">${n} cases</option>`).join("");
     for (const x of ["f-prov", "f-from", "f-to"]) $(x).onchange = goTop;
     initYearSlider();
-    for (const x of ["e-cite", "e-ext", "e-judge", "e-prov", "e-act", "e-inst", "e-prin", "hide", "colorby", "recentN"]) $(x).onchange = refresh;
+    for (const x of ["e-cite", "e-ext", "e-judge", "e-prov", "e-act", "e-inst", "e-prin", "hide", "colorby", "recentN"]) $(x).onchange = () => refresh();   // (not refresh itself: the change event would be taken for a saved view to restore)
     $("topn").onchange = () => { mode = $("topn").value === "all" ? "all" : "top"; focus = null; history.length = 0; refresh(); };
     // slider: the label follows while dragging, the graph redraws once the hand pauses (or lets go)
     let topnTimer = null;
