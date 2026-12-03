@@ -148,6 +148,9 @@
   };
 
   // ------------------------------------------------------------------ gravity factors
+  // grouping by principle: the doctrine tags (only ~25 % of cases have one) plus the legal-issue tags of the
+  // case-tag row (निजी आर्जन, अंश चलन ...), so most cases on a topic have something to group by
+  const prinIssues = (c) => [...new Set(c.principle_tags.concat((c.about || []).filter((t) => t.t === "issue").map((t) => t.v)))];
   const GFACTORS = [
     ["cite", "Citations · नजिर", (c) => c.cited.map((k) => "n" + k.decision_no).concat(c.decision_no ? ["n" + c.decision_no] : [])],
     ["type", "Case type · किसिम", kindOf],
@@ -158,7 +161,7 @@
     ["act", "Act · ऐन", (c) => c.acts],
     ["prov", "Section · दफा", (c) => c.provisions],
     ["inst", "Institution · संस्था", instNames],
-    ["prin", "Principle · सिद्धान्त", (c) => c.principle_tags],
+    ["prin", "Principle & issue · सिद्धान्त", prinIssues],
     ["year", "Decision year · साल", (c) => (c.decision_date_bs ? c.decision_date_bs.slice(0, 4) : null)],
   ];
   const GF = Object.fromEntries(GFACTORS.map(([k, label, get]) => [k, { label, get }]));
@@ -1178,6 +1181,7 @@
     if (!G.picked.size || mode === "focus") {
       G.maxW = 1; CL.list = []; CL.byNode = new Map();
       if (mode === "all" && cases.length > 1500) computeClusters(nodes, ["cat"]);   // big views group by topic so they can collapse
+      gravNote(cases);
       return;
     }
     const visIds = new Set(cases.map((n) => n.c.id));
@@ -1215,6 +1219,22 @@
     });
     G.centres.sort((a, b) => b.members.length - a.members.length);
     computeClusters(nodes);
+    gravNote(cases);
+  }
+  // a line under the Group by choices saying what the grouping did, so a choice never looks like it did nothing
+  function gravNote(cases) {
+    const el = $("g-note");
+    if (!el) return;
+    let msg = "";
+    if (G.picked.size && mode === "focus") msg = "Grouping is paused in a focus view, which keeps its own fixed layout. Go Back to see the groups.";
+    else if (G.picked.size) {
+      const fs = [...G.picked].filter((f) => f !== "cite");
+      const has = cases.filter((n) => fs.some((f) => [].concat(GF[f].get(n.c) || []).some(Boolean))).length;
+      const cover = fs.length ? ` ${NE(has)} of the ${NE(cases.length)} cases on the graph have a value to group by.` : "";
+      msg = CL.list.length ? `${NE(CL.list.length)} group(s) of 3 or more cases.${has < cases.length / 2 ? cover : ""}`
+        : `No groups: too few cases on the graph share a value.${cover} Try another factor, or show more cases.`;
+    }
+    el.textContent = msg; el.classList.toggle("hidden", !msg);
   }
   let anchorCache = { key: "", map: new Map() };
   function anchorLayout() {
@@ -1737,6 +1757,16 @@
     }
     else if (tipNode && tipNode.cluster) scheduleTip(null);
   });
+  // leaving the graph ends any hover. force-graph only sees pointer moves over its own canvas, so a quick move
+  // from a node straight onto the case panel (or a bar over the graph) left the node "hovered": its hover card
+  // stayed up and followed the pointer across the details page. Moving force-graph's pointer far off the canvas
+  // lets its next frame report "no node" itself (so hovering the same node again still shows the card).
+  el.addEventListener("pointerleave", () => {
+    const fg = el.querySelector(".force-graph-container") || el.firstElementChild;
+    if (fg) fg.dispatchEvent(new PointerEvent("pointermove", { clientX: -1e5, clientY: -1e5, bubbles: false }));
+    CL.hover = null; WHOVER = null; el.style.cursor = null;
+    scheduleTip(null);
+  });
 
   function radius(n) {
     // in the top-N view, gravity weight also scales the key precedents (weight 0 = all the same size)
@@ -2026,7 +2056,8 @@
     const btn = $("detail").querySelector("[data-cluster-topic]");
     if (btn) btn.onclick = () => {
       const [f, v] = cl.key.split("|");
-      if (FILTER_OF[f]) setFilter(FILTER_OF[f], v);
+      // an issue tag (grouped under Principle) is not in the Principle filter: show the cluster's cases instead
+      if (FILTER_OF[f] && !(f === "prin" && !CASES.some((c) => c.principle_tags.includes(v)))) setFilter(FILTER_OF[f], v);
       else { searchIds = new Set(cs.map((c) => c.id)); searchTerms = []; searchLabel = "cluster: " + cl.label; $("searchinfo").textContent = `${cs.length} judgement(s) in this cluster`; goTop(); }
     };
   }
@@ -2155,7 +2186,7 @@
     };
     return cl.desc;
   }
-  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
+  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle / issue", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
   const featChip = (x) => `<span class="clfeat" title="${esc(FIELD_LABEL[x.f] || x.f)}: ${esc(x.v)} — ${x.cnt} of the cluster's cases (${pct(x.p)}), ${x.lift.toFixed(1)}× as common as on screen"><i>${esc(FIELD_LABEL[x.f] || x.f)}</i>${esc(shortVal(x.f, x.v))} <small>${pct(x.p)} · ×${x.lift < 10 ? x.lift.toFixed(1) : Math.round(x.lift)}</small></span>`;
   // outcome colours are fixed by how common each outcome is on screen, so bars compare across clusters
   function outcomeColours() {

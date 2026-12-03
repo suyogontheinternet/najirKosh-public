@@ -58,7 +58,7 @@ Click **◎ Focus** in a case panel (or double-click a node) to see that case at
 
 ## Group by: how do cases cluster?
 
-Open **Group by** (top right of the graph) and tick one or more factors: Citations · नजिर, Case type · किसिम, Category · विषय, Procedure · कार्यविधि, Bench · इजलास, Outcome · फैसला, Judge · न्यायाधीश, Act · ऐन, Section · दफा, Institution · संस्था, Principle · सिद्धान्त, Decision year · साल.
+Open **Group by** (top right of the graph) and tick one or more factors: Citations · नजिर, Case type · किसिम, Category · विषय, Procedure · कार्यविधि, Bench · इजलास, Outcome · फैसला, Judge · न्यायाधीश, Act · ऐन, Section · दफा, Institution · संस्था, Principle & issue · सिद्धान्त (the doctrine tags plus the legal-issue tags such as निजी आर्जन or अंश चलन), Decision year · साल. A line under the choices says how many groups formed; inside a focus view grouping is paused until you go Back.
 
 - **Weight strength** makes well-connected cases bigger and heavier. **Cluster pull** draws cases more tightly to their group's label. *Motion* adds a slow rotation.
 - Cases that belong to no cluster are faded so the groups stand out.

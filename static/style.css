@@ -576,3 +576,6 @@ body.fs #viewbar { max-width: calc(100% - 230px); }
 body.is-searching #graph { opacity: .12; }
 body.is-searching #viewbar, body.is-searching #legendbox, body.is-searching #gravbox { opacity: .35; }
 @media (prefers-reduced-motion: reduce) { .searching span { animation: none; } #graph, #viewbar, #legendbox, #gravbox { transition: none; } }
+
+/* Group by: what the grouping did (or why it is paused) */
+#gravbox .gnote { margin: 6px 0 2px; font-style: italic; }

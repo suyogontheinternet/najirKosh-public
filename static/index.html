@@ -141,6 +141,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
     <div id="gravbody" class="hidden">
       <div class="hint">Pull cases together by what they share. Pick any number.</div>
       <div id="g-factors" class="gfactors"></div>
+      <div id="g-note" class="hint gnote hidden" role="status"></div>
       <label title="How much a case's connections (through the picked factors) change its size and pull">Weight strength <span id="ws-val"></span><input id="g-weight" type="range" min="0" max="100" step="1" value="58" aria-label="Weight strength"></label>
       <label title="How strongly cases are drawn to the label of each shared value">Cluster pull <span id="cp-val"></span><input id="g-pull" type="range" min="0" max="100" step="1" value="58" aria-label="Cluster pull"></label>
       <label class="chk" title="Shapes turn slowly and the graph drifts gently; it pauses while you hover, drag or read"><input type="checkbox" id="g-motion"> Motion · subtle rotation</label>

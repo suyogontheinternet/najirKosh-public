@@ -95,7 +95,7 @@ def extract(parties):
 
     for p in parties:
         role = role_of(p.get("role", ""))
-        s = p.get("name", "").replace("समेत", "")
+        s = p.get("name", "").replace("समेत", "").replace("‚", ",")    # U+201A low quote used as a comma
         if re.search(r"नेपाल\s*सरकार", s):
             add("नेपाल सरकार", role, "government")
         # the agency whose report started a government case ("…आयोगको प्रतिवेदनले नेपाल सरकार")

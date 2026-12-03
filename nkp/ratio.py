@@ -238,6 +238,18 @@ def parties_detail(case, short_party):
                        "side": side_of(appeal, "petitioner" if i == 0 else "respondent"), "block": 0})
     if not ps:
         source = "none"
+    # a role heading on its own ("पुनरावेदक", "विपक्षी") with the party's own line next ("प्रतिवादी: राजु खड्का"):
+    # one party, its appeal role from the heading and its original role from its line
+    merged = []
+    for i, p in enumerate(ps):
+        nxt = ps[i + 1] if i + 1 < len(ps) else None
+        if not (p.get("name") or "").strip() and nxt and (nxt.get("name") or "").strip() and p.get("appeal") \
+                and not nxt.get("appeal"):
+            nxt["appeal"] = p["appeal"]
+            nxt["side"] = p["side"]
+            continue
+        merged.append(p)
+    ps = merged
     out = []
     for p in ps:
         p["name"] = re.sub(r"\s*।\s*(?=[^\s।])", ".", p["name"]).strip(" .")   # "प्रा ।लि" / "नं ।31": a danda used as a dot

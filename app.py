@@ -135,7 +135,7 @@ def row_to_case(r, full=False, written=True):
 
 # ---- compact summaries for the hover cards (computed here; the database is not changed)
 PERSON_TAIL = re.compile(r"^(?:.*\s[बव]स्ने\s+|.*\sरहेक[ोा]\s+|.*\sथुनामा\s+(?:रहेक[ोा]\s+)?)")
-LEAD_JUNK = re.compile(r"^(?:(?:रहेक[ोाी]|घर\s*भ[ैइई]|जाहेरीले|प्रतिवेदनले|निर्णयले|पत्र|वादी|प्रतिवादी|श्री|वर्ष\s*\d+\s*(?:को|की)?|को|की|का)\s+)+")
+LEAD_JUNK = re.compile(r"^(?:(?:रहेक[ोाी]|घर\s*भ[ैइई]|जाहेरीले|प्रतिवेदनले|निर्णयले|पत्र|वादी|प्रतिवादी|श्री(?!\s*\d)|वर्ष\s*\d+\s*(?:को|की)?|को|की|का)\s+)+")
 
 
 ADDRESSY = re.compile(r"म\.\s*न\.\s*पा|का\.\s*जि|जि\.|जिल्ला|वडा|गा\.?\s*वि\.?\s*स|गाउँ\s*विकास|नगरपालिका|गाउँपालिका|न\.\s*पा|अञ्चल|स्थित|हाल|साबिक|प्रदेश|टोल|मार्ग|घर\s*भई")
@@ -150,10 +150,13 @@ def short_party(name, inst=None):
     plus = " समेत" if re.search(r"समेत\s*$", s) else ""
     if re.search(r"नेपाल\s*सरकार\s*$", s):
         return "नेपाल सरकार"
+    if re.search(r"श्री\s*5\s*को\s*सरकार\s*$", s):      # the old name of the government: श्री is part of it
+        return "श्री 5 को सरकार"
     if inst:
         return inst + plus
     if s.startswith("नेपाल सरकार,"):          # "नेपाल सरकार, गृह मन्त्रालय…" -> the ministry
         s = s.split(",", 2)[1]
+    s = re.sub(r"^\s*समेत\s*को\s+हकमा\s*", "", s)          # "समेतको हकमा <person>": on behalf of all the above
     s = re.sub(r"\s*को\s+हकमा.*$", "", s)                  # "X को हकमा (on behalf of) …" -> X
     # "<organisation>को तर्फबाट <person>": the person who signed for it is the named party
     s = re.sub(r"^.*(?:को|का|की)\s*तर्फ[बव]ाट\s+(?:(?:अख्तियार|अधिकार)\s*प्राप्त\s+)?(?=\S)", "", s)
@@ -163,14 +166,76 @@ def short_party(name, inst=None):
     s = re.split(r"\s*(?:का|को)\s+(?:अध्यक्ष|प्र[बव]न्ध|सञ्चालक|अख्तियार|प्रमुख|महाप्र[बव]न्धक|कार्यकारी)", s)[0]
     s = re.sub(r"(?:का|को)\s+(?:अध्यक्ष|प्र[बव]न्ध|सञ्चालक|अख्तियार|प्रमुख|महाप्र[बव]न्धक|कार्यकारी|सचिव).*$", "", s)
     s = LEAD_JUNK.sub("", s).strip(" ,।")
+    s0 = s
     if ADDRESSY.search(s):
-        # still an address: the name is usually the last comma unit that isn't one
+        # still an address. A party is a person or an organisation, never a place on its own: drop units that
+        # are only a place ("बबरमहल", "काठमाडौं"), take an organisation unit if there is one ("काठमाडौं जिल्ला
+        # अदालत, बबरमहल, काठमाडौं"), else the last unit that isn't an address.
         units = [u.strip() for u in re.split(r",\s*", s) if u.strip()]
         names = [u for u in units if not ADDRESSY.search(u) and not re.search(r"\d", u)]
-        s = names[-1] if names else units[-1]
-        s = re.sub(r"^.*\s(?:[बव]स्ने|रहेक[ोा]|भई)\s+", "", s)
+        first = names[-1] if names else units[-1]
+        first = re.sub(r"^.*\s(?:[बव]स्ने|रहेक[ोा]|भई)\s+", "", first)
+        s = first
+        if _place_only(re.sub(r"\s+समेत$", "", first).strip(" ।")):
+            # that picked a place: retry with "‚" as a comma too, dropping place-only units
+            units = [u.strip(" ।") for u in re.split(r"\s*[,‚]\s*", s0) if u.strip(" ।")]
+            units = [re.sub(r"\s+समेत$", "", u) for u in units]
+            real = [u for u in units if not _place_only(u)]
+            names = [u for u in real if not ADDRESSY.search(u) and not re.search(r"\d", u)]
+            orgs = []          # (unit, the organisation's words in it)
+            for u in real:
+                if not _org_unit(u):
+                    continue
+                if _ADDR_TAIL.search(u):
+                    # "…वडा नं. 12 स्थित <school>": the organisation is what follows स्थित; else it's an address
+                    m = re.search(r"स्थित\s+(.+)$", u)
+                    if m and _org_unit(m.group(1)) and not _ADDR_TAIL.search(m.group(1)):
+                        orgs.append((u, m.group(1)))
+                    continue
+                orgs.append((u, u))
+            if real and real[0] in names and len(real[0].split()) >= 2 and not _org_unit(real[0]):
+                s = real[0]          # "<person>, प्रमुख, <municipality>": the person is the party
+            elif orgs:
+                u, s = orgs[0]
+                i = units.index(u) + 1
+                nxt = units[i] if i < len(units) else ""
+                if s == u and nxt.strip(" .") in DISTRICTS and not any(w.strip(" .,") in DISTRICTS for w in s.split()):
+                    s += ", " + nxt          # "प्रमुख जिल्ला अधिकारी, पर्सा": a generic office keeps its district
+            elif names:
+                s = names[-1]
+            s = re.sub(r"^.*\s(?:[बव]स्ने|रहेक[ोा]|भई)\s+", "", s)
+        if _place_only(re.sub(r"\s+समेत$", "", s).strip(" ।")):
+            # nothing but a place is left: show the description as written rather than a place as the party
+            return norm(name)
     s = re.sub(r"\s+समेत$", "", s).strip() + plus
     return s
+
+
+from nkp.partyid import _DISTRICTS as _D
+DISTRICTS = set(_D) | {"काठमाडौँ", "काठमाण्डौं", "काठमाण्डू", "काठमाण्डु", "मोरंग", "लमजुङ्ग", "सुन्सरी",
+                       "काभ्रेपलाञ्चोक", "नवलपुर", "रुकुम", "तनहुँ", "पाटन"}
+# organisation words: the institution extractor's list plus offices and older bodies it doesn't index
+ORG_RX = re.compile(r"अधिकारी|अधिकृत|अञ्चलाधी?श|अञ्चलाधिश|पञ्चायत|कर्पोरेशन|सोसाइटी|संघ|किताबखाना|प्रतिष्ठान|"
+                    r"अस्पताल|विद्यालय|क्याम्पस|उद्योग|कोष|केन्द्र|शाखा|अड्डा|अदालत|कार्यालय|कारागार|लि\.|प्रा\.|"
+                    r"पालिका|न\.\s*पा|गा\.\s*वि\.\s*स|न\.\s*पं|गा\.\s*पं|मन्त्रालय|विभाग|आयोग|समिति|परिषद|बोर्ड|निगम|"
+                    r"संस्थान|प्राधिकरण|सरकार|बैं?ङ?क|प्र\.\s*जि\.\s*अ|जि\.\s*प्र\.\s*का|[भ][ुू]\.\s*सु\.\s*का|नापी")
+
+
+_ADDR_TAIL = re.compile(r"\d|वडा|वार्ड|घर\s*भ[ईइै]|[बव]स्ने|कार्यरत|सदस्य|अख्तियार")
+
+
+def _org_unit(u):
+    from nkp import institutions
+    return bool(ORG_RX.search(u) or any(institutions._kw(t)[0] for t in u.split()))
+
+
+def _place_only(u):
+    """True when a unit names only a place: a district, or one bare word with no organisation in it."""
+    w = [x.strip(" .,।") for x in re.sub(r"^श्री\s+", "", u).split() if x.strip(" .,।")]
+    if not w or _org_unit(u) or re.search(r"\d", u):
+        return False
+    return (all(x in DISTRICTS or x == "जिल्ला" for x in w) or len(w) == 1
+            or (len(w) == 2 and w[-1] in DISTRICTS))     # "पुल्चोक ललितपुर": a locality and its district
 
 
 def written_parties(pg, pd):
@@ -179,6 +244,20 @@ def written_parties(pg, pd):
     for p in pd:
         raw = pg.exact(p.get("detail") or p["name"], head=True) or pg.exact(p.get("detail") or p["name"])
         name = pg.exact(p["name"], head=True) or pg.exact(p["name"])
+        m = re.match(r"(.+?)\s+समेत$", p["name"])
+        if name is None and m and "समेत" in (raw or ""):
+            # "<organisation>, <address>समेत" shortened to "<organisation> समेत": the name is on the page,
+            # the समेत (and others) belongs to the whole line
+            # Only when what follows the name is nothing but its address ("‚ बबरमहल, काठमाडौंसमेत").
+            base = pg.exact(m.group(1), head=True) or pg.exact(m.group(1))
+            at = raw.find(base) if base else -1
+            # and the name already says where ("काठमाडौं जिल्ला अदालत"): "पुनरावेदन अदालत, पाटन" keeps its seat.
+            if at >= 0 and any(w.strip(" .,") in DISTRICTS for w in base.split()) and not re.sub(r"^\s*श्री\s*", "", raw[:at]).strip(" ,‚"):
+                tail = re.sub(r"\s*समेत\s*।?\s*$", "", raw[at + len(base):])
+                units = [u.strip() for u in re.split(r"[,‚]", tail) if u.strip()]
+                if all(_place_only(u) or (len(u.split()) <= 2 and not _org_unit(u) and not re.search(r"\d|स्थित|[बव]स्ने|भई|को$|का$", u))
+                       for u in units):
+                    name = base + " समेत"
         if name is None:
             name = raw if raw is not None else p["name"]
             if raw is None:
