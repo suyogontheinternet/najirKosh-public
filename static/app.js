@@ -193,7 +193,7 @@
     setCases(boot.cases);
     for (const [dn, n] of Object.entries(boot.cite_all)) citeAll.set(+dn, n);
     maxPub = boot.max_pub;
-    $("count").textContent = String(boot.count).padStart(4, "0");
+    $("count").textContent = Number(boot.count).toLocaleString("en-IN");
     renderStarters(boot.starters.cats, boot.starters.acts);
     const ranked = boot.ranked.map((x) => ({ ...x, c: x.case_id ? byId.get(x.case_id) : null, key: x.case_id || "x:" + x.dn }));
     renderKeyList(ranked, 15);
@@ -227,7 +227,7 @@
       const t = byDec.get(k.decision_no);
       if (t) { if (!citedBy.has(t.id)) citedBy.set(t.id, []); citedBy.get(t.id).push(c.id); }
     }
-    $("count").textContent = String(CASES.length).padStart(4, "0");
+    $("count").textContent = CASES.length.toLocaleString("en-IN");
     $("count").title = `${CASES.length} judgements downloaded`;
   }
 
