@@ -76,6 +76,14 @@
     const label = n.basis === "uncertain" ? "uncertain" : n.explicit ? "named + inferred" : "inferred";
     return ` <span class="cmark ${n.basis === "uncertain" ? "unc" : ""}" title="${esc(tip)}">${label}</span>${n.explicit ? "" : `<div class="cwrote">as written: ${esc(wrote)}</div>`}`;
   }
+  // a law the judgement names without its year: the version was picked by the decision date (nkp/lawfind.py)
+  function yearMark(c, a) {
+    const n = (c.act_notes || {})[a];
+    if (!n) return "";
+    const vs = (n.versions || []).map(NE).join(", ");
+    const tip = `The judgement writes “${n.wrote}” without a year; read as ${n.why}.${vs ? ` Known versions: ${vs}.` : ""}`;
+    return ` <span class="cmark" title="${esc(tip)}">year inferred</span>`;   // the wording shows under it ("as written here")
+  }
   // case-type label guessed only from a word in the headnotes (nkp/extract.py categorize): never shown as settled
   const catUnc = (c) => {
     if (!isCatUnc(c)) return "";
@@ -361,6 +369,7 @@
     goTop();
   }
   function goTop() {
+    if (guardFilters()) { refresh(); return; }   // a filter that leaves nothing: keep the level and view as they are
     leaveTrail();   // switching topic from a node's page: keep that node in sight
     DRILL.length = 0; clFocus = null;
     if (mode === "focus") { mode = $("topn").value === "all" ? "all" : "top"; focus = null; }
@@ -521,6 +530,17 @@
       $(id).onchange = apply;
     }
     $("yr-clear").onclick = () => { setYearFilter(null, null); goTop(); };
+    // a click on the line (not on a handle) picks the year at that point and moves the nearer handle there
+    $("yrbox").querySelector(".yrtrack").addEventListener("pointerdown", e => {
+      if (e.target.tagName === "INPUT") return;            // a handle: the slider drags it itself
+      const b = yearBounds(); if (!b) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      const y = Math.round(b.min + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (b.max - b.min));
+      const lo = $("yr-lo"), hi = $("yr-hi"), dl = Math.abs(y - +lo.value), dh = Math.abs(y - +hi.value);
+      const el = dl < dh || (dl === dh && y < +lo.value) ? lo : hi;
+      el.value = y;
+      paintYearSlider(); el.focus({ preventScroll: true }); apply();
+    });
   }
   function openNumber(dn) {
     const c = byDec.get(dn);
@@ -551,13 +571,13 @@
     if (pn && pn.year) {
       const ids = CASES.filter((c) => c.nkp_year === pn.year && (!pn.issue || +c.nkp_issue === pn.issue)).map((c) => c.id);
       const lab = `ने.का.प. ${NE(pn.year)}${pn.issue ? ", अङ्क " + NE(pn.issue) : ""}`;
-      pushPill({ kind: "q", q, label: lab, ids: new Set(ids), terms: [] });
+      if (!tryPill({ kind: "q", q, label: lab, ids: new Set(ids), terms: [] })) { $("searchinfo").innerHTML = noResultsNote(esc(lab), ids.length > 0); return; }
       $("searchinfo").textContent = `${ids.length} judgement(s) published in ${lab}`;
       goTop(); return;
     }
     const pm = provisionMatch(q);
     if (pm) {
-      pushPill({ kind: "q", q, label: pm.label, ids: new Set(pm.ids), terms: [] });
+      if (!tryPill({ kind: "q", q, label: pm.label, ids: new Set(pm.ids), terms: [] })) { $("searchinfo").innerHTML = noResultsNote(esc(NE(pm.label)), pm.ids.length > 0); return; }
       $("searchinfo").textContent = `${pm.ids.length} judgement(s) cite ${NE(pm.label)}`;
       goTop(); return;
     }
@@ -574,8 +594,14 @@
     finally { busy(-1); clearTimeout(slow); }
     if (seq !== searchSeq) return;
     if (!r) { $("searchinfo").textContent = "The search didn't go through. Is the app still running? Try again."; return; }
-    pushPill({ kind: "q", q, label: onlyP ? `${q} (principles)` : q, ids: new Set(r.ids), terms: (r.terms || []).flat() });
+    const shown = tryPill({ kind: "q", q, label: onlyP ? `${q} (principles)` : q, ids: new Set(r.ids), terms: (r.terms || []).flat(), exact: onlyP });
     renderSearchInfo(q, r, onlyP);
+    if (!shown) {
+      // nothing to show: keep the current map, level and view, and only say so under the search box
+      if (r.ids.length) $("searchinfo").insertAdjacentHTML("beforeend", noResultsNote(`“${esc(q)}” here`, true));
+      else $("searchinfo").querySelector(".searchtip:last-child")?.insertAdjacentHTML("beforeend", " The map stays as it was.");
+      return;
+    }
     if (yearFilterLabel() && r.ids.length) {
       const n = CASES.filter(matches).length;
       $("searchinfo").insertAdjacentHTML("afterbegin", `<b>${NE(n)}</b> ${esc(yearFilterLabel().replace(/^Decided/, "decided"))} · `);
@@ -587,11 +613,19 @@
   // English word had no Nepali equivalent (it was searched only as typed, so it usually finds very little)
   let searchDrop = { q: "", set: new Set() }, searchSeq = 0;
   function renderSearchInfo(q, r, onlyP) {
-    const n = r.ids.length;
-    const extra = (r.terms || []).filter((t) => t.length > 1).flatMap((t) => t.slice(1));
-    let html = `${NE(n)} judgement(s) ${onlyP ? "state a principle with" : "mention"} “${esc(r.query || q)}”` +
+    const n = r.ids.length, cv = r.converted;
+    // a romanized word searched as its Devanagari word: that word is named in the note below, not as an "also" chip
+    const cvTo = new Set(cv ? [cv.to, ...cv.words.map((w) => w.to)] : []);
+    const extra = (r.terms || []).filter((t) => t.length > 1).flatMap((t) => t.slice(1)).filter((a) => !cvTo.has(a));
+    let html = `${NE(n)} judgement(s) ${onlyP ? "state a principle with" : "mention"} “${esc(cv ? cv.to : (r.query || q))}”` +
       (r.judges && r.judges.length ? ` · ${r.judges.slice(0, 3).map((j) => `${NE(j.n)} heard by ${esc(j.v)}`).join(", ")}${r.judges.length > 3 ? ` and ${NE(r.judges.length - 3)} more judges` : ""} (on the bench)` : "") +
       (r.party_ids && r.party_ids.length ? ` · ${NE(r.party_ids.length)} with it as a party name` : "");
+    if (cv) {
+      // "jagga" was searched as जग्गा: say so, and offer the other Nepali spellings it could have meant
+      const oth = cv.words.filter((w) => w.others && w.others.length);
+      html += `<div class="searchtip conv">Searched <b>${esc(cv.to)}</b> for “${esc(cv.from)}” (romanized Nepali)${onlyP ? ", only in the headnotes / ratio" : ""}.` +
+        (oth.length ? ` Or did you mean: ${oth.map((w) => w.others.map((o) => `<button class="linkbtn" data-retry="${esc(cv.to.split(w.to).join(o))}" title="Search this instead">${esc(o)}</button>`).join(", ")).join(", ")}` : "") + `</div>`;
+    }
     if (extra.length || searchDrop.set.size) {
       html += `<div class="alsos"><span>Also searched:</span>${extra.map((a) => `<span class="xterm" data-drop="${esc(a)}" title="Remove this word from the search">${esc(NE(a))} <b>×</b></span>`).join("")}` +
         (searchDrop.set.size ? `<button class="linkbtn" data-undrop="1" title="Put back the words you removed">restore ${NE(searchDrop.set.size)}</button>` : "") + `</div>`;
@@ -609,8 +643,7 @@
     for (const x of $("searchinfo").querySelectorAll("[data-drop]")) x.onclick = () => { searchDrop.set.add(x.dataset.drop); doSearch(); };
     const u = $("searchinfo").querySelector("[data-undrop]");
     if (u) u.onclick = () => { searchDrop.set.clear(); doSearch(); };
-    const rt = $("searchinfo").querySelector("[data-retry]");
-    if (rt) rt.onclick = () => { $("q").value = rt.dataset.retry; doSearch(); };
+    for (const rt of $("searchinfo").querySelectorAll("[data-retry]")) rt.onclick = () => { $("q").value = rt.dataset.retry; doSearch(); };
   }
   // ---- recent searches (this browser only), shown on the start screen
   const RECENT_KEY = "nkp-recent";
@@ -688,7 +721,11 @@
     for (const b of ["fbtn", "yrchip"]) $(b).setAttribute("aria-expanded", open);
   }
   $("fbtn").onclick = () => setFilters($("filters").classList.contains("hidden"));
-  $("yrchip").onclick = () => { setFilters(true); $("yr-lo").focus({ preventScroll: true }); };
+  $("yrchip").onclick = () => {          // a second click closes the drawer, like the Filters chip
+    const open = $("filters").classList.contains("hidden");
+    setFilters(open);
+    if (open) $("yr-lo").focus({ preventScroll: true });
+  };
   $("fclose").onclick = () => setFilters(false);
   $("fclear").onclick = () => {
     for (const f of Object.values(FILTERS)) $(f.el).value = "";
@@ -741,10 +778,11 @@
       // cases by a party's name: the name that matched, then the case
       const parties = (r.parties || []).map((p) => `<span class="chip party" data-t="case" data-v="${p.id}" title="${esc(p.party_line)} · ${esc(p.subject)}"><i>Party</i>${esc(trunc(p.party, 30))} ${nn(p.decision_no)} <small>${esc(trunc(p.subject, 18))}</small></span>`).join("") +
         (r.parties_total > (r.parties || []).length ? `<span class="chip party" data-t="partyall" data-v="${esc(raw)}" title="Search: every case with a matching party first">all ${NE(r.parties_total)} cases with this party →</span>` : "");
-      $("suggest").innerHTML = yrChip + exact + issue + parties + r.cases.map((c) => `<span class="chip" data-t="case" data-v="${c.id}">${nn(c.decision_no)} ${esc(trunc(c.subject, 26))}</span>`).join("") +
+      const dev = r.dev && !x ? `<span class="chip exact" data-t="dev" data-v="${esc(r.dev)}" title="Your romanized words in Nepali: Enter searches this"><i>नेपाली</i>${esc(r.dev)} <small>↵</small></span>` : "";
+      $("suggest").innerHTML = yrChip + exact + issue + dev + parties + r.cases.map((c) => `<span class="chip" data-t="case" data-v="${c.id}">${nn(c.decision_no)} ${esc(trunc(c.subject, 26))}</span>`).join("") +
         r.entities.map((e) => `<span class="chip" data-t="${e.type}" data-v="${esc(e.v)}"><i>${lab[e.type] || e.type}</i>${esc(trunc(e.v, 40))} <small>${e.n}</small>${e.r ? `<small class="rom">${esc(trunc(e.r, 40))}</small>` : ""}</span>`).join("");
       for (const ch of $("suggest").children) ch.onclick = async () => {
-        if (ch.dataset.t === "partyall" || ch.dataset.t === "year") { $("q").value = ch.dataset.v; doSearch(); return; }
+        if (ch.dataset.t === "partyall" || ch.dataset.t === "year" || ch.dataset.t === "dev") { $("q").value = ch.dataset.v; doSearch(); return; }
         $("q").value = ""; $("suggest").innerHTML = "";
         await FULL;
         if (ch.dataset.t === "case") { focusCase(+ch.dataset.v); return; }
@@ -775,6 +813,10 @@
     const p = ASCII(s).split(/\D+/).filter(Boolean);
     return `${p[0] || "0000"}/${String(p[1] || (end ? 12 : 1)).padStart(2, "0")}/${String(p[2] || (end ? 32 : 1)).padStart(2, "0")}`;
   }
+  // a "Ratio only" search counts as a filter too: only judgements whose own headnotes / ratio contain the word are
+  // drawn and listed, not the precedents they cite (which may not mention it at all)
+  const filterActive = () => !!(Object.values(FILTERS).some((f) => $(f.el).value) || $("f-prov").value.trim() || $("f-from").value || $("f-to").value ||
+    STACK.some((p) => p.exact));
   const topicActive = () => !!(searchIds || Object.values(FILTERS).some((f) => $(f.el).value) || $("f-prov").value || $("f-from").value || $("f-to").value);
   function topicLabel() {
     const parts = [];
@@ -807,6 +849,20 @@
     p.key = key;
     STACK = STACK.filter((x) => x.key !== key && x.kind !== "x").concat(p);   // same search again = refreshed, not doubled
     combineStack();
+  }
+  // adds the pill only if something would still be on the map; with nothing left it puts everything back
+  // and returns false, so a search that finds nothing never empties the graph
+  function tryPill(p) {
+    const keep = { STACK: STACK.slice(), stackIds, searchIds, searchTerms, searchLabel };
+    pushPill(p);
+    if (CASES.some(matches)) return true;
+    ({ STACK, stackIds, searchIds, searchTerms, searchLabel } = keep);
+    return false;
+  }
+  // the gentle note under the search box when a search finds nothing (the map is left as it was)
+  function noResultsNote(what, hadHits) {
+    const narrowed = hadHits ? " Some judgements match, but none of them fit your other topics or filters; remove one (×) to widen." : "";
+    return `<div class="searchtip nores"><b>No results for ${what}.</b>${narrowed} The map stays as it was.</div>`;
   }
   function syncStack() {
     if (searchIds === stackIds) return;
@@ -1007,7 +1063,7 @@
       allCapped = vis.length;
       vis = vis.slice().sort((a, b) => ((citeAll.get(b.decision_no) || 0) - (citeAll.get(a.decision_no) || 0)) || (b.pub_order - a.pub_order)).slice(0, ALL_CAP);
     }
-    const hide = $("hide").checked;
+    const hide = $("hide").checked || filterActive();   // a filter always hides what doesn't match
     const visSet = new Set(vis.map((c) => c.id));
     const shown = hide ? vis : CASES;
     const nodes = shown.map((c) => ({ id: c.id, kind: "case", c, dim: !visSet.has(c.id) }));
@@ -1015,7 +1071,7 @@
     for (const n of nodes) for (const k of n.c.cited) {
       const t = byDec.get(k.decision_no);
       if (t && nodeIds.has(t.id)) { if ($("e-cite").checked) links.push({ source: n.id, target: t.id, type: "cite" }); }
-      else if (!t && $("e-ext").checked && !n.dim) {
+      else if (!t && $("e-ext").checked && !n.dim && !filterActive()) {
         const xid = "x:" + k.decision_no;
         if (!ext.has(xid)) ext.set(xid, { id: xid, kind: "ext", ref: k, deg: 0 });
         ext.get(xid).deg++;
@@ -2983,10 +3039,72 @@
   }
 
   // ------------------------------------------------------------------ refresh
+  // the (n) after each filter choice counts the judgements it would show with everything else already applied:
+  // the search, the section, the years and the other filters (its own filter is left out, so switching
+  // between its choices still shows their sizes). Choices with nothing left are greyed; the picked one never is.
+  let countsKey = null, countsSearch = null;
+  function updateFilterCounts() {
+    const key = Object.values(FILTERS).map((f) => $(f.el).value).concat($("f-prov").value, $("f-from").value, $("f-to").value).join("\u0001");
+    if (key === countsKey && searchIds === countsSearch) return;
+    countsKey = key; countsSearch = searchIds;
+    const picked = Object.entries(FILTERS).map(([k, f]) => [k, f, $(f.el).value]).filter((x) => x[2]);
+    const has = (f, c, v) => [].concat(f.get(c) || []).includes(v);
+    // the search, section and years first (one pass), then each select leaves out its own value
+    const keepFilters = Object.fromEntries(Object.values(FILTERS).map((f) => [f.el, $(f.el).value]));
+    for (const f of Object.values(FILTERS)) $(f.el).value = "";
+    const base = CASES.filter(matches);
+    for (const f of Object.values(FILTERS)) $(f.el).value = keepFilters[f.el];
+    for (const [k, f] of Object.entries(FILTERS)) {
+      const list = picked.length ? base.filter((c) => picked.every(([k2, f2, v]) => k2 === k || has(f2, c, v))) : base;
+      const n = new Map(counts(f.get, list));
+      const sel = $(f.el);
+      for (const o of sel.options) {
+        if (!o.value) continue;
+        const m = n.get(o.value) || 0;
+        const t = o.textContent.replace(/\s\([\d,]+\)$/, "");
+        o.textContent = `${t} (${m})`;
+        o.disabled = !m && o.value !== sel.value;
+        o._n = m;
+      }
+      // most matches first; an indented sub-option (↳, under Case type) stays under its parent and is sorted among its siblings
+      const groups = [];
+      for (const o of [...sel.options]) {
+        if (!o.value) continue;
+        if (/^\s*↳/.test(o.textContent) && groups.length) groups[groups.length - 1].kids.push(o);
+        else groups.push({ o, kids: [] });
+      }
+      const byN = (a, b) => b._n - a._n;
+      groups.sort((a, b) => byN(a.o, b.o));
+      for (const g of groups) { sel.appendChild(g.o); for (const k of g.kids.sort(byN)) sel.appendChild(k); }
+    }
+  }
+  // a filter (dropdown, section, years) that would leave 0 judgements is not applied: the last filters that
+  // showed something are put back, with a note under the search box
+  const FILTER_IDS = () => Object.values(FILTERS).map((f) => f.el).concat("f-prov", "f-from", "f-to");
+  let lastGoodFilters = null;
+  function guardFilters() {
+    const now = Object.fromEntries(FILTER_IDS().map((id) => [id, $(id).value]));
+    if (CASES.some(matches)) {
+      if (lastGoodFilters && FILTER_IDS().some((id) => now[id] !== lastGoodFilters[id])) $("searchinfo").querySelector(".nores")?.remove();   // an older "not applied" note
+      lastGoodFilters = now; return;
+    }
+    if (!lastGoodFilters || FILTER_IDS().every((id) => now[id] === lastGoodFilters[id])) return;
+    for (const id of FILTER_IDS()) $(id).value = lastGoodFilters[id];
+    if (!CASES.some(matches)) { for (const id of FILTER_IDS()) $(id).value = now[id]; return; }   // nothing better to go back to
+    try { syncYearSlider(); } catch (_) {}
+    $("searchinfo").querySelector(".nores")?.remove();
+    $("searchinfo").insertAdjacentHTML("beforeend", `<div class="searchtip nores"><b>No judgements match that filter</b> with everything else applied, so it wasn't applied. The map stays as it was.</div>`);
+    return true;
+  }
   function refresh(restore) {
+    guardFilters();
+    updateFilterCounts();
     renderTopicChips();
     const vis = CASES.filter(matches);
-    const ranked = rankPrecedents(vis);
+    // with a filter on (a dropdown, the section or the years), only judgements that match it exactly are drawn:
+    // precedents they cite that don't match, and ones not downloaded yet, are left out
+    let ranked = rankPrecedents(vis);
+    if (filterActive()) { const vs = new Set(vis.map((c) => c.id)); ranked = ranked.filter((x) => x.c && vs.has(x.c.id)); }
     rankIndex = new Map(ranked.map((x) => [x.dn, x]));
     const n = $("topn").value === "all" ? 15 : +$("topn").value;
     renderKeyList(ranked, Math.max(10, Math.min(n, 30)));
@@ -3657,7 +3775,7 @@
     const acts = new Map();
     for (const a of c.acts) acts.set(a, []);
     for (const p of c.provisions) { const a = actOf(p); if (!acts.has(a)) acts.set(a, []); acts.get(a).push(p); }
-    const laws = [...acts].map(([a, ps]) => `<li style="display:block"><span class="clickable" data-mention="act" data-cid="${c.id}" data-v="${esc(a)}" title="Show where and how this judgement cites it"><b>${esc(a)}</b></span>${constMark(c, a)}${asWritten(a)}
+    const laws = [...acts].map(([a, ps]) => `<li style="display:block"><span class="clickable" data-mention="act" data-cid="${c.id}" data-v="${esc(a)}" title="Show where and how this judgement cites it"><b>${esc(a)}</b></span>${constMark(c, a)}${yearMark(c, a)}${asWritten(a)}
         <div>${ps.slice(0, 20).map((p) => `<span class="badge clickable" data-mention="prov" data-cid="${c.id}" data-v="${esc(p)}" title="Show where and how this judgement cites it">${esc(p.split(" — ")[1] || p)}</span>`).join("")}</div></li>`);
     const summary = `
       <dl class="kv">

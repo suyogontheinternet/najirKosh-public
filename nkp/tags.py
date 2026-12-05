@@ -458,7 +458,7 @@ CRIME = {label for label, _, _ in VOCAB[:[l for l, _, _ in VOCAB].index("बल�
 
 def _good_act(a):
     """An act name the extractor got right (old pages sometimes glue text onto it)."""
-    return bool(re.search(r"(ऐन|संहिता|संविधान|नियमावली)(,\s*[0-9]{4})?$", a)) and len(a.split()) <= 9 and         not re.search(r"[§;:]|\d\(|महलको|सम्बन्धी महल|\d+,\s*\d+", re.sub(r",\s*[0-9]{4}$", "", a)) and not re.match(r"^(?:\S{1,2}|[क-ह्]{1,4})\s", a)
+    return bool(re.search(r"(ऐन|संहिता|संविधान|नियमावली|सवाल)(,\s*[0-9]{4})?$", a)) and len(a.split()) <= 9 and         not re.search(r"[§;:]|\d\(|महलको|सम्बन्धी महल|\d+,\s*\d+", re.sub(r",\s*[0-9]{4}$", "", a)) and not re.match(r"^(?:\S|[क-ह]्[क-ह])\s", a)
 
 
 _acts_cache = {"mtime": None, "map": None}
@@ -523,7 +523,7 @@ def act_map(rows=None):
         from_db = True
     else:
         from_db = False
-    junk = re.compile(r"^(?:[क-ह्]{1,4}\s+)+")      # "ड्ड " and the like in front
+    junk = re.compile(r"^(?:[क-ह]्[क-ह]\s+)+")      # "ड्ड " and the like in front (not "श्रम ", "वन ")
     strip = lambda s: ACT_PREFIX.sub("", junk.sub("", s))   # "तत्काल प्रचलित X ऐन" is X ऐन
     raw_n = Counter(a for x in rows for a in set(json.loads(x or "[]")))
     act_n = Counter()

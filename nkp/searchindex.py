@@ -166,7 +166,7 @@ import sqlite3
 import zlib
 
 BLOBS_VERSION = "b1"
-_blobs = {"key": None, "path": None}
+_blobs = {"key": None, "path": None, "building": False}
 
 
 def _blobs_path(key):
@@ -175,8 +175,24 @@ def _blobs_path(key):
 
 def build_blobs():
     key = _key()
-    if key is None or _blobs["key"] == key:
-        return
+    with _lock:
+        if key is None or _blobs["key"] == key or _blobs["building"]:
+            return
+        _blobs["building"] = True
+    try:
+        _build_blobs(key)
+    finally:
+        _blobs["building"] = False
+
+
+def _read_only():
+    """The main database opened read-only: reading the texts never waits on (or tries to change) the schema,
+    so the copy still builds while another program is writing to the database."""
+    con = sqlite3.connect("file:%s?mode=ro" % db.DB_PATH.replace("\\", "/"), uri=True, timeout=60)
+    return con
+
+
+def _build_blobs(key):
     path = _blobs_path(key)
     if not os.path.exists(path):
         tmp = path + ".tmp"
@@ -186,7 +202,7 @@ def build_blobs():
                 os.remove(tmp)
             out = sqlite3.connect(tmp)
             out.execute("CREATE TABLE b (id INTEGER PRIMARY KEY, z BLOB)")
-            con = db.connect()
+            con = _read_only()
             rows = ((cid, zlib.compress((blob or "").encode("utf-8"), 6))
                     for cid, blob in con.execute("SELECT id, search_blob FROM cases"))
             out.executemany("INSERT INTO b VALUES (?, ?)", rows)
@@ -212,6 +228,11 @@ def blobs(con, ids):
     """(case id, search text) for the given cases: from the compact copy when it is ready, else the database."""
     ids = list(ids)
     use = _blobs["path"] if _blobs["key"] is not None and _blobs["key"] == _key() else None
+    if use is None and not _blobs["building"]:
+        # the database changed since the copy was made (or it was never made): until a new one is ready (about a
+        # minute, in the background) the main database is read, which takes 5-30 s per search. Before, the copy
+        # was only rebuilt when the app restarted, so every search stayed that slow after the data was updated.
+        threading.Thread(target=build_blobs, daemon=True).start()
     src = sqlite3.connect(use) if use else None
     try:
         for i in range(0, len(ids), 500):

@@ -358,6 +358,21 @@ def split_party(l):
         return None  # counsel lines ("वादी तर्फबाटः") and empty labels are not parties
     return m.group(1).strip(), m.group(2).strip()
 AGAINST_RX = re.compile(r"^([बव]िर[ुू](?:द्ध|ध्द|द्घ))\s*$")
+# Old pages put more on the party's own line: "निवेदक : X, विरुद्ध" and "विपक्षी : Y, मुद्दा : हद फुकाई पाउँ"
+# (नि.नं. 24) or "…, विषय : उत्प्रेषण…". Neither the "विरुद्ध" nor the मुद्दा/विषय line is part of the party.
+SUBJECT_HEAD = r"(?:मुद्दा|विषय|बिषय)\s*[:ःः\-–—]"
+SUBJECT_LINE_RX = re.compile(r"^" + SUBJECT_HEAD)
+INLINE_SUBJECT_RX = re.compile(r"(?:\s*[,।]\s*|\s+)" + SUBJECT_HEAD + r".*$")
+INLINE_AGAINST_RX = re.compile(r"(?:^|[\s,]+)[बव]िर[ुू](?:द्ध|ध्द|द्घ)\s*[।.]?\s*$")
+
+
+def party_tail(l):
+    """(line without a trailing मुद्दा/विषय part or "विरुद्ध", whether it ended with "विरुद्ध")."""
+    l = INLINE_SUBJECT_RX.sub("", l)
+    m = INLINE_AGAINST_RX.search(l)
+    if m:
+        return l[:m.start()].rstrip(" ,"), True
+    return l, False
 COUNSEL_RX = re.compile(r"^(?:[^:ः]{0,50}(?:तर्फबाट|तर्फवाट|तर्फबाटः)\s*(?:[:ः]|स्)|अवलम्बित|अवलम्वित|सम्बद्ध\s*कानून\s*[:ः])")
 # not headnote text: counsel lines in any separator ("निवेदकका तर्फबाट M", "निवेदकतर्फः"), the reference blocks, and the
 # bare heading that opens the judgement itself
@@ -459,23 +474,51 @@ class ActFinder:
         return None
 
 
-def extract_provisions(text, finder):
+# older pages put the number first: "प्रधान न्यायालय ऐनको 39 दफा", "सवालको 1 दफाको उपदफा (स)"
+PROV_REV_RX = re.compile(r"(ऐन|संहिता|नियमावली|विधान|सवाल|संविधान)(?:को|का)\s*(\d+[क-ह]?)\s*(?:नं\.?\s*)?(दफा|धारा|नियम)(?!ावली)"
+                         r"(?:को\s*उप\s*(?:दफा|धारा|नियम)\s*\(\s*([\d" + DEV + r"]{1,3})\s*\))?")
+
+
+def extract_provisions(text, finder, decided=None, notes=None):
+    """(provisions, acts). Laws are read by nkp/lawfind.py (with or without the year written; `decided` = the
+    decision year, BS, picks the version when no year is written, and those picks go into `notes`).
+    The older year-only finder is the fallback for names not on the known list."""
+    from . import lawfind
+    sc = lawfind.load().scan(text, decided)
     provs, acts = [], []
     last_act = None
+
+    def act_at(pos, kind):
+        a = sc.nearest(pos) or finder.nearest(text, pos)
+        if not a and kind == "धारा" and re.search(r"संविधान", text[max(0, pos - 60):pos]):
+            a = "नेपालको संविधान"
+        return a
+
+    found = []
     for m in PROV_RX.finditer(text):
         kind, num = m.group(1), re.sub(r"\s+", "", m.group(2))
         pre = text[max(0, m.start() - 25):m.start()]
         if re.search(r"(?:ऐ\.|सोही|उक्त|सो)\s*(?:ऐनको|संहिताको|नियमावलीको)\s*$", pre) and last_act:
             act = last_act
         else:
-            act = finder.nearest(text, m.start())
-            if not act and kind == "धारा" and re.search(r"संविधान", text[max(0, m.start() - 60):m.start()]):
-                act = "नेपालको संविधान"
-        if not act:
-            continue
-        last_act = act
+            act = act_at(m.start(), kind)
+        if act:
+            last_act = act
+            found.append((m.start(), act, kind, num))
+    for m in PROV_REV_RX.finditer(text):
+        act = sc.nearest(m.end(1) + 3) or finder.nearest(text, m.end(1) + 3)
+        if act:
+            num = m.group(2) + ("(%s)" % m.group(4) if m.group(4) else "")
+            found.append((m.start(), act, m.group(3), num))
+    for _, act, kind, num in sorted(found):
         acts.append(act)
         provs.append("%s — %s %s" % (act, kind, num))
+    # a law the judgement names without citing a section still counts (constitutions: nkp/constitution.py)
+    acts.extend(n for n in sc.laws() if not lawfind.CONST_RX.search(n))
+    if notes is not None:
+        for n in set(acts):
+            if n in sc.notes:
+                notes[n] = sc.notes[n]
     for m in MAHAL_RX.finditer(text):
         words = [w for w in m.group(1).split() if w not in ("ऐन", "मुलुकी", "ऐ.", "ऐ", "उक्त", "सोही", "र", "तथा", "को")]
         if not words:
@@ -554,6 +597,11 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
     in_refs = False
     for li, l in enumerate(head):
         l = fix_party_line(l)
+        if prev_party or split_party(l):
+            l = party_tail(l)[0]     # "X, विरुद्ध" / "Y, मुद्दा : …" on the party's own line (नि.नं. 24)
+            if not l:
+                prev_party = False
+                continue
         if seen_party and (buf or principles) and BODY_START_RX.match(l):
             break                    # the judgement itself starts here
         if seen_party and (HEAD_COUNSEL_RX.match(l) or HEAD_REFS_RX.match(l)):
@@ -621,7 +669,7 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
             continue                 # the names under a bench heading ("मा.जि.न्या. श्री …", "जिल्ला प्रशासन कार्यालय, नवलपरासी")
         in_bench = False
         if (prev_party and not buf and not principles and not AGAINST_RX.match(l) and not l.startswith("§")
-                and not PRAKARAN_RX.match(l) and not re.match(r"^(मुद्दा|विषय|बिषय)\s*[:ः-]", l)
+                and not PRAKARAN_RX.match(l) and not SUBJECT_LINE_RX.match(l)
                 and not re.search(r"^शुरु|^शुरू|फैसला\s*गर्ने|निर्णय\s*गर्ने|गर्ने\s*[:ः]|मिति|न्या\s*\.|न्यायाधीश|न्यायमूर्ति|इजलास|बेञ्च|सदस्य\s*श्री|"
                                r"राय\s*बाझ|रायबाझ|मुद्दा\s*छिन्ने|[:ःः]\s*[–—-]*\s*$", l)
                 and (has_sect or (len(l) < 100 and PARTY_CONT_RX.search(l)))):
@@ -643,7 +691,7 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
                 principles.append({"text": " ".join(buf), "paras": ""})
             buf = [l.lstrip("§ ").strip()]
             continue
-        if re.match(r"^(मुद्दा|विषय|बिषय)\s*[:ः-]", l):
+        if SUBJECT_LINE_RX.match(l):
             continue
         buf.append(l)
     if buf:
@@ -682,8 +730,11 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
     except StopIteration:
         pass
     finder = finder or ActFinder(SEED_ACTS + rel_acts)
-    provs, acts = extract_provisions(text, finder)
+    dy = re.match(r"(\d{4})", out["decision_date_bs"] or "")
+    notes = {}
+    provs, acts = extract_provisions(text, finder, int(dy.group(1)) if dy else out["nkp_year"], notes)
     out["acts"] = sorted(set(rel_acts + acts))
+    out["act_notes"] = {a: n for a, n in notes.items() if a in out["acts"] and a not in rel_acts}
     pc = Counter(provs)
     out["provisions"] = [p for p, _ in pc.most_common()]
 

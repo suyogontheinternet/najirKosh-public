@@ -76,7 +76,8 @@ def connect(path=DB_PATH):
         con.execute("ALTER TABLE cases ADD COLUMN institutions TEXT")
     if "category_basis" not in cols:  # 'subject' | 'headnote' (label only guessed, shown as uncertain) | NULL
         con.execute("ALTER TABLE cases ADD COLUMN category_basis TEXT")
-    for col in ("record_flags", "subject_norm"):   # warnings and search-only aliases (nkp/flags.py)
+    for col in ("record_flags", "subject_norm", "act_notes"):   # warnings, search-only aliases (nkp/flags.py),
+        # act_notes: {law: {"wrote", "why", "versions"}} for a law whose year the judgement never wrote (nkp/lawfind.py)
         if col not in cols:
             con.execute("ALTER TABLE cases ADD COLUMN %s TEXT" % col)
     return con

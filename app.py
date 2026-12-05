@@ -90,6 +90,10 @@ def row_to_case(r, full=False, written=True):
     c["acts"], c["provisions"], c["const_notes"] = _const.resolve_laws(
         c["id"], c.get("acts") or [], c.get("provisions") or [], c.get("decision_date_ad"), res=_cres)
     c["acts"], c["provisions"] = _tags.clean_laws(c.get("acts") or [], c.get("provisions") or [])
+    # a law whose year the judgement never writes: the version was picked by the decision date (nkp/lawfind.py)
+    _amap = _tags.act_map()
+    c["act_notes"] = {(_amap.get(a) or a): n for a, n in json.loads(c.pop("act_notes", None) or "{}").items()
+                      if (_amap.get(a) or a) in c["acts"]}
     c["judges"] = _tags.clean_judges(c.get("judges") or [])
     c["institutions"] = _tags.clean_institutions(c.get("institutions") or [])
     c["principle_tags"] = _tags.clean_principle_tags(c.get("principle_tags") or [], _tags.principles_text(c.get("principles")))
@@ -517,7 +521,15 @@ def bootstrap():
 def suggest_api():
     from nkp import payload
     q = strip_titles(norm(request.args.get("q", "")).strip())
-    return jsonify(payload.suggest(helpers(), q) if len(q) >= 2 else {"entities": [], "cases": []})
+    out = payload.suggest(helpers(), q) if len(q) >= 2 else {"entities": [], "cases": []}
+    if len(q) >= 3 and roman.has_latin(q) and not roman.parse_number(q):
+        # romanized Nepali: the Devanagari it will be searched as ("jagga" -> जग्गा), offered first
+        notes = []
+        terms(q, (), notes)
+        c = converted(q, notes)
+        if c:
+            out["dev"] = c["to"]
+    return jsonify(out)
 
 
 @app.after_request
@@ -610,13 +622,38 @@ def strip_titles(q):
     return s if s.strip() else q
 
 
-def terms(q, drop=()):
+def _latin_in_text(w):
+    """True if a Latin word is itself written in at least 3 judgements (an English word like "court", or a
+    romanized word quoted in an English judgement): then it is searched as typed too."""
+    from nkp import searchindex
+    post = searchindex._state.get("post") if searchindex.ready() else None
+    return bool(post) and len(post.get(w, ())) >= 3
+
+
+def dev_word(p):
+    """Romanized Nepali word -> (the Devanagari word to search, its spelling variants, other words), or
+    (None, [], []). The best is the commonest word with the same sound key ("jagga" -> जग्गा, not जग):
+    searching every near-sound at once matched words that merely contain a short one (जग in जगत, जगदीश).
+    Variants are the same word spelled another way (जवरजस्ती for जबरजस्ती: same sound, about the same length)
+    and are searched with it; other words (जग, मोहिया) are only offered."""
+    cands = [norm(w).lower() for w in roman.roman_words(_roman_idx(), p)]
+    cands = list(dict.fromkeys(c for c in cands if c))
+    if not cands:
+        return None, [], []
+    best, bk = cands[0], roman.key(cands[0])
+    variants = [c for c in cands[1:] if roman.key(c) == bk and abs(len(c) - len(best)) <= 1 and best not in c]
+    return best, variants, [c for c in cands[1:] if c not in variants and best not in c]
+
+
+def terms(q, drop=(), notes=None):
+    """Search groups (AND of ORs). notes, if given, gets {"from","to","others"} for every romanized word or
+    phrase that was turned into Devanagari, so the page can say what was searched instead."""
     q = strip_titles(q)
     try:
         parts = shlex.split(q)
     except ValueError:
         parts = q.split()
-    out = []
+    out, conv = [], []
     for p in parts:
         p = norm(p).lower()
         if not p:
@@ -629,21 +666,45 @@ def terms(q, drop=()):
             en_alts = [norm(x).lower() for x in payload.english_terms(p)]
             alts += en_alts
             if not en_alts and len(alts) == 1:
-                # romanized Nepali ("jabarjasti"); an English word with a translation is not read as Nepali
+                # romanized Nepali ("jagga"): search its one best Devanagari word instead (and the word as typed
+                # only where judgements write it); an English word with a translation is not read as Nepali
                 # sounds too ("bail" is not "विल" or "भाइलाल")
-                alts += [norm(w).lower() for w in roman.roman_words(_roman_idx(), p)]
-        out.append([a for a in dict.fromkeys(alts) if a == p or a not in drop])
+                best, variants, others = dev_word(p)
+                if best and best not in drop:
+                    alts = ([p] if _latin_in_text(p) else []) + [best] + variants
+                    conv.append({"from": p, "to": best, "others": others})
+        out.append([a for a in dict.fromkeys(alts) if a == p or a not in drop] or [p])
     ql = q.lower().strip()
     if len(parts) > 1 and roman.has_latin(q):
         # a multi-word English term ("natural justice") or a romanized name or phrase ("muluki aparadh samhita")
         ne = payload.english_terms(ql) if ql in payload.english_map() else []
         if not ne:
-            best = sorted((e for e in roman.roman_entities(_roman_idx(), q, 12) if e["score"] >= 1.0),
+            qn = len(roman.phon(q).replace(" ", ""))
+            # only a name that is about the whole query, not one that merely contains it ("jagga bikri" is not
+            # "जग्गा बिक्री वितरण छानविन आयोग"): those words are searched one by one instead
+            best = sorted((e for e in roman.roman_entities(_roman_idx(), q, 12) if e["score"] >= 1.0
+                           and len(re.sub(r"[\d ]", "", e["k"])) <= qn * 1.3 + 2),
                           key=lambda e: len(e["k"]))        # the shortest name that contains the whole query
             ne = [re.sub(r",\s*\d{4}$", "", best[0]["v"].split(" / ")[0])] if best else []
+            if ne and ql not in drop and norm(ne[0]).lower() not in drop:
+                conv = [{"from": ql, "to": norm(ne[0]).lower(), "others": [], "phrase": True}]
         if ne:
             out = [[ql] + [a for a in (norm(x).lower() for x in ne) if a not in drop]]
+    if notes is not None:
+        notes.extend(conv)
     return out
+
+
+def converted(q, notes):
+    """What a romanized query was searched as: {"from": q, "to": "जग्गा बिक्री", "words": notes} or None."""
+    if not notes:
+        return None
+    if notes[0].get("phrase"):
+        return {"from": q, "to": notes[0]["to"], "words": notes, "whole": True}
+    m = {n["from"]: n["to"] for n in notes}
+    words = strip_titles(q).replace('"', " ").split()
+    to = " ".join(m.get(norm(w).lower(), w) for w in words)
+    return {"from": q, "to": to, "words": notes, "whole": not roman.has_latin(to)}
 
 
 def unmatched(ts):
@@ -689,21 +750,38 @@ def search():
     return jsonify(data)
 
 
-def search_core(q, drop):
-    if request.args.get("scope") == "principles":
-        # only the headnotes / ratio of each judgement
-        from nkp import ratio
-        ts = terms(q, drop)
-        res = []
-        for cid, d in ratio.all_ratios().items():
+_ratio_blobs = {"src": None, "blobs": {}}
+
+
+def ratio_blobs():
+    """{case id: the headnotes / ratio text, normalised and lower-cased}, kept until the ratios change
+    (normalising all ~10,500 on every search took ~3.5 s)."""
+    from nkp import ratio
+    data = ratio.all_ratios()
+    if _ratio_blobs["src"] is not data:
+        out = {}
+        for cid, d in data.items():
             texts = [p["text"] for p in d["principles"]] or ([d["primary"]["text"]] if d["primary"] else [])
-            blob = norm(" ".join(texts)).lower()
-            if blob and all(any(a in blob for a in alts) for alts in ts):
-                first = ts[0][0] if ts else ""
-                pos = max(0, blob.find(first))
+            b = norm(" ".join(texts)).lower()
+            if b:
+                out[cid] = b
+        _ratio_blobs.update({"src": data, "blobs": out})
+    return _ratio_blobs["blobs"]
+
+
+def search_core(q, drop):
+    notes = []
+    if request.args.get("scope") == "principles":
+        # only the headnotes / ratio of each judgement: a case counts only when that text itself contains the word
+        ts = terms(q, drop, notes)
+        res = []
+        for cid, blob in ratio_blobs().items():
+            if all(any(a in blob for a in alts) for alts in ts):
+                pos = min([blob.find(a) for a in (ts[0] if ts else []) if blob.find(a) >= 0] or [0])
                 res.append({"id": cid, "hits": sum(blob.count(a) for alts in ts for a in alts), "snippet": blob[max(0, pos - 60):pos + 120]})
         res.sort(key=lambda x: -x["hits"])
-        return jsonify({"ids": [x["id"] for x in res], "results": res[:300], "terms": ts, "scope": "principles"})
+        return jsonify({"ids": [x["id"] for x in res], "results": res[:300], "terms": ts, "scope": "principles",
+                        "converted": converted(q, notes)})
     con = db.connect()
     num = roman.parse_number(q)
     if num and (num.get("dn") or num.get("year")):
@@ -716,8 +794,10 @@ def search_core(q, drop):
                 args.append(num["issue"])
             rows = con.execute(sql + " ORDER BY pub_order DESC", args).fetchall()
         return jsonify({"ids": [r["id"] for r in rows], "results": [], "terms": [], "number": num})
-    ts = terms(q, drop)
-    phrase = norm(q).lower()
+    ts = terms(q, drop, notes)
+    conv = converted(q, notes)
+    # a romanized phrase is looked for as the Devanagari phrase it was turned into ("jagga bikri" -> जग्गा बिक्री)
+    phrase = conv["to"] if conv and conv["whole"] else norm(q).lower()
     from nkp import searchindex
     if searchindex.wait():
         # word index in memory: candidates first, then only their texts are read for ranking and snippets
@@ -738,7 +818,7 @@ def search_core(q, drop):
                             "snippet": blob[max(0, pos - 60):pos + 120].replace(chr(10), " ")})
         res.sort(key=lambda x: -x["hits"])
         rest = [i for i in ids[1500:]]
-        return jsonify({"ids": [x["id"] for x in res] + rest, "results": res[:300], "terms": ts})
+        return jsonify({"ids": [x["id"] for x in res] + rest, "results": res[:300], "terms": ts, "converted": conv})
     # unquoted multi-word query: prefer the exact phrase when it occurs anywhere
     if '"' not in q and len(ts) > 1 and con.execute(
             "SELECT 1 FROM cases WHERE instr(search_blob, ?) > 0 LIMIT 1", (phrase,)).fetchone():
@@ -757,7 +837,7 @@ def search_core(q, drop):
         hits = sum(blob.count(a) for alts in ts for a in alts)
         res.append({"id": r["id"], "hits": hits, "snippet": snippet})
     res.sort(key=lambda x: -x["hits"])
-    return jsonify({"ids": [x["id"] for x in res], "results": res[:300], "terms": ts})
+    return jsonify({"ids": [x["id"] for x in res], "results": res[:300], "terms": ts, "converted": conv})
 
 
 @app.route("/api/stats")
