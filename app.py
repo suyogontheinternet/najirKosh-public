@@ -1,4 +1,4 @@
-"""najirKosh - local web app.  Run:  python app.py   then open http://127.0.0.1:5000"""
+"""NajirKosh - local web app.  Run:  python app.py   then open http://127.0.0.1:5000"""
 import json
 import os
 import re
@@ -50,6 +50,19 @@ def _load_pro():
 
 
 PRO = _load_pro()
+
+
+def _load_hosted():
+    """Accounts, plans, payments and the admin page (hosted/, not part of the public build). Only with
+    NAJIRKOSH_HOSTED=1; without it the app runs as a single-user local app, as it always has."""
+    import importlib
+    import importlib.util
+    if os.environ.get("NAJIRKOSH_HOSTED") != "1" or importlib.util.find_spec("hosted") is None:
+        return None
+    return importlib.import_module("hosted")
+
+
+HOSTED = _load_hosted()
 
 JSON_FIELDS = ["case_numbers", "judges", "parties", "categories", "principles", "principle_tags", "acts",
                "provisions", "cited", "institutions"]
@@ -381,26 +394,96 @@ def key_principle(principles):
     return ""
 
 
-@app.route("/")
-def index():
-    """index.html with app.js / style.css stamped by their file times, so a browser never pairs a new page
-    with an old cached script after an update (static files are cached for 5 minutes)."""
-    import re as _re
+def site_footer():
+    """The one footer every page shows (welcome, About, Manual, and the account and legal pages when hosted).
+    Each label is in both languages; the page shows the one in its <html lang> (Nepali unless English was picked)."""
+    def a(href, ne, en, extra=""):
+        return '<a href="%s"%s><span lang="ne">%s</span><span lang="en">%s</span></a>' % (href, extra, ne, en)
+    links = [a("/about", "बारेमा", "About"), a("/manual", "सहायता", "Manual")]
+    if HOSTED:
+        contact = HOSTED.config.CONTACT
+        links += [a("/terms", "सर्तहरू", "Terms"), a("/privacy", "गोपनीयता", "Privacy"), a("/refunds", "फिर्ता", "Refunds"),
+                  a("mailto:" + contact, "सम्पर्क", "Contact", ' title="%s"' % contact)]
+    links.append(a("https://nkp.gov.np/", "स्रोत: nkp.gov.np ↗", "Source: nkp.gov.np ↗", ' target="_blank" rel="noopener"'))
+    return ('<footer class="site-foot"><div class="wrap">%s<span class="note"><span lang="ne">अनुसन्धानको साधन, कानूनी सल्लाह होइन</span>'
+            '<span lang="en">A research tool, not legal advice</span></span></div></footer>' % "".join(links))
+
+
+@app.context_processor
+def _site_footer_for_templates():
+    from markupsafe import Markup
+    return {"site_foot": Markup(site_footer())}
+
+
+@app.before_request
+def _manual_moved():
+    from flask import redirect
+    if request.path == "/static/manual.html":        # old links (and the map's Manual link) go to the page with the footer
+        return redirect("/manual", 301)
+
+
+def _page(name, extra=None):
+    """A page from static/ with its own scripts and styles stamped by their file times, so a browser never pairs a
+    new page with an old cached script after an update (static files are cached for 5 minutes)."""
     from flask import Response
-    with open(os.path.join(app.static_folder, "index.html"), encoding="utf-8") as f:
+    with open(os.path.join(app.static_folder, name), encoding="utf-8") as f:
         html = f.read()
-    if PRO:
-        html = PRO.add_to_page(html)
+    if extra:
+        html = extra(html)
+    html = html.replace("<!--site-foot-->", site_footer())
+    if HOSTED:
+        html = HOSTED.add_to_page(html)
+
     def stamp(m):
         try:
             v = int(os.path.getmtime(os.path.join(app.static_folder, m.group(2))))
         except OSError:
             return m.group(0)
         return f"{m.group(1)}?v={v}"
-    html = _re.sub(r'(/static/(app\.js|style\.css))(\?v=[^"]*)?', stamp, html)
+    html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css))(\?v=[^"]*)?', stamp, html)
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
+
+
+@app.route("/")
+def home():
+    """The welcome page. Old links that carried the map's state in the address (/?q=…) go on to the map;
+    a #… part is passed on by the page itself (the server never sees it)."""
+    from flask import redirect
+    # only the map's own parameters send people on; tracking tags (?utm_…, ?fbclid) or a cache-buster keep the welcome page
+    if any(k in request.args for k in ("q", "g", "w", "p", "view")):
+        return redirect("/search?" + request.query_string.decode("utf-8", "replace"), 302)
+    return _page("home.html")
+
+
+@app.route("/search")
+def index():
+    """The map: search, the graph of precedents and the reading panel."""
+    extra = None
+    if PRO:
+        opts = HOSTED.pro_options() if HOSTED else {}
+        extra = lambda html: PRO.add_to_page(html, **opts)   # noqa: E731
+    return _page("index.html", extra)
+
+
+@app.route("/about")
+def about():
+    return _page("about.html")
+
+
+@app.route("/manual")
+def manual():
+    return _page("manual.html")
+
+
+@app.route("/api/home")
+def home_api():
+    """The welcome page's figures, cards and suggestions."""
+    from nkp import home as _home
+    d = _home.data(helpers())
+    d["site"] = HOSTED.site_info() if HOSTED else {"hosted": False}
+    return jsonify(d)
 
 
 HELPERS = None
@@ -686,7 +769,7 @@ def stats():
 
 
 def _server_up(port):
-    """True if something already answers on this port (a najirKosh window left open from before)."""
+    """True if something already answers on this port (a NajirKosh window left open from before)."""
     import socket
     s = socket.socket()
     s.settimeout(0.5)
@@ -715,14 +798,27 @@ def _open_browser_when_ready(port):
 
 if PRO:
     PRO.register(app, helpers=helpers, row_to_case=row_to_case)
+if HOSTED:
+    HOSTED.register(app, helpers=helpers, row_to_case=row_to_case)
 
 
 if __name__ == "__main__":
     import threading
     port = int(os.environ.get("PORT", "5000"))
     if _server_up(port):
-        # already running (e.g. run.bat started twice): just show it instead of starting a second copy
-        print("najirKosh is already running at http://127.0.0.1:%d - opening it." % port)
+        # already running (e.g. run.bat started twice): just show it instead of starting a second copy, unless
+        # it runs in the other mode (with / without accounts): then say so, or the wrong one would keep answering
+        import urllib.request
+        try:
+            running_hosted = urllib.request.urlopen("http://127.0.0.1:%d/api/me" % port, timeout=5).status == 200
+        except Exception:
+            running_hosted = False
+        if running_hosted != bool(HOSTED):
+            print("\nNajirKosh is already running at http://127.0.0.1:%d, but %s.\n"
+                  "Close that NajirKosh window first (or press Ctrl+C in it), then start this one again.\n"
+                  % (port, "with accounts (run_hosted.bat)" if running_hosted else "without accounts, login or admin (run.bat)"))
+            raise SystemExit(1)
+        print("NajirKosh is already running at http://127.0.0.1:%d - opening it." % port)
         if not os.environ.get("NKP_NO_BROWSER"):
             import webbrowser
             webbrowser.open("http://127.0.0.1:%d/" % port)
@@ -733,7 +829,9 @@ if __name__ == "__main__":
     threading.Timer(1.5, payload.finish_in_background, args=(helpers(),)).start()
     if PRO:
         PRO.start()
+    if HOSTED:
+        HOSTED.start()
     if not os.environ.get("NKP_NO_BROWSER"):
         threading.Thread(target=_open_browser_when_ready, args=(port,), daemon=True).start()
-    print("najirKosh running at http://127.0.0.1:%d (the browser opens when it is ready)" % port)
+    print("NajirKosh running at http://127.0.0.1:%d (the browser opens when it is ready)" % port)
     app.run(host="127.0.0.1", port=port, debug=False)

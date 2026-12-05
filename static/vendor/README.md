@@ -1,4 +1,4 @@
-# Local copies of third-party assets (so najirKosh works offline)
+# Local copies of third-party assets (so NajirKosh works offline)
 
 | File | Source | Version | Licence |
 | --- | --- | --- | --- |

@@ -1,4 +1,4 @@
-"""SQLite storage for najirKosh."""
+"""SQLite storage for NajirKosh."""
 import os
 import sqlite3
 import zlib

@@ -1,4 +1,4 @@
-/* najirKosh — "paper" (default, bookish) and "ink" themes.
+/* NajirKosh — "paper" (default, bookish) and "ink" themes.
    Swiss grid, warm paper, charcoal ink, hairline rules; muted red for citations, olive for "recent". */
 :root, [data-theme="paper"] {
   --paper: #EFE9DB;        /* warm, slightly creamy page */
@@ -659,3 +659,48 @@ body.is-searching #gobox { opacity: .35; }
 .markside .mcount { font-size: 9.5px; letter-spacing: 0; white-space: nowrap; color: var(--ink-3); }
 @media (max-width: 1400px) { .masthead .mark { font-size: 22px; } .markside .brand { font-size: 12px; } .markside .mcount { font-size: 9px; } }
 .masthead { gap: 8px; } .masthead .mark { font-size: 24px; } .mtools { gap: 4px; } .mtools .iconbtn { width: 28px; height: 28px; } #fz-btn { padding: 0 5px; }
+
+/* ---------- arriving from the welcome page: its search box glides into this one (view transitions) */
+@view-transition { navigation: auto; }
+.searchbox { view-transition-name: najir-search; }
+::view-transition-group(najir-search) { animation-duration: .5s; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .32s; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+
+/* ---------- the trail above the graph: Home › search › views › the case being read */
+.crumbs { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; font-family: var(--grotesk); font-size: 12px; color: var(--ink-3);
+  padding-bottom: 5px; margin-bottom: 1px; border-bottom: 1px solid var(--rule); min-width: 0; }
+.crumbs:empty { display: none; }
+.crumbs .crumb { background: none; border: 0; padding: 0; font: inherit; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--rule-strong);
+  text-underline-offset: 3px; cursor: pointer; white-space: nowrap; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; }
+.crumbs .crumb:hover { color: var(--ink); text-decoration-color: var(--red); }
+.crumbs .crumb.cur, .crumbs .crumb.case { text-decoration: none; cursor: default; color: var(--ink); font-weight: 600; }
+.crumbs .crumb.case { color: var(--red); font-weight: 500; }
+.crumbs .crumb.home { color: var(--ink); text-decoration: none; font-weight: 600; }
+.crumbs .csep { color: var(--rule-strong); }
+
+/* ---------- the one-time hint on reading the map */
+.maphint { position: absolute; left: 18px; bottom: 18px; z-index: 65; width: min(380px, calc(100% - 36px)); background: var(--paper); border: 1px solid var(--ink);
+  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, .45); padding: 14px 16px 12px; font-size: 13px; line-height: 1.55; animation: mhIn .45s cubic-bezier(.2, .7, .2, 1); }
+.maphint .mh-t { font-family: var(--grotesk); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; color: var(--red); margin-bottom: 6px; }
+.maphint ul { margin: 0 0 10px; padding-left: 16px; }
+.maphint li { margin: 3px 0; }
+.maphint .mh-f { display: flex; align-items: center; gap: 12px; }
+.maphint .mh-f .hint { margin: 0; }
+@keyframes mhIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .maphint { animation: none; } }
+/* the one-time Group by tip, hanging under the Group by button */
+.grouptip { position: absolute; top: calc(100% + 10px); right: 0; width: 250px; z-index: 64; background: var(--paper); border: 1px solid var(--ink);
+  box-shadow: 0 18px 40px -24px rgba(0, 0, 0, .45); padding: 11px 13px 10px; font-size: 12.5px; line-height: 1.5; text-transform: none; letter-spacing: 0;
+  font-weight: 400; animation: mhIn .45s cubic-bezier(.2, .7, .2, 1); }
+.grouptip::before { content: ""; position: absolute; top: -6px; right: 22px; width: 10px; height: 10px; background: var(--paper);
+  border-left: 1px solid var(--ink); border-top: 1px solid var(--ink); transform: rotate(45deg); }
+.grouptip > b { display: block; font-family: var(--grotesk); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; color: var(--red); margin-bottom: 4px; }
+.grouptip .gt-f { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+#gravbox.open .grouptip { display: none; }
+/* Group by, suggested: a thin accent ring that breathes slowly, then rests (until Group by is opened once) */
+#gravbox.suggest { box-shadow: 0 0 0 1px var(--red); animation: gbBreathe 3.2s ease-in-out 4; }
+#gravbox.suggest .gravhead { color: var(--red); }
+@keyframes gbBreathe { 0%, 100% { box-shadow: 0 0 0 1px var(--red); } 50% { box-shadow: 0 0 0 1px var(--red), 0 0 0 6px color-mix(in srgb, var(--red) 14%, transparent); } }
+@media (prefers-reduced-motion: reduce) { #gravbox.suggest { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .grouptip { animation: none; } }

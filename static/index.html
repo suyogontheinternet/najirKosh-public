@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>najirKosh — नेपाल कानून पत्रिका नजिर नक्सा</title>
+<title>NajirKosh — नेपाल कानून पत्रिका नजिर नक्सा</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23ebe5d8%27/%3E%3Ctext x=%2716%27 y=%2725%27 font-size=%2726%27 text-anchor=%27middle%27 fill=%27%231b1a17%27 font-family=%27serif%27%3E%E0%A4%A8%3C/text%3E%3C/svg%3E">
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/Mukta-800-devanagari-823418.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSansDevanagari-400-devanagari-f73095.woff2" crossorigin>
 <link rel="stylesheet" href="/static/fonts/fonts.css">
@@ -17,7 +18,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 <body>
 <aside id="sidebar">
   <header class="masthead">
-    <a class="mark" id="home" href="/" title="Home: start a fresh search (clears the topic, filters, focus and open page)" aria-label="najirKosh home: fresh search">ने.का.प.</a>
+    <a class="mark" id="home" href="/" title="NajirKosh home (the welcome page)" aria-label="NajirKosh home">ने.का.प.</a>
     <div class="markside">
       <div class="brand">NajirKosh</div>
       <div class="mono small mcount"><span id="count">…</span> cases</div>
@@ -28,7 +29,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
     </div>
     <div id="morepop" class="mpop hidden">
       <div id="more-ext"></div>
-      <a class="mit" href="/static/manual.html" target="_blank" rel="noopener" title="How to use najirKosh">Manual · सहायता</a>
+      <a class="mit" href="/manual" target="_blank" rel="noopener" title="How to use NajirKosh">Manual · सहायता</a>
       <button id="tourbtn" class="mit" title="Walk through the main features again">Guided tour</button>
       <div class="msep"></div>
       <button id="reset" class="mit" title="Clear the search, every topic and filter">Reset everything</button>
@@ -124,6 +125,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
   <div id="searching" class="searching hidden" role="status" aria-live="polite"><span>खोज्दै …</span></div>
 
   <div id="viewbar" class="overlay">
+    <nav id="crumbs" class="crumbs" aria-label="Your path: Home, your search and each view you opened"></nav>
     <button id="sbtoggle" class="sbtoggle" aria-controls="sidebar" aria-expanded="true" title="Hide the search sidebar (S)">⟨</button>
     <button id="back" class="btn small hidden" title="Return to the previous view">← Back</button>
     <span id="viewtitle"></span>

@@ -1,6 +1,6 @@
-# najirKosh
+# NajirKosh
 
-**najirKosh** (नजिरकोश) is a free app that turns the Supreme Court of Nepal's published judgements into a
+**NajirKosh** (नजिरकोश) is a free app that turns the Supreme Court of Nepal's published judgements into a
 searchable, interactive map. It reads the judgements published in **Nepal Kanoon Patrika** (ने.का.प.) on
 <https://nkp.gov.np/> and shows each one as a dot on a graph, joined to the cases it cites and the cases that
 cite it. It runs on your own computer and works offline once the judgements are downloaded.
@@ -32,7 +32,7 @@ described below.
   the labels on the graph.
 - **Copy a citation,** or a case's principle with its citation.
 
-**Judgement text is meant to appear exactly as nkp.gov.np publishes it.** Where najirKosh uses a tidied-up
+**Judgement text is meant to appear exactly as nkp.gov.np publishes it.** Where NajirKosh uses a tidied-up
 spelling to make search work, that version is used for search only, and wording it can't match to the
 original page is marked. The labels it adds (case type, topics, outcome) are worked out by rules and can be
 wrong, so always check the original judgement; each downloaded case links to it.
@@ -70,16 +70,16 @@ Taken with the full collection downloaded; with fewer judgements, what you see w
 You need a Windows PC and an internet connection for the first setup and for downloading judgements.
 
 1. **Install Python.** Download it from <https://www.python.org/downloads/> and run the installer. If the
-   first screen offers **"Add python.exe to PATH"**, tick it, then click **Install Now**. najirKosh needs
+   first screen offers **"Add python.exe to PATH"**, tick it, then click **Install Now**. NajirKosh needs
    Python 3.8 or newer (it is tested on 3.8).
-2. **Download najirKosh.** On the GitHub page, click **Code → Download ZIP**, then right-click the ZIP and
+2. **Download NajirKosh.** On the GitHub page, click **Code → Download ZIP**, then right-click the ZIP and
    choose **Extract All**. Put the folder somewhere easy, such as `Downloads\najirKosh`. (If you use Git:
    `git clone https://github.com/suyogontheinternet/najirKosh-public.git`.)
 3. **Start it.** Open the folder and double-click **`run.bat`**. A black window opens. The first time, it
    sets up Python's add-ons (a minute or two) and downloads the newest 200 judgements (about 10 minutes or
    more). When it is ready, your browser opens at <http://127.0.0.1:5000> by itself.
-4. **Download more judgements (optional).** najirKosh fetches them from nkp.gov.np slowly and politely,
-   about one page a second. Close najirKosh first, then right-click an empty spot in the folder, choose
+4. **Download more judgements (optional).** NajirKosh fetches them from nkp.gov.np slowly and politely,
+   about one page a second. Close NajirKosh first, then right-click an empty spot in the folder, choose
    **Open in Terminal**, and run one of these:
 
    ```powershell
@@ -99,14 +99,14 @@ You need a Windows PC and an internet connection for the first setup and for dow
    ```
 
    You can stop a download with Ctrl + C and run the same command later; it carries on where it stopped.
-   When it has finished, start najirKosh again with `run.bat`.
+   When it has finished, start NajirKosh again with `run.bat`.
 
-To use najirKosh later, just double-click `run.bat` again. To stop it, close the black window. After a big
+To use NajirKosh later, just double-click `run.bat` again. To stop it, close the black window. After a big
 download, the first start can take several minutes while it builds its search index; later starts are fast.
 
 **Newly published judgements:** the downloader remembers which monthly lists it has already read and doesn't
 check them again. So running it again carries on or goes further back, but can miss judgements published
-since. To get a current copy, close najirKosh, delete the `data` folder and download again.
+since. To get a current copy, close NajirKosh, delete the `data` folder and download again.
 
 **If something goes wrong:** "Setup failed" usually means Python is not installed or Windows can't find it;
 reinstall it with "Add python.exe to PATH" ticked. If typing `python` opens the Microsoft Store instead,
@@ -132,7 +132,7 @@ A Flask server (`app.py`) over one SQLite database, with a single-page front end
 No build step and no test suite: change a file, restart `run.bat`, refresh the browser.
 
 This repository is updated by copying in a complete new version, which replaces its files. To build on
-najirKosh, work in your own fork or copy. To report a problem or suggest a change, open an issue; a change
+NajirKosh, work in your own fork or copy. To report a problem or suggest a change, open an issue; a change
 merged only here would be overwritten by the next update.
 
 ### Setting up by hand
@@ -198,7 +198,7 @@ All data lives in `data/`, which is git-ignored. Set `NKP_DB` to point at a diff
   `site_tags` (the site's own case type and outcome), `raw` (zlib-compressed page HTML, never modified),
   `cases` (extracted fields, mostly JSON columns) and `progress` (resume markers).
 - `data/cache/`: rebuildable caches (case index, word index, ratio, quotes, tags, parties,
-  `source.sqlite3`). When the database changes they are rebuilt. With najirKosh closed, deleting this
+  `source.sqlite3`). When the database changes they are rebuilt. With NajirKosh closed, deleting this
   folder is safe.
 
 The pipeline is **scrape → raw → extract → cases**. The scraper stores pages in `raw` and then runs

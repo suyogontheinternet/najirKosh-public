@@ -1,4 +1,4 @@
-/* najirKosh front-end: key precedents at a glance, drill-down, entity pages, focus graphs. */
+/* NajirKosh front-end: key precedents at a glance, drill-down, entity pages, focus graphs. */
 (() => {
   const $ = (id) => document.getElementById(id);
   const NE = (s) => String(s ?? "").replace(/[0-9]/g, (d) => "०१२३४५६७८९"[d]);
@@ -168,11 +168,15 @@
   const G = { picked: new Set(), weight: 1, pull: 1, centres: [], maxW: 1, calm: 0, ease: 1, fading: [], fadeT: 0 };
   try {
     const saved = JSON.parse(localStorage.getItem("nkp-gravity") || "{}");
-    (saved.picked || []).forEach((k) => GF[k] && G.picked.add(k));
+    // the picked factors are not brought back: every visit starts ungrouped (a ?g= link still groups);
+    // the strength sliders are kept
     if (saved.weight != null) G.weight = +saved.weight;
     if (saved.pull != null) G.pull = +saved.pull;
   } catch (e) { /* ignore */ }
   const qs = new URLSearchParams(location.search);
+  // arriving from the welcome page (/?…from=home): a short hint instead of the full tour; the marker leaves the address
+  const fromHome = qs.get("from") === "home";
+  if (qs.has("from")) { const u = new URL(location.href); u.searchParams.delete("from"); window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash); }
   if (qs.has("g")) G.picked = new Set(qs.get("g").split(",").filter((k) => GF[k]));
   if (qs.has("w")) G.weight = +qs.get("w");
   if (qs.has("p")) G.pull = +qs.get("p");
@@ -317,6 +321,7 @@
     $("gravtoggle").onclick = () => {
       const open = $("gravbody").classList.toggle("hidden") === false;
       $("gravbox").classList.toggle("open", open); $("gravtoggle").setAttribute("aria-expanded", open);
+      groupSeen();
     };
     // legend starts open on the first visit, then remembers whether it was closed
     // the key (legend) is folded away by default
@@ -3039,7 +3044,12 @@
     syncTopn();
     $("gravcount").textContent = G.picked.size ? `· ${G.picked.size}` : "";
     $("legend").innerHTML = legendHTML();
+    renderCrumbs();
     saveHash();
+    if (fromHome && !hintShown) mapHint();
+    else if (topicActive() && mode !== "focus" && !G.picked.size) groupTip();
+    // until Group by has been opened once (or its tip waved away), its button wears a quiet accent ring
+    $("gravbox").classList.toggle("suggest", !localStorage.getItem("nkp-grouptip") && !G.picked.size && mode !== "focus");
   }
 
   // keep the slider, its label and the "all cases" box in step with the view (URL, Back, drill-down set it too)
@@ -3204,10 +3214,95 @@
   // browser Back steps this app added, newest last: "g" = a graph view (focus, cluster), "p" = a panel page (a section's page)
   const navKinds = [];
   window.addEventListener("popstate", () => {
+    if (crumbTo != null) { const d = crumbTo; crumbTo = null; history.length = d + 1; goBack(); return; }
     if (navKinds.pop() === "p") { panelBackNow(); return; }
     if (history.length || mode === "focus") goBack();
   });
   const requestBack = () => { if (history.length) window.history.back(); else goBack(); };
+  // ---- the trail above the graph: Home › your search › each view you opened › the case you are reading.
+  // Every earlier step is a link back to exactly that view (and the browser's Back goes the same way, one step at a time).
+  let crumbTo = null;
+  function viewLabel(v) {
+    if (v.mode === "focus" && v.focus) {
+      const f = v.focus;
+      if (f.type === "case") { const c = byId.get(f.key); return "Focus: " + (c ? (c.decision_no ? "नि.नं. " + NE(c.decision_no) : trunc(c.subject, 24)) : "case"); }
+      if (f.type === "ext") return "Focus: नि.नं. " + NE(f.key);
+      return "Focus: " + trunc(f.key.split(" / ")[0], 28);
+    }
+    if (v.cl) return "Cluster: " + trunc(v.cl.label, 26);
+    const parts = (v.stack || []).map((p) => (p.kind === "q" ? `“${trunc(p.label, 28)}”` : trunc(p.label, 28)));
+    for (const [k, x] of Object.entries(v.f || {})) if (x && FILTERS[k]) parts.push(FILTERS[k].label + ": " + trunc(x.split(" / ")[0], 18));
+    if (v.prov) parts.push(trunc(v.prov, 24));
+    return parts.length ? parts.join(" + ") : "All judgements";
+  }
+  function renderCrumbs() {
+    const box = $("crumbs");
+    if (!box) return;
+    syncStack();
+    const f = {};
+    for (const [k, x] of Object.entries(FILTERS)) f[k] = $(x.el).value;
+    const views = history.map((h) => ({ mode: h.mode, focus: h.focus, stack: h.stack || [], cl: h.clFocusPrev, f: h.f, prov: h.prov }))
+      .concat([{ mode, focus, stack: STACK, cl: clFocus, f, prov: $("f-prov").value }]);
+    const sep = `<span class="csep" aria-hidden="true">›</span>`;
+    let html = `<a class="crumb home" href="/" title="NajirKosh home: the welcome page">⌂ Home</a>`;
+    views.forEach((v, i) => {
+      const lab = esc(NE(viewLabel(v)));
+      html += sep + (i < views.length - 1 ? `<button class="crumb" data-depth="${i}" title="Back to this view">${lab}</button>`
+        : `<span class="crumb cur" aria-current="step">${lab}</span>`);
+    });
+    const c = typeof selected === "number" ? byId.get(selected) : null;
+    if (c && !$("panel").classList.contains("hidden")) html += sep + `<span class="crumb case" title="${esc(c.subject)}">${c.decision_no ? "नि.नं. " + NE(c.decision_no) + " · " : ""}${esc(trunc(c.subject, 26))}</span>`;
+    box.innerHTML = html;
+    for (const b of box.querySelectorAll("[data-depth]")) b.onclick = () => crumbBack(+b.dataset.depth);
+  }
+  function crumbBack(depth) {
+    if (depth >= history.length) return;
+    let g = history.length - depth, steps = 0;
+    // the browser steps to undo: each graph view down to `depth`, and the panel pages opened in between
+    while (g > 0 && navKinds.length) { const k = navKinds.pop(); steps++; if (k === "g") g--; }
+    if (!steps) { history.length = depth + 1; goBack(); return; }
+    crumbTo = depth;               // restored in the popstate handler, once the address is back on that step
+    window.history.go(-steps);
+  }
+  // ---- the first visit from the welcome page: one small card on reading the map (instead of the full tour)
+  let hintShown = false;
+  function mapHint() {
+    hintShown = true;
+    if (localStorage.getItem("nkp-maphint")) return;
+    setTimeout(() => {
+      if ($("maphint")) return;
+      $("graphwrap").insertAdjacentHTML("beforeend", `<div id="maphint" class="maphint" role="dialog" aria-labelledby="maphint-t">
+        <div class="mh-t" id="maphint-t">Reading the map</div>
+        <ul><li><b>Each dot is a judgement.</b> Bigger dots are cited more; red lines are citations.</li>
+        <li><b>Click</b> a dot to read it. <b>Double-click</b> to see everything around it.</li>
+        <li><b>← Back</b> (or Esc) steps back. The trail above always shows where you are; click any step to return.</li></ul>
+        <div class="mh-f"><button class="btn small primary" id="maphint-ok">Got it</button><span class="hint">The ⋯ menu has a full guided tour.</span></div></div>`);
+      const close = () => { localStorage.setItem("nkp-maphint", "1"); localStorage.setItem(TOUR_KEY, "done"); const h = $("maphint"); if (h) h.remove();
+        if (topicActive() && mode !== "focus" && !G.picked.size) groupTip(); };
+      $("maphint-ok").onclick = close;
+      $("maphint").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+    }, 1400);
+  }
+  // once, after a search has results on the map (and the "Reading the map" card is closed): a small note under
+  // Group by saying what it does. Closing it, or opening Group by, means it never shows again.
+  function groupSeen() {
+    localStorage.setItem("nkp-grouptip", "1");
+    $("gravbox").classList.remove("suggest");
+    const t = $("grouptip"); if (t) t.remove();
+  }
+  function groupTip() {
+    if (localStorage.getItem("nkp-grouptip") || $("grouptip") || $("maphint") || $("tour")) return;
+    clearTimeout(groupTip.t);
+    groupTip.t = setTimeout(() => {
+      if (localStorage.getItem("nkp-grouptip") || $("grouptip") || $("maphint") || G.picked.size || mode === "focus") return;
+      $("gravbox").insertAdjacentHTML("beforeend", `<div id="grouptip" class="grouptip" role="note">
+        <b>Tip · सुझाव</b> <span><b>Group by</b> gathers these cases by judge, act, year and more, so patterns stand out.</span>
+        <div class="gt-f"><button class="btn small primary" id="grouptip-try">Show me</button><button class="linkbtn" id="grouptip-no">No thanks</button></div></div>`);
+      const done = groupSeen;
+      $("grouptip-no").onclick = (e) => { e.stopPropagation(); done(); };
+      $("grouptip-try").onclick = (e) => { e.stopPropagation(); done(); if ($("gravbody").classList.contains("hidden")) $("gravtoggle").click(); };
+    }, 2200);
+  }
   // ---- graph-focused fullscreen (button ⛶, key F, Esc to leave)
   const resizeGraph = () => setTimeout(() => { Graph.width(el.clientWidth).height(el.clientHeight); fitSince = Date.now(); autoFit(); }, 60);
   let split = Math.min(0.75, Math.max(0.25, +localStorage.getItem("nkp-split") || 0.5));
@@ -3415,6 +3510,7 @@
     selSeq++;
     if (!hoverNode) setHighlight(selNode());
     markKeyList();
+    renderCrumbs();
     saveHash();
     return selSeq;
   }
@@ -3455,6 +3551,7 @@
     const wasW = el.clientWidth, sn = selNode(), s0 = sn && sn.x != null ? Graph.graph2ScreenCoords(sn.x, sn.y) : null;
     $("detail").innerHTML = back + html;
     $("panel").classList.remove("hidden");
+    renderCrumbs();
     $("panel").scrollTop = 0;
     Graph.width(el.clientWidth);
     holdInPlace(sn, s0, wasW);
@@ -3957,10 +4054,13 @@
   const TOUR = [
     { el: "#q", title: "Search any way you like", text: "Type a topic, a section, a judge or a decision number (नि.नं.). Nepali, romanized Nepali and English all work: जबरजस्ती करणी, jabarjasti karani and rape find the same cases. Suggestions appear as you type." },
     { el: "#keybox", title: "The key precedents", text: "The decisions your topic relies on most, ranked by how often they are cited. Click one to read its parties, ratio decidendi, judges, laws and citations." },
-    { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it. Group by (top right) clusters cases by judge, act, outcome and more." },
+    { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it." },
+    { el: "#keybox", title: "A case's details", text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement shows the whole text exactly as nkp.gov.np publishes it." },
+    { el: "#gravbox", title: "Group by · समूह", text: "Searches start as one map. Group by gathers the cases by judge, act, section, institution, principle or year, so patterns stand out; tick one or more. Clear puts them back." },
     { el: "#morebtn", title: "Your place is kept", text: "The address bar holds your search and the case you have open, so a refresh, a bookmark or Back brings you to the same place. This ⋯ menu has the Manual, and plays this guide again." },
   ];
   if (EXT.tourStep) TOUR.splice(TOUR.length - 1, 0, EXT.tourStep);
+  if (EXT.tourSteps) TOUR.splice(TOUR.length - 1, 0, ...EXT.tourSteps);
   const TOUR_KEY = "nkp-tour";
   let tourAt = -1;
   function tourKeys(e) {
@@ -3971,6 +4071,8 @@
   }
   function startTour() {
     if ($("tour")) return;
+    // a feature this page doesn't have (e.g. no dictionary on this plan) gets no step
+    for (let i = TOUR.length - 1; i >= 0; i--) if (!document.querySelector(TOUR[i].el)) TOUR.splice(i, 1);
     document.body.insertAdjacentHTML("beforeend", `<div id="tour"><div class="tour-spot"></div>
       <div class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title"></div></div>`);
     document.addEventListener("keydown", tourKeys, true);
@@ -3982,7 +4084,7 @@
     tourAt = Math.max(0, i);
     const s = TOUR[tourAt], last = tourAt === TOUR.length - 1;
     const card = $("tour").querySelector(".tour-card");
-    card.innerHTML = `<div class="tour-n">${tourAt + 1} of ${TOUR.length} · Welcome to najirKosh</div>
+    card.innerHTML = `<div class="tour-n">${tourAt + 1} of ${TOUR.length} · Welcome to NajirKosh</div>
       <h3 id="tour-title">${esc(s.title)}</h3><p>${esc(s.text)}</p>
       <div class="tour-btns"><button class="linkbtn tour-skip">${last ? "" : "Skip the guide"}</button>
         <span>${tourAt ? `<button class="btn small tour-back">Back</button>` : ""}<button class="btn small primary tour-next">${last ? "Start exploring" : "Next"}</button></span></div>`;
@@ -4023,7 +4125,8 @@
     document.removeEventListener("keydown", tourKeys, true);
     window.removeEventListener("resize", tourPlace);
     if ($("tour")) $("tour").remove();
+    if (topicActive() && mode !== "focus" && !G.picked.size) groupTip();   // the tip waited for the tour to finish
   }
   $("tourbtn").onclick = () => { closeMore(); if (!sidebarShown()) toggleSidebar(); startTour(); };
-  if (!localStorage.getItem(TOUR_KEY)) setTimeout(() => { if (!localStorage.getItem(TOUR_KEY)) { if (!sidebarShown()) toggleSidebar(); startTour(); } }, 1200);
+  if (!localStorage.getItem(TOUR_KEY) && !fromHome) setTimeout(() => { if (!localStorage.getItem(TOUR_KEY)) { if (!sidebarShown()) toggleSidebar(); startTour(); } }, 1200);
 })();

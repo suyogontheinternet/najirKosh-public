@@ -1,6 +1,6 @@
-# najirKosh — a short manual
+# NajirKosh — a short manual
 
-najirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (ने.का.प.) into a map you can search and explore. It holds about 10,550 judgements (2015 to 2082 BS).
+NajirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (ने.का.प.) into a map you can search and explore. It holds about 10,550 judgements (2015 to 2082 BS).
 
 ## Using it
 

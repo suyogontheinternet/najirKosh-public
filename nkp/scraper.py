@@ -25,7 +25,7 @@ from bs4 import BeautifulSoup
 from . import db
 
 BASE = "https://nkp.gov.np"
-UA = "Mozilla/5.0 (compatible; najirKosh/0.1; personal legal research client)"
+UA = "Mozilla/5.0 (compatible; NajirKosh/0.1; personal legal research client)"
 DELAY = 1.0
 DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 

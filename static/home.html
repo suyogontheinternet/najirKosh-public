@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NajirKosh — Supreme Court of Nepal precedents · नजिरकोश</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23ebe5d8%27/%3E%3Ctext x=%2716%27 y=%2725%27 font-size=%2726%27 text-anchor=%27middle%27 fill=%27%231b1a17%27 font-family=%27serif%27%3E%E0%A4%A8%3C/text%3E%3C/svg%3E">
+<meta name="description" content="Search the judgements of the Supreme Court of Nepal published in Nepal Kanoon Patrika, in Nepali, romanized Nepali or English, and see how precedents cite one another.">
+<script>/* a link to the map that still carries its place after # (bookmarks from before the welcome page): go on to it */
+if (location.hash.length > 1) location.replace("/search" + location.search + location.hash);
+document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
+document.documentElement.lang = localStorage.getItem("najirkosh-lang") === "en" ? "en" : "ne";</script>
+<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSerifDevanagari-400-latin-43e98c.woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/home.css">
+</head>
+<body class="site home">
+<header class="site-head"><div class="wrap">
+  <a class="logo" href="/" aria-label="NajirKosh home"><span class="en">NajirKosh</span><span class="dot">·</span><span class="ne">नजिरकोश</span></a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="/search" data-t="nav_search">Search</a>
+    <a href="/pricing" class="hosted hidden hide-sm" data-t="nav_pricing">Pricing</a>
+    <a href="/login" class="hosted hidden signin" id="signin" data-t="nav_signin">Sign in</a>
+    <a href="/admin" class="hidden" id="adminlink" data-t="nav_admin">Admin</a>
+    <a href="/account" class="hidden" id="acct"></a>
+    <span class="seg" role="group" aria-label="Language"><button data-lang="en" aria-pressed="true">EN</button><button data-lang="ne" aria-pressed="false">नेपाली</button></span>
+    <button class="iconbtn" id="themetoggle" title="Paper or ink" aria-label="Switch between light and dark">◐</button>
+  </nav>
+</div></header>
+
+<main>
+  <section class="hero"><div class="wrap">
+    <p class="eyebrow rise" data-t="eyebrow">Nepal Kanoon Patrika · Supreme Court of Nepal</p>
+    <h1 class="rise d1" data-t="h1">Find the Supreme Court precedent you need.</h1>
+    <p class="ne-line rise d2" lang="ne">सर्वोच्च अदालतका नजिर, एकै ठाउँमा।</p>
+    <form class="hsearch rise d3" id="hsearch" action="/search" method="get" role="search">
+      <span class="glyph" aria-hidden="true">⌕</span>
+      <input id="hq" name="q" type="search" autocomplete="off" spellcheck="false" aria-label="Search the judgements"
+             placeholder="जबरजस्ती करणी">
+      <input type="hidden" name="from" value="home">
+      <button type="submit"><span class="lbl" data-t="go">Search</span> <span class="arr" aria-hidden="true">→</span></button>
+    </form>
+    <p class="hint-line rise d3" data-t="hint">Nepali, romanized Nepali, English, or a decision number (नि.नं.).</p>
+
+    <div class="try rise d4" id="try" aria-label="Example searches">
+      <div class="try-head" data-t="try">Try one of these</div>
+    </div>
+  </div></section>
+
+  <section class="sec" id="explore"><div class="wrap">
+    <div class="sec-head"><span class="num">01</span><h2 data-t="explore">Worth exploring</h2><span class="aside" id="explore-aside"></span></div>
+    <div class="cards" id="cards">
+      <div class="card skeleton"><span class="kind">&nbsp;</span><h3>loading loading loading</h3><span class="meta">loading</span></div>
+      <div class="card skeleton"><span class="kind">&nbsp;</span><h3>loading loading loading</h3><span class="meta">loading</span></div>
+      <div class="card skeleton"><span class="kind">&nbsp;</span><h3>loading loading loading</h3><span class="meta">loading</span></div>
+      <div class="card skeleton"><span class="kind">&nbsp;</span><h3>loading loading loading</h3><span class="meta">loading</span></div>
+    </div>
+  </div></section>
+
+  <section class="sec" id="how"><div class="wrap">
+    <div class="sec-head"><span class="num">02</span><h2 data-t="how">How it helps</h2></div>
+    <div class="steps">
+      <div class="step"><b>1</b><h3 data-t="s1h">Search your way</h3><p data-t="s1p">Type a topic, a section, a judge or a नि.नं. in Nepali, romanized Nepali or English. All find the same judgements.</p></div>
+      <div class="step"><b>2</b><h3 data-t="s2h">See what the court relies on</h3><p data-t="s2p">The map puts the most-cited precedents for your topic first, with the citations between them drawn as lines.</p></div>
+      <div class="step"><b>3</b><h3 data-t="s3h">Read the judgement itself</h3><p data-t="s3p">Open any case for its parties, judges, the laws it cites and where, and the full text exactly as published.</p></div>
+    </div>
+  </div></section>
+
+  <div class="wrap"><div class="trust" id="trust">
+    <span class="quote" data-t="trust">Every word as published on nkp.gov.np.</span>
+    <span><span class="fig" id="t-count">10,000+</span> <span data-t="judgements">judgements</span></span>
+    <span><span data-t="years">NKP editions</span> <span class="fig" id="t-years"></span></span>
+    <span id="t-upd-wrap"><span data-t="updated">last updated</span> <span class="fig" id="t-upd"></span></span>
+  </div></div>
+
+  <section class="sec hosted hidden" id="plans"><div class="wrap">
+    <div class="sec-head"><span class="num">03</span><h2 data-t="plans">Plans</h2><a class="aside" href="/pricing" data-t="allplans">All plans and prices →</a></div>
+    <div class="plans" id="plancards"></div>
+    <p class="vat" data-t="vat">Prices in Nepali rupees, VAT included. Searching is always free.</p>
+  </div></section>
+</main>
+
+<!--site-foot-->
+<script defer src="/static/home.js"></script>
+</body>
+</html>

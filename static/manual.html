@@ -1,8 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>najirKosh — a short manual</title>
+<title>NajirKosh — a short manual</title>
 <link rel="stylesheet" href="/static/fonts/fonts.css">
-<script>document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";</script>
+<script>document.documentElement.lang = localStorage.getItem("najirkosh-lang") === "en" ? "en" : "ne";
+document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";</script>
 <style>
 :root{--paper:#EFE9DB;--card:#F6F2E8;--ink:#1C1B19;--ink2:#57524A;--rule:#CFC7B8;--acc:#9A3B26}
 html[data-theme=ink]{--paper:#1F1E1C;--card:#272522;--ink:#ECE7DC;--ink2:#BDB6A8;--rule:#3A3834;--acc:#E08A6E}
@@ -19,10 +20,11 @@ th,td{text-align:left;border-bottom:1px solid var(--rule);padding:.35rem .6rem;v
 th{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
 .back{font-size:.85rem;color:var(--ink2);margin-bottom:1.2rem;display:inline-block}
 @media print{body{padding:0;font-size:11pt}h2{break-after:avoid}.back{display:none}html,html[data-theme]{--paper:#fff;--card:#f4f4f4;--ink:#000;--ink2:#444;--rule:#ccc;--acc:#000}}
+.site-foot{margin-top:3rem;border-top:1px solid var(--ink);padding:1.4rem 0 0;font-size:.85rem}.site-foot .wrap{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;align-items:baseline}.site-foot a{color:var(--ink2);text-decoration:none}.site-foot a:hover{color:var(--ink)}.site-foot .note{margin-left:auto;font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}html[lang=ne] .site-foot [lang=en],html:not([lang=ne]) .site-foot [lang=ne]{display:none}@media print{.site-foot{display:none}}
 </style></head>
-<body><a class="back" href="/">← Back to najirKosh</a>
-<h1>najirKosh — a short manual</h1>
-<p>najirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (ने.का.प.) into a map you can search and explore. It holds about 10,550 judgements (2015 to 2082 BS).</p>
+<body><a class="back" href="/">← Back to NajirKosh</a>
+<h1>NajirKosh — a short manual</h1>
+<p>NajirKosh turns the Supreme Court judgements published in Nepal Kanoon Patrika (ने.का.प.) into a map you can search and explore. It holds about 10,550 judgements (2015 to 2082 BS).</p>
 <h2>Using it</h2>
 <ul><li><b>First visit:</b> a short guided tour points out search, the key precedents and the graph. <b>Skip the guide</b> (or Esc) ends it, and it won't come back on its own. <b>Guided tour</b> in the <b>⋯</b> menu (top of the sidebar) plays it again.</li><li><b>Your place is kept:</b> the address bar holds your search, filters, view and the case you have open. Refresh, bookmark it, share it or press Back, and you return to the same place.</li><li><b>First visit after a quiet spell:</b> the site may take a minute or so to wake up. The first search can take a few seconds.</li></ul>
 <h2>How do I find the leading precedents on a topic?</h2>
@@ -49,4 +51,5 @@ th{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ink
 <table><tr><th>Key</th><th>Does</th></tr><tr><td>Enter</td><td>Run the search / open the highlighted case</td></tr><tr><td>Esc</td><td>Back out of Focus or a cluster, or close the panel</td></tr><tr><td>S</td><td>Show or hide the sidebar</td></tr><tr><td>F</td><td>Fullscreen graph</td></tr><tr><td>C</td><td>Recentre the graph</td></tr></table>
 <h2>A word of caution</h2>
 <p>Tags, judges, acts and principles are extracted automatically and may be incomplete. Different spellings of the same judge or act (for example <code>धनेन्द्र्रबहादुर सिंह</code> and <code>धनेन्द्रबहादुर सिंह</code>) are merged into one name automatically, which can very rarely join two names that only look alike. Always check the original judgement (↗) before you rely on it.</p>
+<!--site-foot-->
 </body></html>
