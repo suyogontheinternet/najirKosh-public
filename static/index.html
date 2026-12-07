@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NajirKosh — नेपाल कानून पत्रिका नजिर नक्सा</title>
+<title>नजिरकोश - नेपाली कानूनको नक्सा</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23ebe5d8%27/%3E%3Ctext x=%2716%27 y=%2725%27 font-size=%2726%27 text-anchor=%27middle%27 fill=%27%231b1a17%27 font-family=%27serif%27%3E%E0%A4%A8%3C/text%3E%3C/svg%3E">
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/Mukta-800-devanagari-823418.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSansDevanagari-400-devanagari-f73095.woff2" crossorigin>
@@ -12,8 +12,14 @@
 document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
 /* and the saved text size (Advanced › Text size) */
 (function () { var v = +localStorage.getItem("nkp-fontscale") || 1.08, e = Math.min(v, innerWidth < 1100 ? 1.25 : 1.5), s = document.documentElement.style;
-s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.min(e, 1.25)); s.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1); })();</script>
-<link rel="stylesheet" href="/static/style.css?v=20261203sb1">
+s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.min(e, 1.25)); s.setProperty("--fzw", e > 1 ? 1 + (e - 1) * 0.3 : 1); })();
+/* arriving (from the welcome page, a link, a bookmark or a refresh): from its very first frame the page shows that it
+   is getting ready, instead of a half-built start screen that then jumps. data-arrive says what is coming: q = a search
+   (?q= / ?pick=), hash = a saved place (#…), plain = the start map. app.js lifts this once the map is drawn. */
+(function () { var u = new URLSearchParams(location.search), h = document.documentElement;
+h.dataset.arrive = location.hash.length > 1 ? "hash" : (u.get("q") || "").trim() || u.get("pick") ? "q" : "plain";
+h.classList.add("arriving"); })();</script>
+<link rel="stylesheet" href="/static/style.css?v=20261207m1">
 </head>
 <body>
 <aside id="sidebar">
@@ -92,6 +98,9 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
   </div>
   <div id="suggest" class="suggest"></div>
   <div id="searchinfo" class="hint"></div>
+  <script>/* the searched words are in the box from the first frame (and in the welcome page's box as it glides here) */
+  if (document.documentElement.dataset.arrive === "q") { var aq = new URLSearchParams(location.search).get("q");
+    if (aq) document.getElementById("q").value = aq.trim(); document.getElementById("searchinfo").textContent = "searching…"; }</script>
 
   <div id="topic" class="topic"></div>
 
@@ -123,6 +132,9 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 <main id="graphwrap">
   <div id="graph"></div>
   <div id="searching" class="searching hidden" role="status" aria-live="polite"><span>खोज्दै …</span></div>
+  <script>/* what the page is getting ready: a search, a saved place, or the start map (reset to खोज्दै … once it's ready) */
+  (function () { var a = document.documentElement.dataset.arrive, s = document.querySelector("#searching span");
+    if (a === "hash") s.textContent = "खुल्दै …"; else if (a === "plain") s.textContent = "नक्सा तयार गर्दै …"; })();</script>
 
   <div id="viewbar" class="overlay">
     <nav id="crumbs" class="crumbs" aria-label="Your path: Home, your search and each view you opened"></nav>
@@ -138,6 +150,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 
   <button id="themetoggle" class="overlay fullbtn themebtn" title="Switch between the paper (light) and ink (dark) themes" aria-label="Switch theme">◐</button>
   <button id="recentrebtn" class="overlay fullbtn recentre" title="Recentre the graph (C)" aria-label="Recentre the graph">⌖</button>
+  <button id="moptsbtn" class="overlay" aria-expanded="false" title="Map options: how many cases, Group by, Key, Graph options">Options</button>
   <button id="fullbtn" class="overlay fullbtn" title="Fullscreen graph (F)" aria-label="Toggle fullscreen graph" aria-pressed="false">⛶</button>
   <div id="gravbox" class="overlay">
     <button id="gravtoggle" class="gravhead" aria-expanded="false" title="Group the cases on the graph by what they have in common">Group by <span id="gravcount"></span></button>
@@ -185,6 +198,10 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
   </div>
 </main>
 <div id="splitter" title="Drag to resize"></div>
+<nav id="mtabs" aria-label="Switch view">
+  <button data-v="list" aria-pressed="true">☰ <span>List</span></button>
+  <button data-v="map" aria-pressed="false">◉ <span>Map</span></button>
+</nav>
 <div id="tooltip"></div>
 <div id="toast" class="hidden"></div>
 
@@ -195,6 +212,6 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
 <script defer src="/static/suggest.js"></script>
-<script defer src="/static/app.js?v=20261203sb1"></script>
+<script defer src="/static/app.js?v=20261207m1"></script>
 </body>
 </html>

@@ -161,16 +161,16 @@
   // case-tag row (निजी आर्जन, अंश चलन ...), so most cases on a topic have something to group by
   const prinIssues = (c) => [...new Set(c.principle_tags.concat((c.about || []).filter((t) => t.t === "issue").map((t) => t.v)))];
   const GFACTORS = [
-    ["cite", "Citations · नजिर", (c) => c.cited.map((k) => "n" + k.decision_no).concat(c.decision_no ? ["n" + c.decision_no] : [])],
-    ["type", "Case type · किसिम", kindOf],
+    // Category and Principle first; grouping by citations was dropped (2026-12-07): the red arrows already show them
     ["cat", "Category · विषय", (c) => c.categories],
+    ["prin", "Principle · सिद्धान्त", prinIssues],
+    ["type", "Case type · किसिम", kindOf],
     ["bench", "Bench · इजलास", (c) => c.bench_type || c.bench_en],
     ["out", "Outcome · फैसला", (c) => c.site_outcome],
     ["judge", "Judge · न्यायाधीश", (c) => c.judges],
     ["act", "Act · ऐन", (c) => c.acts],
     ["prov", "Section · दफा", (c) => c.provisions],
     ["inst", "Institution · संस्था", instNames],
-    ["prin", "Principle & issue · सिद्धान्त", prinIssues],
     ["year", "Decision year · साल", (c) => (c.decision_date_bs ? c.decision_date_bs.slice(0, 4) : null)],
   ];
   const GF = Object.fromEntries(GFACTORS.map(([k, label, get]) => [k, { label, get }]));
@@ -200,8 +200,25 @@
   // leaving a half-empty page that only a refresh fixes
   const getJSON = (url, tries = 40) => fetch(url).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
     .catch((e) => { if (tries <= 0) throw e; return new Promise((res) => setTimeout(res, 1500)).then(() => getJSON(url, tries - 1)); });
+  // arriving with a search (html.arriving, set in index.html before the first frame): the start screen is never
+  // drawn, so nothing flashes before the results; arrived() fades the results in once they are on the map
+  // (data-arrive: "q" a search, "hash" a saved place, "plain" the start map)
+  const ARRIVE = document.documentElement.dataset.arrive || "", ARRIVING = ARRIVE === "q" || ARRIVE === "hash";
+  function arrived() {
+    if (!document.documentElement.classList.contains("arriving")) return;
+    // two frames: the graph has drawn its first frame before it fades in
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.documentElement.classList.remove("arriving");
+      $("searching").querySelector("span").textContent = "खोज्दै …";   // the label later searches use
+    }));
+  }
   getJSON("/api/bootstrap").then((boot) => {
     if (fullReady) return;                  // the full index won the race
+    if (ARRIVING) {                          // only the counts: the search's own results come next
+      $("count").textContent = Number(boot.count).toLocaleString("en-IN");
+      renderStarters(boot.starters.cats, boot.starters.acts);
+      return;
+    }
     if (location.hash.length > 1) $("searchinfo").textContent = "returning to where you were…";
     setCases(boot.cases);
     for (const [dn, n] of Object.entries(boot.cite_all)) citeAll.set(+dn, n);
@@ -218,26 +235,30 @@
     fitSince = Date.now(); setTimeout(autoFit, 1100); setTimeout(autoFit, 2600);
     $("viewtitle").innerHTML = `Showing the <b>top 15 precedents</b> across all ${NE(boot.count)} downloaded judgements`;
     $("legend").innerHTML = legendHTML();
+    arrived();   // the start map is drawn: fade it in
   }).catch(() => {});
   // a search handed over from the welcome page (/search?q=...) is sent at once, alongside the case index, instead
   // of waiting ~2 s for the index first
   const PREFETCH = qs.has("q") && location.hash.length <= 1 && !/^\s*$/.test(qs.get("q")) ? { q: qs.get("q").trim(), p: null } : null;
   if (PREFETCH) PREFETCH.p = fetch("/api/search?q=" + encodeURIComponent(PREFETCH.q)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   // 2) the lean index of every case, for search, filters, gravity and entity pages
-  getJSON("/api/cases").then((data) => {
+  // (the index is large: let the page paint its first frame before working through it)
+  const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+  getJSON("/api/cases").then((data) => painted().then(() => data)).then((data) => {
     fullReady = true;
     setCases(data);
     buildControls();
     if (qs.has("view")) { $("topn").value = qs.get("view"); mode = qs.get("view") === "all" ? "all" : "top"; }
     resolveFull();
-    if (location.hash.length > 1) restoreHash();          // a bookmarked or refreshed page: back to that place
-    else if (qs.has("q")) { $("q").value = qs.get("q"); doSearch(); }
+    if (location.hash.length > 1) Promise.resolve(restoreHash()).finally(arrived);   // a bookmarked or refreshed page: back to that place
+    else if (qs.has("q")) { $("q").value = qs.get("q"); // a search that drew nothing (no results, or no answer) still leaves the usual start map, not an empty one
+      doSearch().then(() => { if (ARRIVING && !Graph.graphData().nodes.length) refresh(); }).finally(arrived); }
     else if (qs.has("pick") && qs.get("v")) {         // a suggestion picked on the welcome page: the same as a click here
       const u = new URL(location.href); u.searchParams.delete("pick"); u.searchParams.delete("v");
       window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
-      refresh(); pickChip(qs.get("pick"), qs.get("v"));
-    } else refresh();
-  });
+      refresh(); Promise.resolve(pickChip(qs.get("pick"), qs.get("v"))).finally(arrived);
+    } else { refresh(); arrived(); }
+  }).catch(arrived);
 
   function setCases(data) {
     CASES = data; byId = new Map(); byDec = new Map(); citedBy = new Map(); citeAll = new Map(); extRef = new Map();
@@ -773,15 +794,15 @@
     if (!$("legend").classList.contains("hidden") && !e.target.closest("#legendbox")) $("legendtoggle").click();
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("morepop").classList.contains("hidden")) { closeMore(); $("morebtn").focus(); } });
-  // ---- key precedents: compact (one line each, the default) or detailed (tags, parties, headnote); remembered
+  // ---- key precedents: detailed (tags, parties, headnote; the default) or compact (one line each); remembered
   function setKeyView(v) {
-    $("keylist").classList.toggle("compact", v !== "detailed");
-    $("kv-compact").classList.toggle("on", v !== "detailed"); $("kv-detailed").classList.toggle("on", v === "detailed");
-    if (v === "detailed") localStorage.setItem("nkp-keyview", "detailed"); else localStorage.removeItem("nkp-keyview");
+    $("keylist").classList.toggle("compact", v === "compact");
+    $("kv-compact").classList.toggle("on", v === "compact"); $("kv-detailed").classList.toggle("on", v !== "compact");
+    localStorage.setItem("nkp-keyview", v === "compact" ? "compact" : "detailed");
   }
   $("kv-compact").onclick = () => setKeyView("compact");
   $("kv-detailed").onclick = () => setKeyView("detailed");
-  setKeyView(localStorage.getItem("nkp-keyview") || "compact");
+  setKeyView(localStorage.getItem("nkp-keyview") || "detailed");
 
   $("go").onclick = doSearch;
   $("q").addEventListener("input", suggest);
@@ -1260,8 +1281,9 @@
   // a wedge's chips: open it fully, close it, or (a judge's 1,000 cases) list them all in the panel
   function wedgeChips(w) {
     const out = [], hidden = w.total - w.shown;
-    if (!w.open && hidden > 0) out.push({ t: `+${NE(hidden)} more`, go: () => { WOPEN.add(w.g); refresh(); } });
-    if (w.open) out.push({ t: "Show fewer", go: () => { WOPEN.delete(w.g); refresh(); } });
+    // opening or closing a wedge is the same view: the camera stays where the reader put it, if they moved it
+    if (!w.open && hidden > 0) out.push({ t: `+${NE(hidden)} more`, go: () => { WOPEN.add(w.g); keepCamOnce = userPannedAt > fitSince; refresh(); } });
+    if (w.open) out.push({ t: "Show fewer", go: () => { WOPEN.delete(w.g); keepCamOnce = userPannedAt > fitSince; refresh(); } });
     if (w.open && hidden > 0 && focus) {
       const list = focus.type === "ext" && w.g === "citer" ? () => openExt(focus.key) : ENT[focus.type] && w.g === "case" ? () => openEntity(focus.type, focus.key) : null;
       if (list) out.push({ t: `All ${NE(w.total)} in the list →`, go: list });
@@ -1623,8 +1645,12 @@
     // and drops any click whose pointer moved even 1 px, so the first click often did nothing
     .onBackgroundClick(() => { if (Date.now() - nodeClickAt > 400) { if (keyPick != null) { keyPick = null; $("legend").innerHTML = legendHTML(); } setHighlight(null); } })
     .cooldownTime(5000);
-  let lastClick = { id: null, t: 0 }, nodeClickAt = 0, press = null;
+  let lastClick = { id: null, t: 0 }, nodeClickAt = 0, press = null, clickedNode = null;
+  // the node just clicked, while its page is opening: the one to keep in view (it may not be the one selected,
+  // e.g. an Act in a case's Focus opens "how this case cites it", which selects the case)
+  function recentClicked() { return clickedNode && Date.now() - nodeClickAt < 4000 && Graph.graphData().nodes.includes(clickedNode) ? clickedNode : null; }
   function nodeClicked(n) {
+    clickedNode = n;
     if (TRAIL && n.id !== selected) clearTrail();
     // the single-click action runs at once (no wait to see whether a second click follows); a second click on
     // the same node within 350 ms is a double-click and then also enters its Focus view
@@ -1648,7 +1674,12 @@
     camStop();   // the user takes over the camera: a glide still running would slide the pressed node away
     press = e.button === 0 && e.isPrimary !== false ? { x: e.clientX, y: e.clientY, t: Date.now(), n: nodeAtScreen(e.clientX, e.clientY) } : null;
   }, true);
-  el.addEventListener("wheel", camStop, { passive: true, capture: true });
+  el.addEventListener("wheel", () => { camStop(); userPannedAt = Date.now(); }, { passive: true, capture: true });
+  // a real pan, zoom or node drag (not just a click): the camera is the user's now, so nothing reframes the view
+  // on its own until the next view change (see fitSince)
+  el.addEventListener("pointermove", (e) => {
+    if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) userPannedAt = Date.now();
+  }, { passive: true, capture: true });
   el.addEventListener("pointerup", (e) => {
     const p = press; press = null;
     if (!p || !p.n || e.button !== 0) return;
@@ -1667,10 +1698,14 @@
     if (!c0) return;
     x = x == null ? c0.x : x; y = y == null ? c0.y : y; k = k == null ? k0 : k;
     if (!ms) { Graph.zoom(k, 0); Graph.centerAt(x, y, 0); return; }
-    const a = { stop: false }, t0 = performance.now();
+    // the clock starts at the first frame drawn: a page that is still being built (a case page opening) can hold up
+    // the first frame for most of a second, and a clock started earlier then skipped the whole glide in one jump
+    const a = { stop: false };
+    let t0 = null;
     camAnim = a;
     const step = (now) => {
       if (a.stop) return;
+      if (t0 == null) t0 = now;
       const t = Math.min(1, (now - t0) / ms), e = ease ? ease(t) : t * (2 - t);   // default: quadratic ease-out, as force-graph's own
       Graph.zoom(k0 * Math.pow(k / k0, e), 0);
       Graph.centerAt(c0.x + (x - c0.x) * e, c0.y + (y - c0.y) * e, 0);
@@ -1678,27 +1713,36 @@
     };
     requestAnimationFrame(step);
   }
-  // after the graph area narrows (the details panel opened), slide the picked node back into view if it ended up
-  // under the panel or at the edge
-  // when the graph area narrows (the panel opened), keep the picked node at the same spot on screen if that spot is
-  // still in view (force-graph would otherwise shift the whole graph by half the width change); if the panel now
-  // covers it, slide it into view
-  function holdInPlace(n, s0, wasW) {
-    if (!n || n.x == null || !s0 || el.clientWidth === wasW) { keepInView(n); return; }
-    const w = el.clientWidth, h = el.clientHeight, m = Math.min(70, w / 5);
-    if (!(s0.x > m && s0.x < w - m && s0.y > m + 50 && s0.y < h - m)) { keepInView(n); return; }
-    const fix = () => {
-      const s = Graph.graph2ScreenCoords(n.x, n.y), c = Graph.centerAt(), z = Graph.zoom();
-      if (Math.abs(s.x - s0.x) > 0.5 || Math.abs(s.y - s0.y) > 0.5) Graph.centerAt(c.x + (s.x - s0.x) / z, c.y + (s.y - s0.y) / z, 0);
-    };
-    camStop(); fix(); requestAnimationFrame(fix);   // again once force-graph has applied the new width
+  // When the graph area changes width (the details panel opened or closed), force-graph keeps the camera's centre,
+  // which slid the whole picture sideways by half the change: a jump right after a click. Instead keep every node
+  // where it was on screen (the graph's left edge stays put), then, only if the node being read ended up under the
+  // panel or at the edge, glide just far enough to bring it back into view.
+  function camState() { const c = Graph.centerAt(); return c ? { x: c.x, y: c.y, z: Graph.zoom(), w: el.clientWidth, h: el.clientHeight } : null; }
+  function holdView(c0) {
+    if (!c0) return false;
+    const w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h || !c0.w || !c0.h || (w === c0.w && h === c0.h)) return false;   // unchanged, or the graph is hidden (phones)
+    const cx = c0.x + (w - c0.w) / (2 * c0.z), cy = c0.y + (h - c0.h) / (2 * c0.z);
+    camStop(); Graph.zoom(c0.z, 0); Graph.centerAt(cx, cy, 0);
+    requestAnimationFrame(() => Graph.centerAt(cx, cy, 0));   // again once force-graph has applied the new size
+    return true;
+  }
+  function holdInPlace(n, c0) {
+    holdView(c0);
+    keepInView(n);
   }
   function keepInView(n) {
     if (!n || n.x == null) return;
     requestAnimationFrame(() => {
-      const s = Graph.graph2ScreenCoords(n.x, n.y), w = el.clientWidth, h = el.clientHeight, m = Math.min(70, w / 5);
-      if (s.x > m && s.x < w - m && s.y > m + 50 && s.y < h - m) return;
-      camTo(n.x, n.y, null, 450);
+      const w = el.clientWidth, h = el.clientHeight;
+      if (w < 80 || h < 80) return;   // the graph is hidden behind the case page (phones)
+      const s = Graph.graph2ScreenCoords(n.x, n.y), m = Math.min(70, w / 5), top = m + 50;
+      if (s.x > m && s.x < w - m && s.y > top && s.y < h - m) return;
+      // the smallest move that brings it in, with a little room to spare, rather than centring it
+      const z = Graph.zoom(), c = Graph.centerAt(), pad = Math.min(120, w / 4), padT = Math.min(170, h / 3);
+      const dx = s.x < m ? s.x - pad : s.x > w - m ? s.x - (w - pad) : 0;
+      const dy = s.y < top ? s.y - padT : s.y > h - m ? s.y - (h - pad) : 0;
+      camTo(c.x + dx / z, c.y + dy / z, null, 500);
     });
   }
   function focusNode(n) {
@@ -1911,7 +1955,8 @@
     if (b) {
       CL.hover = CL.list.find((c) => c.key === b.c.v || c.key === b.c.f + "|" + b.c.v) || null;
       el.style.cursor = CL.hover ? "pointer" : null;
-      if (!tipNode || tipNode.c !== b.c) scheduleTip({ cluster: true, c: b.c, id: "cl:" + b.c.f + b.c.v });
+      if (CL.hover) { if (!tipNode || tipNode.hullOf !== CL.hover) scheduleTip({ hullOf: CL.hover, id: "hull:" + CL.hover.key }); }
+      else if (!tipNode || tipNode.c !== b.c) scheduleTip({ cluster: true, c: b.c, id: "cl:" + b.c.f + b.c.v });
     }
     else if (tipNode && tipNode.cluster) scheduleTip(null);
   });
@@ -2020,8 +2065,11 @@
       CL.list.push(cl);
       for (const m of ms) CL.byNode.set(m, cl);
     });
-    // several factors / citations: the clusters themselves become the gravity centres
-    if (!override && !(picked.length === 1 && picked[0] !== "cite")) {
+    // the groups themselves become the gravity centres. (With one factor, every shared value used to be a centre
+    // and a case was pulled toward all of its values: values that won no group of their own kept a name out on
+    // the edge of the map, with no cases around it, that could not be clicked. Now each case goes to its one group,
+    // every printed name is a group you can click, and cases in no group step back.)
+    if (!override) {
       for (const n of cases) n.centres = null;
       G.centres = CL.list.map((cl, i) => {
         const r = 105 * Math.sqrt(i + 0.5) * (1 + Math.sqrt(cases.length) / 25), th = i * 2.399963;   // roomy: clusters start apart
@@ -2344,7 +2392,7 @@
     };
     return cl.desc;
   }
-  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle / issue", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
+  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
   const featChip = (x) => `<span class="clfeat" title="${esc(FIELD_LABEL[x.f] || x.f)}: ${esc(x.v)} — ${x.cnt} of the cluster's cases (${pct(x.p)}), ${x.lift.toFixed(1)}× as common as on screen"><i>${esc(FIELD_LABEL[x.f] || x.f)}</i>${esc(shortVal(x.f, x.v))} <small>${pct(x.p)} · ×${x.lift < 10 ? x.lift.toFixed(1) : Math.round(x.lift)}</small></span>`;
   // outcome colours are fixed by how common each outcome is on screen, so bars compare across clusters
   function outcomeColours() {
@@ -2480,7 +2528,7 @@
   // Fit the camera to what matters in the visible graph area (the canvas already excludes the sidebar and the
   // details half/panel): the focused node and its neighbourhood, or the topic's nodes. Never fights the user:
   // if they panned or zoomed since the view changed, automatic recentring is skipped.
-  let fitSince = 0, userMovedAt = 0, panelOpenedAt = 0;
+  let fitSince = 0, userMovedAt = 0, userPannedAt = 0, panelOpenedAt = 0, keepCamOnce = false;
   // any press on the graph (a node too) means the user is working there: stop the remaining automatic refits, which
   // would otherwise slide nodes out from under the pointer for a few seconds after a search pick
   for (const ev of ["wheel", "mousedown", "touchstart"]) el.addEventListener(ev, () => { userMovedAt = Date.now(); }, { passive: true });
@@ -3180,7 +3228,8 @@
     MOTION.settleUntil = Date.now() + (mode === "focus" ? 3500 : 2500);   // hold still while a new view settles
     pendingFit = !restore;
     // one glide to the new layout (stepMorph), then at most one quiet correction when the layout stops moving
-    if (!restore) fitSince = Date.now();
+    if (!restore && !keepCamOnce) fitSince = Date.now();
+    keepCamOnce = false;
     commonSubjects = sameTitles(data.nodes);
     if (restore && restore.center) { camStop(); Graph.zoom(restore.zoom, 0); Graph.centerAt(restore.center.x, restore.center.y, 0); }
     let title;
@@ -3376,7 +3425,7 @@
     if (history.length || mode === "focus") goBack();
   });
   const requestBack = () => { if (history.length) window.history.back(); else goBack(); };
-  // ---- the trail above the graph: Home › your search › each view you opened › the case you are reading.
+  // ---- the trail above the graph: ⌖ (start over) › your search › each view you opened › the case you are reading.
   // Every earlier step is a link back to exactly that view (and the browser's Back goes the same way, one step at a time).
   let crumbTo = null;
   function viewLabel(v) {
@@ -3401,7 +3450,7 @@
     const views = history.map((h) => ({ mode: h.mode, focus: h.focus, stack: h.stack || [], cl: h.clFocusPrev, f: h.f, prov: h.prov }))
       .concat([{ mode, focus, stack: STACK, cl: clFocus, f, prov: $("f-prov").value }]);
     const sep = `<span class="csep" aria-hidden="true">›</span>`;
-    let html = `<a class="crumb home" href="/" title="NajirKosh home: the welcome page">⌂ Home</a>`;
+    let html = `<button class="crumb home" data-start="1" title="Start over: the default map of the top precedents across all judgements (no search, filters or focus)" aria-label="Start over: the default map"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><path d="M8 0.5v3M8 12.5v3M0.5 8h3M12.5 8h3" stroke="currentColor" stroke-width="1.5"/></svg></button>`;
     views.forEach((v, i) => {
       const lab = esc(NE(viewLabel(v)));
       html += sep + (i < views.length - 1 ? `<button class="crumb" data-depth="${i}" title="Back to this view">${lab}</button>`
@@ -3411,6 +3460,7 @@
     if (c && !$("panel").classList.contains("hidden")) html += sep + `<span class="crumb case" title="${esc(c.subject)}">${c.decision_no ? "नि.नं. " + NE(c.decision_no) + " · " : ""}${esc(trunc(c.subject, 26))}</span>`;
     box.innerHTML = html;
     for (const b of box.querySelectorAll("[data-depth]")) b.onclick = () => crumbBack(+b.dataset.depth);
+    box.querySelector("[data-start]").onclick = startOver;
   }
   function crumbBack(depth) {
     if (depth >= history.length) return;
@@ -3463,7 +3513,8 @@
     }, 2200);
   }
   // ---- graph-focused fullscreen (button ⛶, key F, Esc to leave)
-  const resizeGraph = () => setTimeout(() => { Graph.width(el.clientWidth).height(el.clientHeight); fitSince = Date.now(); autoFit(); }, 60);
+  // a new size refits the view only if the reader hasn't panned or zoomed it (e.g. coming back to the Map on a phone)
+  const resizeGraph = () => setTimeout(() => { Graph.width(el.clientWidth).height(el.clientHeight); if (userPannedAt <= fitSince) { fitSince = Date.now(); autoFit(); } }, 60);
   let split = Math.min(0.75, Math.max(0.25, +localStorage.getItem("nkp-split") || 0.5));
   function applySplit() {
     const on = document.body.classList.contains("fs");
@@ -3492,6 +3543,39 @@
   }
   $("sbtoggle").onclick = toggleSidebar;
   applySidebar();
+  // ---- phones (and short landscape screens): one view at a time, List or Map, switched from a bar at the bottom;
+  // an opened case covers the screen and × goes back to the view underneath. Desktop never gets body.phone.
+  const phoneMQ = matchMedia("(max-width: 760px), (max-height: 500px) and (max-width: 1000px)");
+  const isPhone = () => document.body.classList.contains("phone");
+  function setMView(v) {
+    document.body.dataset.mview = v;
+    for (const b of document.querySelectorAll("#mtabs [data-v]")) b.setAttribute("aria-pressed", b.dataset.v === v);
+    if (v !== "map") setMOpts(false);
+    if (v === "map") resizeGraph();
+  }
+  function setMOpts(on) {
+    document.body.classList.toggle("mopts", on);
+    $("moptsbtn").setAttribute("aria-expanded", on);
+    $("moptsbtn").textContent = on ? "Done" : "Options";
+  }
+  function applyPhone() {
+    document.body.classList.toggle("phone", phoneMQ.matches);
+    if (!document.body.dataset.mview) setMView("list");
+    resizeGraph();
+  }
+  for (const b of document.querySelectorAll("#mtabs [data-v]")) b.onclick = () => { if (!$("panel").classList.contains("hidden")) $("close").click(); setMView(b.dataset.v); };
+  $("moptsbtn").onclick = () => setMOpts(!document.body.classList.contains("mopts"));
+  phoneMQ.addEventListener ? phoneMQ.addEventListener("change", applyPhone) : phoneMQ.addListener(applyPhone);
+  applyPhone();
+  // the guided tour on a phone: show the view that holds the step's element first
+  function phoneTourView(s) {
+    if (!isPhone()) return;
+    const t = (s.spot && document.querySelector(s.spot)) || document.querySelector(s.el);
+    if (!t || s.tab || t.closest("#panel")) return;
+    if (!$("panel").classList.contains("hidden")) $("close").click();
+    if (t.closest("#graphwrap")) { setMView("map"); setMOpts(!!t.closest("#gravbox, #btools, .topnwrap")); }
+    else setMView("list");
+  }
   // in fullscreen with nothing selected, the right half shows the topic's key precedents
   function showKeyInPanel() {
     restoreKeybox();
@@ -3663,9 +3747,10 @@
   // of what the panel shows (case id, "x:<dn>" for a precedent, "e:<type>:<value>" for a judge/law/institution),
   // or null for pages about no single node (clusters, the key list). Every panel page records its selection so
   // panel Back restores both together; `selSeq` drops a slow case fetch once something else has been picked.
-  let selSeq = 0;
+  let selSeq = 0, mentionsSel = null;   // mentionsSel: the "how this case cites it" page showing, if any
   function select(id) {
     selected = id == null ? null : id;
+    if (mentionsSel && mentionsSel.id !== selected) mentionsSel = null;
     selSeq++;
     if (!hoverNode) setHighlight(selNode());
     markKeyList();
@@ -3707,14 +3792,14 @@
     else if (!again) { panelStack.push({ html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster }); if (panelStack.length > 30) panelStack.shift(); }
     panelPage = again ? (panelStack[panelStack.length - 1] || {}).page || null : page || null;
     const back = panelStack.length > 1 ? `<button class="btn small pback" title="Back to the previous page (Esc)">← Back</button>` : "";
-    const wasW = el.clientWidth, sn = selNode(), s0 = sn && sn.x != null ? Graph.graph2ScreenCoords(sn.x, sn.y) : null;
+    const c0 = camState(), sn = recentClicked() || selNode();
     $("detail").innerHTML = back + html;
     if ($("panel").classList.contains("hidden")) panelOpenedAt = Date.now();
     $("panel").classList.remove("hidden");
     renderCrumbs();
     $("panel").scrollTop = 0;
     Graph.width(el.clientWidth);
-    holdInPlace(sn, s0, wasW);
+    holdInPlace(sn, c0);
     wirePanel();
   }
   // in-app Back (button, Esc): a page that added a browser Back step goes back through the browser, so both stay in step
@@ -3731,6 +3816,7 @@
     if (p.page && EXT.pageBack && EXT.pageBack(p.page)) return;
     clearTrail();
     showClusterKeys(p.keys || null);
+    mentionsSel = p.ms || null;   // back on a "how this case cites it" page: its address says so again
     select(p.sel);
     showPanel(p.html, true);
     restorePlace(p.place);
@@ -4106,17 +4192,23 @@
 
   $("close").onclick = () => {
     if (document.body.classList.contains("fs")) { showKeyInPanel(); return; }   // split view: back to the key list
+    const c0 = camState();
     $("panel").classList.add("hidden"); panelPage = null; clearTrail(); showClusterKeys(null); select(null); panelStack.length = 0;
-    // the graph widens again: frame the view anew, unless the reader panned or zoomed while the panel was open
-    // (the click that opened it doesn't count)
-    setTimeout(() => { Graph.width(el.clientWidth); if (userMovedAt <= panelOpenedAt + 600) setTimeout(() => recentre(false, false, true), 60); }, 0);
+    // the graph widens again: everything stays where it was on screen; then, if the reader hasn't panned or zoomed
+    // since this view was framed, one smooth glide frames it for the wider area. Nothing moves if the width didn't
+    // change (phones, where the case page covers the map).
+    setTimeout(() => { Graph.width(el.clientWidth); if (holdView(c0) && userPannedAt <= fitSince) setTimeout(() => recentre(false, false, true), 60); }, 0);
   };
 
   // "where and how does this judgement cite this act / section?"
   async function openMentions(cid, type, v) {
     const c = byId.get(cid);
     const q = type === "prov" ? "section=" + encodeURIComponent(v) : "act=" + encodeURIComponent(v);
-    const seq = select(cid);
+    // the Act or section stays picked on the graph (ringed, its links lit), as a judge or a case does when clicked;
+    // the case is picked instead only when the law isn't on the graph (a law link in the case's own text)
+    const eid = `e:${type}:${v}`, onGraph = Graph.graphData().nodes.some((x) => x.id === eid);
+    mentionsSel = { cid, type, v, id: onGraph ? eid : cid };
+    const seq = select(mentionsSel.id);
     const r = await fetch(`/api/case/${cid}/mentions?${q}`).then((x) => x.json());
     if (seq !== selSeq) return;
     const label = { headnote: "Headnote · सिद्धान्त", related: "Listed under सम्बद्ध कानून", text: "Judgement text" };
@@ -4136,6 +4228,7 @@
       ${items.join("") || `<div class="hint" style="margin-top:12px">No passage in the stored text mentions it under this spelling. It may be cited through a variant or an abbreviation — check the full text on the Summary tab.</div>`}`, false, null, "mentions");
     // a section's page (with its official text) is its own Back step, in the panel and in the browser
     const top = panelStack[panelStack.length - 1];
+    if (top && top.kind === "mentions") top.ms = mentionsSel;
     if (top && top.kind === "mentions" && !top.nav && panelStack.length > 1) { top.nav = true; window.history.pushState(window.history.state, ""); navKinds.push("p"); }
   }
 
@@ -4207,7 +4300,8 @@
     if ($("f-to").value) p.set("to", $("f-to").value);
     if ($("topn").value !== "15") p.set("n", $("topn").value);
     if (mode === "focus" && focus) p.set("focus", focus.type + ":" + focus.key);
-    if (typeof selected === "number") p.set("case", selected);
+    if (mentionsSel && mentionsSel.id === selected) { p.set("case", mentionsSel.cid); p.set("cites", mentionsSel.type + ":" + mentionsSel.v); }
+    else if (typeof selected === "number") p.set("case", selected);
     else if (typeof selected === "string" && selected.startsWith("x:")) p.set("ext", selected.slice(2));
     else if (typeof selected === "string" && selected.startsWith("e:")) p.set("ent", selected.slice(2));
     else if (panelPage && EXT.pageHash) EXT.pageHash(panelPage, p);
@@ -4231,6 +4325,11 @@
   function setSelect(sel, v) {
     sel.value = v;
     if (sel.value !== v) { sel.insertAdjacentHTML("beforeend", `<option value="${esc(v)}">${esc(v)}</option>`); sel.value = v; }
+  }
+  // the ⌖ at the start of the trail: back to the default map page (/search with nothing picked), in place
+  function startOver() {
+    window.history.replaceState(window.history.state, "", location.pathname);
+    restoreHash();
   }
   async function restoreHash() {
     const p = new URLSearchParams(location.hash.slice(1));
@@ -4261,7 +4360,8 @@
         if ((t === "case" && byId.has(+k)) || (t === "ext" && +k)) enterFocus(t, +k);
         else if (ENT[t] && k) enterFocus(t, k);
       }
-      if (p.get("case") && byId.has(+p.get("case"))) openCase(+p.get("case"));
+      if (p.get("case") && byId.has(+p.get("case")) && p.get("cites")) { const [t, v] = pair(p.get("cites")); if ((t === "act" || t === "prov") && v) openMentions(+p.get("case"), t, v); else openCase(+p.get("case")); }
+      else if (p.get("case") && byId.has(+p.get("case"))) openCase(+p.get("case"));
       else if (p.get("ext") && +p.get("ext")) openExt(+p.get("ext"));
       else if (p.get("ent")) { const [t, v] = pair(p.get("ent")); if (ENT[t] && v) openEntity(t, v); }
       else if (p.get("page") && EXT.restorePage) await EXT.restorePage(p);
@@ -4278,11 +4378,7 @@
     { el: "#keybox", title: "The key precedents", text: "The decisions your topic relies on most, ranked by how often they are cited. Click one to read its parties, ratio decidendi, judges, laws and citations." },
     { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it." },
     // the details panel on the right: if no case is open yet, the guide opens the first key precedent to show it
-    { el: "#panel", title: "A case's details", before: () => {
-        if (!$("panel").classList.contains("hidden")) return;
-        const li = [...$("keylist").children].find((x) => x.dataset.key && !x.dataset.key.startsWith("x:"));
-        if (li) li.click();
-      }, text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement shows the whole text exactly as nkp.gov.np publishes it." },
+    { el: "#panel", title: "A case's details", tab: "sum", text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement shows the whole text exactly as nkp.gov.np publishes it." },
     { el: "#gravbox", title: "Group by · समूह", text: "Searches start as one map. Group by gathers the cases by judge, act, section, institution, principle or year, so patterns stand out; tick one or more. Clear puts them back." },
     { el: "#morebtn", title: "Your place is kept", text: "The address bar holds your search and the case you have open, so a refresh, a bookmark or Back brings you to the same place. This ⋯ menu has the Manual, and plays this guide again." },
   ];
@@ -4291,6 +4387,21 @@
   if (LAWS.tourSteps) TOUR.splice(TOUR.length - 1, 0, ...LAWS.tourSteps);
   // the dictionary loads after this file; its step is dropped when the page has no dictionary (no data, or switched off)
   TOUR.splice(TOUR.length - 1, 0, { el: "#dict-open", title: "Legal dictionary · कानूनी शब्दकोश", text: "Select any word in a judgement and press the शब्दकोश chip, or press D (or this श button), to look it up in the Law Commission's legal dictionary, shown exactly as printed." });
+  // a step with `tab` shows the details panel on that tab (Summary, Laws, …), opening the first key precedent if no case is open
+  function tourOpenCase(tab, tries = 12) {
+    if (tries === 12 && $("panel").classList.contains("hidden")) {
+      const li = [...$("keylist").children].find((x) => x.dataset.key && !x.dataset.key.startsWith("x:"));
+      if (li) { li.click(); setTimeout(() => { if ($("tour")) tourOpenCase(tab, tries - 1); }, 150); return; }
+    }
+    const t = $("detail").querySelector(`.tab[data-tab="${tab}"]`);      // the case may still be loading
+    if (t) {
+      if (!t.classList.contains("on")) t.click();
+      if (tab === "sum") $("panel").scrollTo?.({ top: 0, behavior: "instant" });
+      else t.scrollIntoView({ block: "start", behavior: "instant" });      // the tab's list just below the spotlight
+      tourPlace();
+    }
+    else if (tries > 0) setTimeout(() => { if ($("tour")) tourOpenCase(tab, tries - 1); }, 150);
+  }
   const TOUR_KEY = "nkp-tour";
   let tourAt = -1;
   function tourKeys(e) {
@@ -4307,13 +4418,14 @@
       <div class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title"></div></div>`);
     document.addEventListener("keydown", tourKeys, true);
     window.addEventListener("resize", tourPlace);
+    document.addEventListener("najirkosh:searched", () => setTimeout(tourPlace, 120));   // results move the sidebar's items
     tourStep(0);
   }
   function tourStep(i) {
     if (i >= TOUR.length) { endTour(); return; }
     tourAt = Math.max(0, i);
     const s = TOUR[tourAt], last = tourAt === TOUR.length - 1;
-    if (s.before) { try { s.before(); } catch (e) { /* the step still shows, centred */ } }
+    try { phoneTourView(s); if (s.before) s.before(); else if (s.tab) tourOpenCase(s.tab); } catch (e) { /* the step still shows, centred */ }
     const card = $("tour").querySelector(".tour-card");
     card.innerHTML = `<div class="tour-n">${tourAt + 1} of ${TOUR.length} · Welcome to NajirKosh</div>
       <h3 id="tour-title">${esc(s.title)}</h3><p>${esc(s.text)}</p>
@@ -4323,12 +4435,12 @@
     const b = card.querySelector(".tour-back"); if (b) b.onclick = () => tourStep(tourAt - 1);
     const k = card.querySelector(".tour-skip"); if (k && !last) k.onclick = endTour; else if (k) k.remove();
     tourPlace();
-    if (s.before) { const at = tourAt; for (const ms of [300, 900]) setTimeout(() => { if (tourAt === at) tourPlace(); }, ms); }   // the panel slides in
+    if (s.before || s.tab || isPhone()) { const at = tourAt; for (const ms of [300, 900]) setTimeout(() => { if (tourAt === at) tourPlace(); }, ms); }   // the panel slides in
     card.querySelector(".tour-next").focus({ preventScroll: true });
   }
   function tourPlace() {
     if (tourAt < 0 || !$("tour")) return;
-    const t = document.querySelector(TOUR[tourAt].el), spot = $("tour").querySelector(".tour-spot"), card = $("tour").querySelector(".tour-card");
+    const st = TOUR[tourAt], t = (st.spot && document.querySelector(st.spot)) || document.querySelector(st.el), spot = $("tour").querySelector(".tour-spot"), card = $("tour").querySelector(".tour-card");
     if (t && t.closest("#sidebar")) {
       // sidebar items: scroll them into the open part of the sidebar (below its sticky masthead)
       const sb = $("sidebar"), top = sb.querySelector(".masthead").offsetHeight + 12, rr = t.getBoundingClientRect();
@@ -4340,11 +4452,12 @@
     const W = window.innerWidth, H = window.innerHeight, cw = Math.min(360, W - 32), ch = card.offsetHeight || 200;
     card.style.width = cw + "px";
     if (!r || !r.width) { spot.style.display = "none"; card.style.left = (W - cw) / 2 + "px"; card.style.top = (H - ch) / 2 + "px"; return; }
-    const pad = 6, big = r.width > W * 0.4 && t.id !== "panel";   // the graph: spotlight its middle, not the whole screen
+    const pad = 6, big = r.width > W * 0.4 && r.height > H * 0.4 && !t.closest("#panel");   // the graph: spotlight its middle, not the whole screen
     const box = big ? { left: r.left + 24, top: r.top + 70, width: r.width - 48, height: r.height - 140 } : { left: r.left - pad, top: r.top - pad, width: r.width + 2 * pad, height: r.height + 2 * pad };
     Object.assign(spot.style, { display: "block", left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
     let x, y;
-    if (big) { x = box.left + (box.width - cw) / 2; y = box.top + (box.height - ch) / 2; }
+    if (isPhone()) { x = (W - cw) / 2; y = box.top + box.height / 2 > H / 2 || big ? 12 : H - ch - 12 - 48; }   // phones: above or below the spotlight, never on it
+    else if (big) { x = box.left + (box.width - cw) / 2; y = box.top + (box.height - ch) / 2; }
     else if (box.left + box.width + 16 + cw < W) { x = box.left + box.width + 16; y = box.top; }
     else if (box.left - 16 - cw > 0) { x = box.left - 16 - cw; y = box.top; }
     else { x = box.left; y = box.top + box.height + 12; }

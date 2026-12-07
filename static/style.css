@@ -667,6 +667,10 @@ body.is-searching #gobox { opacity: .35; }
 .markside .mcount { font-size: 9.5px; letter-spacing: 0; white-space: nowrap; color: var(--ink-3); }
 @media (max-width: 1400px) { .masthead .mark { font-size: 22px; } .markside .brand { font-size: 12px; } .markside .mcount { font-size: 9px; } }
 .masthead { gap: 8px; } .masthead .mark { font-size: 24px; } .mtools { gap: 4px; } .mtools .iconbtn { width: 28px; height: 28px; } #fz-btn { padding: 0 5px; }
+/* the title and count never sit under the buttons (2026-12-07): when the sidebar is too narrow for the title and every
+   button (signed out on the website: Sign in, ★, श, Aa, ⋯), the buttons move to a second row, right-aligned */
+.masthead { flex-wrap: wrap; row-gap: 6px; }
+.markside { flex: 1 0 auto; min-width: max-content; }
 
 /* ---------- arriving from the welcome page: its search box glides into this one (view transitions) */
 @view-transition { navigation: auto; }
@@ -684,7 +688,9 @@ body.is-searching #gobox { opacity: .35; }
 .crumbs .crumb:hover { color: var(--ink); text-decoration-color: var(--red); }
 .crumbs .crumb.cur, .crumbs .crumb.case { text-decoration: none; cursor: default; color: var(--ink); font-weight: 600; }
 .crumbs .crumb.case { color: var(--red); font-weight: 500; }
-.crumbs .crumb.home { color: var(--ink); text-decoration: none; font-weight: 600; }
+.crumbs .crumb.home { color: var(--ink); text-decoration: none; line-height: 0; cursor: pointer; display: inline-flex; vertical-align: -3px; }
+.crumbs .crumb.home:hover { color: var(--red); }
+body.phone .crumbs .crumb.home { padding: 8px; margin: -8px -2px -8px -8px; }   /* a finger-sized target */
 .crumbs .csep { color: var(--rule-strong); }
 
 /* ---------- the one-time hint on reading the map */
@@ -720,3 +726,72 @@ body.is-searching #gobox { opacity: .35; }
 .hitnav { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 0; background: var(--surface); font-size: 12px; color: var(--ink-2); }
 .hitnav .hitpos { min-width: 70px; }
 .fulltext mark.cur { outline: 2px solid var(--red); outline-offset: 1px; }
+
+/* ---------- phones and short landscape screens (body.phone, set by app.js): one view at a time.
+   List = the sidebar, Map = the graph, switched from the bar at the bottom; an opened case covers the screen. */
+#mtabs, #moptsbtn { display: none; }
+body.phone { --mtabs-h: 48px; display: block; }
+body.phone #sidebar, body.phone #graphwrap {
+  position: fixed; top: 0; left: 0; right: 0; bottom: var(--mtabs-h); width: auto !important; min-width: 0 !important; height: auto; border-right: 0; }
+body.phone #sidebar { display: block; padding: 0 16px 24px; overscroll-behavior: contain; }
+body.phone[data-mview="map"] #sidebar { display: none; }
+body.phone[data-mview="list"] #graphwrap { visibility: hidden; pointer-events: none; }
+body.phone #panel {
+  position: fixed; inset: 0; z-index: 50; width: auto !important; min-width: 0 !important; height: auto; flex: none !important;
+  border-left: 0; padding: 50px 16px 48px; overscroll-behavior: contain; }
+body.phone #panel #close { position: fixed; top: 6px; right: 8px; width: 40px; height: 40px; z-index: 3; font-size: 26px; line-height: 1;
+  background: var(--surface); border: 1px solid var(--rule-strong); color: var(--ink); }
+body.phone #detail { max-width: none; }
+body.phone #splitter, body.phone #sbtoggle, body.phone #fullbtn { display: none !important; }
+/* the bottom bar */
+body.phone #mtabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: var(--mtabs-h); z-index: 45;
+  background: var(--paper); border-top: 1px solid var(--ink); padding-bottom: env(safe-area-inset-bottom); }
+#mtabs button { flex: 1; background: none; border: 0; border-top: 3px solid transparent; color: var(--ink-3); font-family: var(--grotesk);
+  font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+#mtabs button[aria-pressed="true"] { color: var(--ink); border-top-color: var(--red); }
+/* the map: crumbs on top, theme + recentre + Options at the top right; the rest waits behind Options */
+body.phone #viewbar, body.phone #viewbar.narrow { top: 52px; left: 8px; right: 8px; max-width: none; padding: 4px 8px; zoom: 1; }
+body.phone #viewbar .topnwrap { display: none; }
+body.phone.mopts #viewbar .topnwrap:not(.hidden) { display: inline-flex; flex: 1 1 100%; flex-wrap: wrap; }
+body.phone #viewbar:has(#crumbs:empty):has(#back.hidden):has(#viewtitle:empty) { display: none; }
+body.phone.mopts #viewbar { display: flex !important; }
+body.phone .fullbtn { top: 8px; width: 38px; height: 36px; }
+body.phone .fullbtn.themebtn { right: 100px; }
+body.phone .fullbtn.recentre { right: 144px; }
+body.phone #moptsbtn { display: block; top: 8px; right: 8px; width: 86px; height: 36px; padding: 0; font-family: var(--grotesk); font-size: 12px;
+  font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink); cursor: pointer; }
+body.phone.mopts #moptsbtn { background: var(--ink); color: var(--paper); }
+body.phone #gravbox, body.phone #btools { display: none; }
+/* Options open: Key, Graph options and Group by stack up from the bottom of the map, each scrolling on its own */
+body.phone.mopts #graphwrap { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; padding: 8px; }
+body.phone.mopts #btools { display: flex; flex-direction: column; align-items: stretch; gap: 6px; position: static; max-width: none; order: 1; flex: 0 1 auto; min-height: 0; }
+body.phone.mopts #gravbox { display: block; position: relative; top: auto; right: auto !important; width: auto; order: 2; flex: 0 1 auto; min-height: 0;
+  max-height: 52%; overflow-y: auto; zoom: 1; }
+body.phone.mopts #btools .overlay { position: relative; max-width: none; zoom: 1; max-height: 40vh; overflow-y: auto; }
+body.phone #legendbox { zoom: 1; }
+body.phone .grouptip, body.phone #maphint { display: none !important; }
+/* things that float at the bottom sit above the bar */
+body.phone .nk-donate { bottom: calc(var(--mtabs-h) + 8px); }
+body.phone[data-mview="map"] .nk-donate { display: none; }
+body.phone #toast, body.phone .nk-banner { bottom: calc(var(--mtabs-h) + 10px); max-width: calc(100vw - 20px); }
+body.phone #tooltip { max-width: calc(100vw - 24px); }
+/* the case page: let wide rows wrap instead of pushing the page sideways */
+body.phone #detail { overflow-wrap: anywhere; }
+body.phone #detail .pgrid { grid-template-columns: 1fr; }
+body.phone #detail .kv { grid-template-columns: 92px 1fr; }
+body.phone #detail .clgrid { grid-template-columns: 1fr; }
+body.phone #detail img, body.phone #detail table { max-width: 100%; }
+
+/* ---------- arriving with a search (html.arriving, set before the first frame; app.js lifts it once the results are
+   drawn): no start screen that flashes and jumps, just the search box with the words in it, the ink line running under
+   it and "खोज्दै …" over a quiet map; then the results fade in together */
+html.arriving:not([data-arrive="plain"]) #welcome, html.arriving:not([data-arrive="plain"]) #starters { display: none; }
+html.arriving #keybox, html.arriving #viewbar, html.arriving #btools, html.arriving #gravbox, html.arriving #graph { opacity: 0; }
+html.arriving #qbar.hidden { display: block !important; }
+html.arriving #searching.hidden { display: flex !important; }
+html.arriving #searching span { animation: searchingIn .5s ease-out both, searching 1.4s ease-in-out .5s infinite; }
+@keyframes searchingIn { from { opacity: 0; } }
+#keybox, #btools { transition: opacity .3s ease; }
+#graph { transition: opacity .35s ease; }
+html.arriving body.phone[data-mview="list"] #searching { display: none !important; }
+@media (prefers-reduced-motion: reduce) { html.arriving #searching span { animation: none; } #keybox, #btools, #graph { transition: none; } }

@@ -416,10 +416,29 @@ def site_footer():
             '<span lang="en">A research tool, not legal advice</span></span></div></footer>' % "".join(links))
 
 
+def donate_button():
+    """The small, faint "Donate" button in the bottom-right corner of every page (static/donate.css)."""
+    return ('<link rel="stylesheet" href="/static/donate.css?v=%s">'
+            '<a class="nk-donate" href="/donate" title="Buy me a coffee :)">'
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" '
+            'stroke-linejoin="round" aria-hidden="true"><path class="steam" d="M9 2.5c-.8 1 .8 1.8 0 3"/>'
+            '<path class="steam s2" d="M13 2.5c-.8 1 .8 1.8 0 3"/><path d="M4 8.5h13v5.5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/>'
+            '<path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17"/></svg>'
+            '<span class="lab">Donate</span></a>'
+            % _mtime("donate.css"))
+
+
+def _mtime(name):
+    try:
+        return int(os.path.getmtime(os.path.join(app.static_folder, name)))
+    except OSError:
+        return 0
+
+
 @app.context_processor
 def _site_footer_for_templates():
     from markupsafe import Markup
-    return {"site_foot": Markup(site_footer())}
+    return {"site_foot": Markup(site_footer() + donate_button())}
 
 
 @app.before_request
@@ -440,6 +459,8 @@ def _page(name, extra=None):
     html = html.replace("<!--site-foot-->", site_footer())
     if HOSTED:
         html = HOSTED.add_to_page(html)
+    if name != "donate.html":
+        html = html.replace("</body>", donate_button() + "\n</body>", 1)
 
     def stamp(m):
         try:
@@ -482,7 +503,14 @@ def about():
 
 @app.route("/manual")
 def manual():
-    return _page("manual.html")
+    # the website's edition talks about accounts and plans; the app on a PC gets the one about this PC (make_manual.py)
+    return _page("manual-site.html" if HOSTED else "manual.html")
+
+
+@app.route("/donate")
+def donate():
+    """Buy me a coffee: the QR code for sending a donation."""
+    return _page("donate.html")
 
 
 @app.route("/api/home")

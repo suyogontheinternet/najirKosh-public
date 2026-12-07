@@ -1,0 +1,37 @@
+/* NajirKosh — the small "Donate" button in the bottom-right corner of every page, and the donate page.
+   Works on the map's style.css and the plain pages' home.css: both define --paper, --surface, --ink, --ink-3, --rule. */
+.nk-donate {
+  position: fixed; right: 14px; bottom: 14px; z-index: 40;
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px 5px 8px;
+  font: 600 11.5px/1 "Inter Tight", "Mukta", "Segoe UI", "Nirmala UI", sans-serif; letter-spacing: .02em;
+  color: var(--ink-3, #6F695E); text-decoration: none;
+  background: var(--surface, #F7F2E7); border: 1px solid var(--rule, #CFC7B8); border-radius: 999px;
+  opacity: .5; transition: opacity .25s ease, transform .25s ease, color .25s ease, border-color .25s ease;
+}
+.nk-donate:hover, .nk-donate:focus-visible { opacity: 1; color: var(--ink, #1C1B19); border-color: var(--ink-3, #6F695E); transform: translateY(-2px); }
+.nk-donate svg { width: 16px; height: 16px; flex: none; overflow: visible; }
+.nk-donate .steam { opacity: .55; transform-box: fill-box; transform-origin: bottom; }
+.nk-donate:hover .steam { animation: nk-steam 1.4s ease-in-out infinite; }
+.nk-donate:hover .steam.s2 { animation-delay: .35s; }
+@keyframes nk-steam { 0%, 100% { transform: translateY(0) scaleY(1); opacity: .25; } 50% { transform: translateY(-2px) scaleY(1.15); opacity: .8; } }
+/* only one language shows, like the rest of the site */
+html[lang="ne"] :is(.nk-donate, .donate-page) [lang="en"], html:not([lang="ne"]) :is(.nk-donate, .donate-page) [lang="ne"] { display: none; }
+/* on the map: out of the way while a case is open, and never over the guided tour */
+body:has(#panel:not(.hidden)) .nk-donate, body:has(#tour) .nk-donate { display: none; }
+@media print { .nk-donate { display: none; } }
+@media (max-width: 640px) { .nk-donate { right: 10px; bottom: 10px; padding: 5px; } .nk-donate .lab { display: none; } }
+@media (prefers-reduced-motion: reduce) { .nk-donate, .nk-donate:hover .steam { transition: none; animation: none; } }
+
+/* ---------- the donate page */
+.donate-page { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 56px; align-items: start; }
+.donate-page .cup-big { width: 54px; height: 54px; color: var(--ink-2, #57524A); margin-bottom: 6px; }
+.donate-page .cup-big .steam { animation: nk-steam 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: bottom; }
+.donate-page .cup-big .steam.s2 { animation-delay: .6s; }
+.qr-card { background: var(--surface, #F7F2E7); border: 1px solid var(--rule, #CFC7B8); padding: 14px 14px 12px; text-align: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .06); transform: rotate(1.2deg); }
+.qr-card img { display: block; width: 100%; height: auto; background: #fff; padding: 10px; border-radius: 2px; }
+.qr-card figcaption { margin-top: 10px; font-family: var(--mono, monospace); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3, #6F695E); }
+.donate-page .thanks { font-family: var(--serif, serif); font-style: italic; color: var(--ink-2, #57524A); }
+.donate-page ol { padding-left: 1.2em; }
+@media (max-width: 760px) { .donate-page { grid-template-columns: 1fr; gap: 28px; } .qr-card { max-width: 300px; margin: 0 auto; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .donate-page .cup-big .steam { animation: none; } }

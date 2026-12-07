@@ -12,6 +12,8 @@ from . import db, payload
 
 LANDMARK_BENCHES = ("full bench", "special bench", "extended full bench")
 SUGGESTIONS = os.path.join(os.path.dirname(db.DB_PATH), "cache", "home_suggestions.json")
+# a copy kept with the code: a server or a fresh download has no data/cache file (it is wiped with new data)
+SUGGESTIONS_SHIPPED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "home_suggestions.json")
 _cache = {"key": None, "data": None}
 _lock = threading.Lock()
 
@@ -75,11 +77,13 @@ def build(helpers):
 
 
 def suggestions():
-    try:
-        with open(SUGGESTIONS, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
+    for path in (SUGGESTIONS, SUGGESTIONS_SHIPPED):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def data(helpers):

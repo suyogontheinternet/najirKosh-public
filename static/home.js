@@ -11,7 +11,7 @@
   const T = {
     en: {
       nav_search: "Search", nav_pricing: "Pricing", nav_signin: "Sign in", eyebrow: "Nepal Kanoon Patrika · Supreme Court of Nepal",
-      h1: "Find the Supreme Court precedent you need.", go: "Search", hint: "Nepali, romanized Nepali, English, or a decision number (नि.नं.).",
+      h1: "Find Supreme Court precedents.", go: "Search", hint: "Nepali, romanized Nepali, English, or a decision number (नि.नं.).",
       try: "Try one of these", explore: "Worth exploring", how: "How it helps",
       s1h: "Search your way", s1p: "Type a topic, a section, a judge or a नि.नं. in Nepali, romanized Nepali or English. All find the same judgements.",
       s2h: "See what the court relies on", s2p: "The map puts the most-cited precedents for your topic first, with the citations between them drawn as lines.",
@@ -30,7 +30,7 @@
     },
     ne: {
       nav_search: "खोज", nav_pricing: "मूल्य", nav_signin: "साइन इन", eyebrow: "नेपाल कानून पत्रिका · सर्वोच्च अदालत, नेपाल",
-      h1: "तपाईंलाई चाहिएको सर्वोच्च अदालतको नजिर खोज्नुहोस्।", go: "खोज्नुहोस्", hint: "नेपाली, रोमन नेपाली, अंग्रेजी वा निर्णय नम्बर (नि.नं.)।",
+      h1: "सर्वोच्च अदालतका नजिर खोज्नुहोस्।", go: "खोज्नुहोस्", hint: "नेपाली, रोमन नेपाली, अंग्रेजी वा निर्णय नम्बर (नि.नं.)।",
       try: "यीमध्ये एउटा खोजेर हेर्नुहोस्", explore: "हेर्न लायक", how: "यसले कसरी मद्दत गर्छ",
       s1h: "आफ्नै तरिकाले खोज्नुहोस्", s1p: "विषय, दफा, न्यायाधीश वा नि.नं. नेपाली, रोमन वा अंग्रेजीमा लेख्नुहोस्। सबैले उही फैसला भेट्टाउँछन्।",
       s2h: "अदालत केमा भर पर्छ, हेर्नुहोस्", s2p: "नक्साले तपाईंको विषयका सबैभन्दा बढी उद्धृत नजिर अगाडि राख्छ, र तिनबीचका उद्धरण रेखाले देखाउँछ।",
@@ -143,6 +143,7 @@
       const all = [].concat(...rows.map(([k]) => (s[k] || []).slice(0, 2).map((x) => x.q)));
       if (all.length > 3) examples = all;
     }
+    tr.hidden = !tr.querySelector(".try-row");        // no examples (yet): no empty heading either
     const kinds = { most_cited: "k_most_cited", new: "k_new", bench: "k_bench", week: "k_week" };
     $("cards").innerHTML = d.cards.map((c) => {
       const meta = c.kind === "new" ? T[lang].newcount(c.count, c.issue) : c.kind === "bench" && c.cited < 2 ? T[lang].benchcount(c.count) : T[lang].cited(c.cited);
