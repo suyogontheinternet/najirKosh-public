@@ -18,8 +18,22 @@ from collections import Counter, defaultdict
 
 from . import db, roman
 
-VERSION = "p2"
+VERSION = "p4"
 WORD = re.compile(r"[ऀ-ॣॱ-ॿ]+")
+# a word of the text, or initials kept together as one word: के.पी. / के. पी. / के.पी (K.P. Sharma Oli, बी.पी. कोइराला)
+INITIAL = r"(?:[क-ह][ािीुूेैोौ]?|ए[क-ह]?|आर)"
+TOKEN = re.compile(r"(?<![ऀ-ॿ])(?:" + INITIAL + r"\s*\.\s*){1,3}(?:" + INITIAL + r"(?![ऀ-ॿ.]))?|[ऀ-ॣॱ-ॿ]+")
+# abbreviations that look like initials but are not a person's
+NOT_INITIALS = set("डा. ने.का.प. नि.नं. वि.सं. नं. ई. ई.सं. सि.नं. मु.नं. रि.नं. उ.नं. पृ. प्र. जि. जि.अ. म.न.पा. न.पा. "
+                   "गा.वि.स. गा.पा. वडा. अ. मा. का. सं. स. पृ.सं. के.सी. बि.सी. बी.सी. वि.सी. बि.क. वि.क. डि.एस.पी. डी.एस.पी. एस.पी. नि.से.नि.".split())
+# letters of titles and office abbreviations (डा.श्री., मा.न्या., भू.सु.का.): initials with one of them are not a name
+TITLE_LETTERS = set("डा श्री मा का जि भू सु न्या प्र नं को".split())
+# words after initials that are not a surname there (डि.एस.पी. अफिस, नि.से.नि. एवं)
+NOT_AFTER_INITIALS = set("अफिस अफिसको एवं सी".split())
+# the second half of a given name written as one word (रामप्रसाद = राम + प्रसाद): "rp" can stand for it
+SECOND = ("प्रसाद बहादुर कुमारी कुमार राज मान लाल नाथ देवी चन्द्र नारायण बाबु जङ्ग जंग शंकर शङ्कर नन्द प्रताप भक्त "
+          "ध्वज विक्रम रत्न दास कमल कान्त राम हरि मणि माया लक्ष्मी शमशेर शम्शेर सुन्दर देव दत्त कृष्ण गोपाल जीत धर "
+          "ध्वज सिंह").split()
 ENDING = re.compile(r"(?:को|का|की|ले|लाई|बाट|सँग|संग|जी)$")
 STOP = set("र वा को का की ले मा लाई बाट श्री तथा समेत मिति सम्माननीय माननीय न्यायाधीश अधिवक्ता विद्वान वरिष्ठ "
            "प्रधानमन्त्री मन्त्री नेता जी नं भन्ने सो एक जना यस नाम".split())
@@ -48,6 +62,137 @@ def jkey(s):
     return _pk(k).replace(" ", "")
 
 
+def is_initials(w):
+    """के.पी. (two or more letters with dots)."""
+    return w.count(".") >= 2 and bool(re.fullmatch(r"(?:" + INITIAL + r"\.)+", w))
+
+
+def _first(dev):
+    k = jkey(dev)
+    return k[:1]
+
+
+def name_parts(v):
+    """Each word of a name as (sound key or None, {initials it stands for}, sound key of its first half or None,
+    can it continue initials begun by the word before): के.पी. -> (None, {"kp"}, None, False);
+    रामप्रसाद -> ("rmprsd", {"r", "rp"}, "rm", False); प्रसाद -> ("prsd", {"p"}, None, True)."""
+    out = []
+    for w in re.split(r"[\s,;:()]+", v):
+        if is_initials(w):
+            out.append((None, {"".join(_first(x) for x in w.split(".") if x)}, None, False))
+            continue
+        k = jkey(w)
+        if not k:
+            continue
+        inis, half = {k[:1]}, None
+        for s in SECOND:
+            if w.endswith(s) and len(w) - len(s) >= 2:
+                half = jkey(w[:-len(s)])
+                if half:
+                    inis.add(half[:1] + _first(s))
+                break
+        # a word that can carry on initials begun by the word before: खड्ग प्रसाद, के. पी.
+        joins = w in SECOND or bool(re.fullmatch(INITIAL + r"\.", w))
+        out.append((k, inis, half, joins))
+    return out
+
+
+def query_parts(q):
+    """A typed name as [("i", "kp") for initials | ("w", sound key) for a word], or None when it has no initials
+    and only one word. Initials: "kp", "k.p.", "k. p.", "k p" (letters typed apart), "KP"."""
+    from .payload import _pk
+    q = q.lower()
+    if not roman.has_latin(q) or re.search(r"[ऀ-ॿ]", q):
+        return None
+    raw = re.findall(r"[a-z]+\.?", q)
+    out, run = [], ""
+    for t in raw:
+        w = t.rstrip(".")
+        if len(w) == 1 or (t.endswith(".") and len(w) <= 2):
+            run += w                     # k. / k / kh.
+            continue
+        if run:
+            out.append(("i", run)); run = ""
+        if 2 <= len(w) <= 3 and not re.search(r"[aeiou]", w):
+            out.append(("i", w))         # kp, bp, sb
+        else:
+            out.append(("w", _pk(roman.phon(w)).replace(" ", "")))
+    if run:
+        out.append(("i", run))
+    out = [(t, "".join(roman.phon(c)[:1] for c in v) if t == "i" else v) for t, v in out]
+    if len(out) < 2 or out[-1][0] != "w" or not any(t == "i" for t, _ in out):
+        return None
+    return out
+
+
+def parts_match(qp, np, last_prefix=False, anywhere=False):
+    """Does the typed name (query_parts) fit the name (name_parts)? The first typed part must be the name's first
+    word(s), the last the surname (or, while typing, its start); one word of the name in between may be left out
+    ("kp oli" fits के.पी. शर्मा ओली). Initials stand for one word or several (के.पी., खड्गप्रसाद, खड्ग प्रसाद).
+    anywhere: the name may sit inside a longer line ("गृह मन्त्री खड्ग प्रसाद शर्मा ओली,गृह मन्त्रालय").
+    Returns 2 when the name itself is written with those initials, 1 for a fit through full given names, 0 none."""
+    if len(np) < 2:
+        return 0
+    lk = qp[-1][1]
+    head = qp[:-1]
+    ends = range(1, len(np)) if anywhere else [len(np) - 1]
+    best = [0]
+
+    def go(body, qi, ni, score, skipped):
+        if qi == len(head):
+            if len(body) - ni + skipped <= 1:       # at most one word left out (शर्मा)
+                best[0] = max(best[0], score)
+            return
+        if ni >= len(body):
+            return
+        t, v = head[qi]
+        if qi == 0:
+            starts = range(len(body)) if anywhere else [0]
+        else:
+            starts = [x for x in (ni, ni + 1) if x < len(body) and x - ni + skipped <= 1]
+        for s in starts:
+            sk = skipped + (s - ni if qi else 0)
+            k, inis, half, _ = body[s]
+            if t == "w":
+                if v and (v == k or v == half):
+                    go(body, qi + 1, s + 1, score, sk)
+                continue
+            # initials: one or more words whose initials spell v
+            spelled = [""]
+            for e in range(s, len(body)):
+                if e > s and not body[e][3]:
+                    break
+                spelled = [x + y for x in spelled for y in body[e][1]]
+                if v in spelled:
+                    go(body, qi + 1, e + 1, max(score, 2 if body[s][0] is None else 1), sk)
+                if not any(v.startswith(x) for x in spelled):
+                    break
+
+    for L in ends:
+        last = np[L][0]
+        if last and (last == lk or (last_prefix and L == len(np) - 1 and len(lk) >= 2 and last.startswith(lk))):
+            go(np[:L], 0, 0, 0, 0)
+    return best[0]
+
+
+def initials_match(q, limit=None, last_prefix=False):
+    """People list names that a typed name with initials fits ("kp oli", "k.p. sharma oli", "bp koirala"),
+    names written with those initials first, then the commonest. [] when q has no initials."""
+    qp = query_parts(q)
+    if not qp or not ready():
+        return []
+    parsed = _state.get("parsed")
+    if parsed is None:
+        parsed = _state["parsed"] = [(it, name_parts(it["v"])) for it in _state["items"]]
+    hits = []
+    for it, np in parsed:
+        sc = parts_match(qp, np, last_prefix)
+        if sc:
+            hits.append((sc, it))
+    hits.sort(key=lambda h: (-h[0], -h[1]["n"]))
+    return [it for _, it in hits][:limit]
+
+
 def ready():
     return _state["items"] is not None and _state["key"] == _db_key()
 
@@ -59,7 +204,7 @@ def _load(data, key):
     by_key = defaultdict(list)
     for it in items:
         by_key[it["k"]].append(it)
-    _state.update({"key": key, "items": items, "by_key": dict(by_key)})
+    _state.update({"key": key, "items": items, "by_key": dict(by_key), "parsed": None})
 
 
 def build(helpers):
@@ -126,7 +271,14 @@ def _scan(helpers):
     df = lambda w: len(post.get(w, ()))      # noqa: E731
 
     def is_name(ws):
-        if surn[ws[-1]] < 3 or any(len(w) < 2 or w in office for w in ws[:-1]):
+        if is_initials(ws[0]):
+            # initials and a surname (के.पी. शर्मा ओली, बी.पी. कोइराला): the surname must be a real one
+            # (a word between must itself be a surname: के.पी. शर्मा ओली yes, प्र.न्या. धनेन्द्रबहादुर सिंह no)
+            return (ws[0] not in NOT_INITIALS and not TITLE_LETTERS & set(ws[0].split("."))
+                    and surn[ws[-1]] >= 3 and ws[-1] not in NOT_SURNAME and ws[-1] not in office
+                    and ws[-1] not in NOT_AFTER_INITIALS and len(ws[-1]) >= 2
+                    and all(surn[w] >= 3 and w not in office and not is_initials(w) for w in ws[1:-1]))
+        if surn[ws[-1]] < 3 or any(len(w) < 2 or w in office or is_initials(w) for w in ws[:-1]):
             return False
         if not (given[ws[0]] >= 2 or df(ws[0]) <= 60):
             return False
@@ -139,7 +291,9 @@ def _scan(helpers):
     con = db.connect()
     ids = [c["id"] for c in cases]
     for cid, blob in searchindex.blobs(con, ids):
-        toks = WORD.findall(blob)
+        toks = [re.sub(r"\s+", "", t) for t in TOKEN.findall(blob)]
+        toks = [t if "." not in t or t.endswith(".") else t + "." for t in toks]     # के.पी -> के.पी.
+        toks = [t if "." not in t or is_initials(t) else t.replace(".", "") for t in toks]   # छ. -> छ
         for i, tk in enumerate(toks):
             base = ENDING.sub("", tk)
             if base not in surnames or i < 1:
@@ -163,13 +317,19 @@ def exact(q):
     """Names spelled like the whole query: [{"v", "n", "k"}], commonest first."""
     if not ready():
         return []
-    return sorted(_state["by_key"].get(jkey(q), []), key=lambda it: -it["n"])
+    hits = sorted(_state["by_key"].get(jkey(q), []), key=lambda it: -it["n"])
+    # a name with initials ("kp oli" -> के.पी. शर्मा ओली)
+    return hits + [it for it in initials_match(q, 6) if it not in hits]
 
 
 def prefix(q, limit=4):
     """Names the query is the start of, for suggestions while typing ("bishweshwor pra")."""
     if not ready():
         return []
+    # a name with initials first ("kp oli", "k.p. sharma ol": के.पी. शर्मा ओली), then names that begin with q
+    hits = initials_match(q, limit, last_prefix=True)
+    if hits:
+        return hits
     k = jkey(q)
     if len(k) < 5:
         return []

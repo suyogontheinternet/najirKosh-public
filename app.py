@@ -549,6 +549,14 @@ def bootstrap():
     return Response(payload.ensure(helpers())["boot"], mimetype="application/json")
 
 
+@app.route("/api/warm")
+def warm_api():
+    """Have the background builds finished (search index, name lists, people list)? The deploy's speed check
+    waits for this, so it times searches as visitors get them, not while a one-time rebuild is running."""
+    from nkp import payload
+    return jsonify({"warm": bool(payload._state.get("warm"))})
+
+
 @app.route("/api/suggest")
 def suggest_api():
     from nkp import payload
@@ -698,6 +706,17 @@ def dev_word(p):
     return best, variants, [c for c in cands[1:] if c not in variants and best not in c]
 
 
+def initials_dev(p):
+    """A romanized word that is initials ("kp", "k.p.", "bp": 2-3 letters, no vowel) -> its Devanagari forms
+    ["के.पी.", "केपी"]; [] for anything else."""
+    from nkp import people
+    w = p.replace(".", "")
+    if not re.fullmatch(r"[bcdfghjklmnpqrstvwxyz]{2,3}", w) or not all(c in people.LETTERS for c in w):
+        return []
+    ls = [people.LETTERS[c] for c in w]
+    return [".".join(ls) + ".", "".join(ls)]
+
+
 def terms(q, drop=(), notes=None, spell=None):
     """Search groups (AND of ORs). notes, if given, gets {"from","to","others"} for every romanized word or
     phrase that was turned into Devanagari, so the page can say what was searched instead. spell, if given (a
@@ -725,6 +744,10 @@ def terms(q, drop=(), notes=None, spell=None):
                 # only where judgements write it); an English word with a translation is not read as Nepali
                 # sounds too ("bail" is not "विल" or "भाइलाल")
                 best, variants, others = dev_word(p)
+                ini = initials_dev(p)
+                if ini:
+                    # initials ("kp" in "kp oli"): के.पी. as the judgements write them, not a word that sounds alike (खापा)
+                    best, variants, others = ini[0], ini[1:], []
                 if best and best not in drop:
                     alts = ([p] if _latin_in_text(p) else []) + [best] + variants
                     conv.append({"from": p, "to": best, "others": others})
@@ -881,7 +904,7 @@ def name_phrases(q):
         return pn[:6]
     qn = payload._pk(roman.phon(" ".join(words))).replace(" ", "")
     if len(qn) < 6:
-        return []
+        return pn[:6]       # short, but a name with initials ("kp oli") may still be in the people list
     found = [(it["v"], len(it["ids"])) for it in payload.judge_matches(helpers(), q)]
     found += [(it["v"], len(it.get("ids") or ())) for it in payload.party_matches(helpers(), q, whole_words=True)]
     runs, weight = [], {}

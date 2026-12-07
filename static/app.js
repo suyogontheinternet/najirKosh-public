@@ -1364,7 +1364,7 @@
     G.centres = [];
     if (!G.picked.size || mode === "focus") {
       G.maxW = 1; CL.list = []; CL.byNode = new Map();
-      if (mode === "all" && cases.length > 1500) computeClusters(nodes, ["cat"]);   // big views group by topic so they can collapse
+      if (mode === "all" && cases.length > 1500 && !clFocus) computeClusters(nodes, ["cat"]);   // big views group by topic so they can collapse (not inside a focused cluster: spread out)
       gravNote(cases);
       return;
     }
@@ -1393,7 +1393,9 @@
     const ws = cases.map((n) => n.w);
     G.maxW = Math.max(1, ...ws); const minW = Math.min(G.maxW, ...ws);
     for (const n of cases) n.wn = G.maxW > minW ? (n.w - minW) / (G.maxW - minW) : 0.5;
-    const anchors = anchorLayout();
+    // inside a focused cluster the groups get places of their own, biggest in the middle, spaced for their sizes:
+    // the global places (one per value across all cases) left the few sub-groups shown here bunched together
+    const anchors = clFocus ? localAnchors(G.centres) : anchorLayout();
     G.centres.forEach((c, i) => {
       const a = anchors.get(c.f + "|" + c.v) || { x: 0, y: 0 };
       c.ax = a.x; c.ay = a.y;
@@ -1413,6 +1415,7 @@
     if (!el) return;
     let msg = "";
     if (G.picked.size && mode === "focus") msg = "Grouping is paused in a focus view, which keeps its own fixed layout. Go Back to see the groups.";
+    else if (!G.picked.size && clFocus) msg = "These cases are spread out, ungrouped. Pick a factor to group them, one at a time inside a cluster; Back brings your earlier grouping back.";
     else if (G.picked.size && clFocus && CL.list.length) msg = `${NE(CL.list.length)} group(s) inside this cluster. Inside a cluster you group by one factor at a time; Back brings your other factors back.`;
     else if (G.picked.size && clFocus) msg = "No groups of 3 or more inside this cluster by this factor. Try another one (one at a time inside a cluster).";
     else if (G.picked.size) {
@@ -1425,6 +1428,14 @@
     el.textContent = msg; el.classList.toggle("hidden", !msg);
   }
   let anchorCache = { key: "", map: new Map() };
+  function localAnchors(centres) {
+    const order = centres.slice().sort((a, b) => b.members.length - a.members.length), map = new Map();
+    const avg = order.reduce((t, c) => t + c.members.length, 0) / Math.max(1, order.length);
+    const spacing = 3.4 * (40 + 16 * Math.sqrt(avg));
+    order.forEach((c, i) => { const r = spacing * Math.sqrt(i + 0.5), th = i * 2.399963; map.set(c.f + "|" + c.v, { x: r * Math.cos(th), y: r * Math.sin(th) }); });
+    G.looseR = spacing * (Math.sqrt(order.length + 0.5) + 1.2);   // cases in none of these groups wait on a ring outside them
+    return map;
+  }
   function anchorLayout() {
     const key = [...G.picked].sort().join(",") + "|" + CASES.length;
     if (anchorCache.key === key) return anchorCache.map;
@@ -1456,7 +1467,15 @@
       }
       const k = 0.22 * G.pull * alpha * (0.15 + 0.85 * e);
       for (const n of ns) {
-        if (!n.centres) continue;
+        if (!n.centres) {
+          // inside a focused cluster, the cases in none of its groups step out to a ring around them, so the groups
+          // stand apart instead of drowning in one crowd
+          if (clFocus && G.looseR && n.kind === "case" && n.x != null) {
+            const d = Math.hypot(n.x, n.y) || 1, t = (G.looseR - d) * k * 0.5;
+            n.vx += (n.x / d) * t; n.vy += (n.y / d) * t;
+          }
+          continue;
+        }
         let tx = 0, ty = 0;
         for (const c of n.centres) { tx += c.x; ty += c.y; }
         tx /= n.centres.length; ty /= n.centres.length;
@@ -3392,6 +3411,8 @@
       q: $("q").value, searchIds, searchTerms, searchLabel, info: $("searchinfo").textContent, stack: STACK.slice(), stackAny: STACK_ANY, stackIds,
       pos: new Map(Graph.graphData().nodes.map((n) => [n.id, { x: n.x, y: n.y }])),
       zoom: Graph.zoom(), center: ctr ? { x: ctr.x, y: ctr.y } : null, clFocusPrev: clFocus,
+      // the Group by factors and sliders as they were, so Back returns to exactly this view
+      grav: { picked: [...G.picked], weight: G.weight, pull: G.pull },
     };
   }
   function enterFocus(type, key) {
@@ -3408,7 +3429,9 @@
     $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
     if (h.stack) { STACK = h.stack.slice(); STACK_ANY = h.stackAny; stackIds = h.stackIds; }
-    if (clFocus && clFocus.prevPicked) { G.picked = new Set(clFocus.prevPicked); syncFactorBoxes(); saveGravity(); }   // the factors from before this cluster
+    // the Group by factors and sliders that view had (older snapshots: the factors from before a cluster)
+    if (h.grav) { G.picked = new Set(h.grav.picked); G.weight = h.grav.weight; G.pull = h.grav.pull; syncFactorBoxes(); if (showSliders) showSliders(); saveGravity(); }
+    else if (clFocus && clFocus.prevPicked) { G.picked = new Set(clFocus.prevPicked); syncFactorBoxes(); saveGravity(); }
     clFocus = h.clFocusPrev || null;
     refresh(h);
   }
@@ -3419,13 +3442,10 @@
     const ids = cl.members.map((m) => m.c.id);
     history.push(snapshot());
     window.history.pushState({ nkpDepth: history.length }, ""); navKinds.push("g");
-    // one factor at a time inside a cluster: keep the cluster's own factor if it has one, else the first picked;
+    // a focused cluster starts ungrouped, its cases spread out; Group by then takes one factor at a time.
     // Back (prevPicked) and Start over (rootPicked) bring back the factors picked before
     const prevPicked = [...G.picked], rootPicked = clFocus ? clFocus.rootPicked : prevPicked;
-    if (G.picked.size > 1) {
-      const own = String(cl.key || "").split("|")[0];
-      G.picked = new Set([GF[own] && G.picked.has(own) ? own : prevPicked[0]]); syncFactorBoxes();
-    }
+    G.picked = new Set(); syncFactorBoxes();
     clFocus = { label: cl.label, n: ids.length, prevPicked, rootPicked };
     searchIds = new Set(ids); searchTerms = []; searchLabel = "cluster: " + cl.label;
     $("searchinfo").textContent = `${ids.length} judgement(s) in the cluster “${cl.label}”`;

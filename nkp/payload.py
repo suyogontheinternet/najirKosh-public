@@ -304,6 +304,7 @@ def finish_in_background(helpers):
             searchindex.build_blobs()   # compact search texts for ranking (~1 min, once per database version)
             people.build(helpers)       # people named in the texts (from disk; ~1.5 min once per database version)
             ratio.all_ratios()          # warm (loads from its own disk cache when present)
+            _state["warm"] = True       # everything searches use is built: /api/warm (the deploy's speed check waits)
             return
         ratio.all_ratios()
         cases = build_cases(helpers, with_ratio=True)
@@ -323,6 +324,7 @@ def finish_in_background(helpers):
         party_index(helpers)
         searchindex.build_blobs()
         people.build(helpers)
+        _state["warm"] = True
     threading.Thread(target=work, daemon=True).start()
 
 
@@ -520,11 +522,30 @@ def as_written(items):
     return items
 
 
+_party_parts = {"items": None, "parts": None}
+
+
 def party_matches(helpers, q, whole_words=False):
     """Cases with a party whose name matches q (Devanagari or romanized, spelling-blind).
     whole_words: every word of q must be a whole word of the name (used by the full search, so 'mohi'
     doesn't pull in a party called मोहिनी); otherwise the last word may be the start of one (suggestions)."""
-    from . import roman
+    from . import roman, people
+    qp = people.query_parts(q)
+    if qp:
+        # initials ("kp oli", "k.p. sharma oli"): parties named खड्गप्रसाद शर्मा ओली, के.पी. शर्मा ओली, …
+        items = party_index(helpers)
+        if _party_parts.get("items") is not items:
+            _party_parts.update({"items": items, "parts": {}})
+        parts, lk = _party_parts["parts"], " " + qp[-1][1] + ("" if not whole_words else " ")
+        out = []
+        for i, it in enumerate(items):
+            if lk not in it["k"]:            # the surname is not in it at all: skip (parsing all ~23,000 takes 8 s)
+                continue
+            if i not in parts:
+                parts[i] = people.name_parts(it["v"])
+            if people.parts_match(qp, parts[i], not whole_words, anywhere=True):
+                out.append(it)
+        return out
     qk = _pk(roman.phon(q) if roman.has_latin(q) else roman.key(q))
     qk = qk.strip()
     if len(qk.replace(" ", "")) < 4:
