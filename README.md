@@ -3,7 +3,8 @@
 **NajirKosh** (नजिरकोश) is a free app that turns the Supreme Court of Nepal's published judgements into a
 searchable, interactive map. It reads the judgements published in **Nepal Kanoon Patrika** (ने.का.प.) on
 <https://nkp.gov.np/> and shows each one as a dot on a graph, joined to the cases it cites and the cases that
-cite it. It runs on your own computer and works offline once the judgements are downloaded.
+cite it. It runs on your own computer and works offline once the judgements are downloaded, and it is online
+at <https://najirkosh.com>.
 
 It is built for law students and legal researchers. The full collection is about 10,550 judgements, from
 2015 to 2082 BS, mostly in Nepali with some English.
@@ -14,11 +15,17 @@ described below.
 ## What it is useful for
 
 - **Find the leading precedents on a topic.** Search "जबरजस्ती करणी", "jabarjasti karani" or "rape" and
-  the most-cited cases on that topic are ranked first.
+  the most-cited cases on that topic are ranked first. Other spellings the judgements use are found too
+  (रजिष्ट्रेशन also finds रजिस्ट्रेसन), shown as removable "Also found as" chips; a search that finds almost
+  nothing offers "Did you mean …?"; and when the official text of the act or section you searched for, or a
+  dictionary entry for your word, is available, a line under the search links to it. With 15 or fewer
+  results the map shows only the matching judgements.
 - **Open any case by its decision number** in any format: `10007`, `१०००७`, `नि.नं. १०००७`, or a full
   citation like `ने.का.प. २०७५ अंक ५ नि.नं. १०००७`.
 - **Read a case quickly:** parties, judges, the main principle (ratio), the laws it relies on and exactly
-  where they are cited, and which later cases quote it.
+  where they are cited, and which later cases quote it. A दफा/धारा in the text is tied to the law named
+  closest before it; if that law isn't recognised, the section is left unlinked (dashed underline) instead of
+  being guessed.
 - **Follow the chain of precedent:** see what a case cites and what cites it, and step through them.
 - **Explore by judge, Act, section or institution,** or group cases by type, bench, outcome or year.
   Benches use nkp.gov.np's own 11 इजलास types (संयुक्त इजलास, पूर्ण इजलास, विशेष इजलास and the rest), and the
@@ -31,6 +38,14 @@ described below.
 - **Adjust the text size** with the **Aa** button in the header (or Ctrl + / Ctrl − / Ctrl 0), including
   the labels on the graph.
 - **Copy a citation,** or a case's principle with its citation.
+- **Read the cited law itself.** Where a judgement cites a section, its panel shows that section from the
+  official file on lawcommission.gov.np (or, for a law it lacks, another government site, named with the
+  text), as an exact image of the printed page with its amendment notes. When the law or section isn't
+  available, it says "information unavailable" instead of guessing. Needs the laws downloaded (see
+  "Law texts" below).
+- **Look up a legal word.** Select a word or press **D** to look it up in the Nepal Law Commission's
+  कानूनी शब्दकोश (2082), shown exactly as printed with its page number. Needs the dictionary built (see
+  "Law texts" below).
 
 **Judgement text is meant to appear exactly as nkp.gov.np publishes it.** Where NajirKosh uses a tidied-up
 spelling to make search work, that version is used for search only, and wording it can't match to the
@@ -107,6 +122,25 @@ download, the first start can take several minutes while it builds its search in
 **Newly published judgements:** the downloader remembers which monthly lists it has already read and doesn't
 check them again. So running it again carries on or goes further back, but can miss judgements published
 since. To get a current copy, close NajirKosh, delete the `data` folder and download again.
+
+**Law texts (optional).** The official statute text and the legal dictionary appear once their files are on
+your computer. Both come from the Nepal Law Commission, which holds their copyright: use them for your own
+research. With NajirKosh closed, in the NajirKosh folder:
+
+- Statute text (about 640 MB, takes a while; run it again later to carry on or to pick up new laws):
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m nkp.statutes.scrape
+  ```
+
+- Legal dictionary: download the PDF from <https://lawcommission.gov.np/content/13529/law-dictionary/>, save it as
+  `data\lawcommission\kanuni-shabdakosh-2082.pdf`, then run (about 2 minutes):
+
+  ```powershell
+  .\.venv\Scripts\python.exe -m nkp.dictionary_build
+  ```
+
+After the first statute download, NajirKosh checks for new laws by itself every 30 days.
 
 **If something goes wrong:** "Setup failed" usually means Python is not installed or Windows can't find it;
 reinstall it with "Add python.exe to PATH" ticked. If typing `python` opens the Microsoft Store instead,
@@ -186,6 +220,9 @@ nkp/bench.py            nkp.gov.np's 11 bench (इजलास) types
 nkp/roman.py            romanized Nepali, English terms, decision-number parsing
 nkp/searchindex.py      in-memory full-text word index
 nkp/payload.py          first-screen payload and the case index sent to the browser
+nkp/laws.py             the law texts: wires up the two below, each shown only when its data is here
+nkp/statutes/           downloads the laws and shows cited sections as page images (static/statutes.js)
+nkp/dictionary*.py      builds and looks up the कानूनी शब्दकोश (static/dictionary.js)
 static/                 index.html, app.js, style.css, manual.html; vendored force-graph and fonts (offline)
 MANUAL.md               the user manual as text (the app shows static/manual.html)
 ```
@@ -197,6 +234,8 @@ All data lives in `data/`, which is git-ignored. Set `NKP_DB` to point at a diff
 - `data/nkp.sqlite3`: the judgements. Tables: `listing` (what the site lists per year and issue),
   `site_tags` (the site's own case type and outcome), `raw` (zlib-compressed page HTML, never modified),
   `cases` (extracted fields, mostly JSON columns) and `progress` (resume markers).
+- `data/statutes.sqlite3`, `data/statutes/`: the downloaded law PDFs and cropped page images.
+- `data/dictionary.sqlite3`: the dictionary, built from the PDF in `data/lawcommission/`.
 - `data/cache/`: rebuildable caches (case index, word index, ratio, quotes, tags, parties,
   `source.sqlite3`). When the database changes they are rebuilt. With NajirKosh closed, deleting this
   folder is safe.

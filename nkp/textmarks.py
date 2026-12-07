@@ -46,7 +46,12 @@ def law_spans(lines, acts, provisions, const_spans=None):
         except re.error:
             pass
     provset = set(provisions)
-    out, last_act = [], None
+    from .seclink import Linker
+    starts, pos = [], 0
+    for line in lines:
+        starts.append(pos)
+        pos += len(line) + 1
+    found = []          # (line, start, end, act) for every act name, in text order
     for i, line in enumerate(lines):
         acts_here = []
         for a, rx in rxs:
@@ -61,15 +66,28 @@ def law_spans(lines, acts, provisions, const_spans=None):
             if any(s < ue and e > us for us, ue in used):
                 continue
             used.append((s, e))
-            out.append({"line": i, "start": s, "end": e, "kind": "act", "name": a})
+            found.append((i, s, e, a))
+    # a section goes to the law written closest before it; unclear -> highlighted but not linked (nkp/seclink.py)
+    from .constitution import UNCERTAIN
+    linker = Linker(chr(10).join(lines), [(starts[i] + s, starts[i] + e, a) for i, s, e, a in found],
+                    const_bare=UNCERTAIN if const_spans is not None else None)
+    out = [{"line": i, "start": s, "end": e, "kind": "act", "name": a} for i, s, e, a in found]
+    used_by_line = {}
+    for i, s, e, a in found:
+        used_by_line.setdefault(i, []).append((s, e))
+    for i, line in enumerate(lines):
+        used = used_by_line.get(i, [])
         for m in PROV_RX.finditer(line):
             if any(m.start() < ue and m.end() > us for us, ue in used):
                 continue
             kind, num = m.group(1), re.sub(r"\s+", "", m.group(2))
-            before = [x for x in acts_here if x[1] <= m.start() and m.start() - x[1] < 160]
-            act = before[-1][2] if before else last_act
-            name = "%s — %s %s" % (act, kind, num) if act else "%s %s" % (kind, num)
-            if act and name not in provset:
+            act = linker.link(starts[i] + m.start(), starts[i] + m.end(), kind)
+            if not act:
+                out.append({"line": i, "start": m.start(), "end": m.end(), "kind": "sec",
+                            "name": "%s %s" % (kind, num), "unclear": True})
+                continue
+            name = "%s — %s %s" % (act, kind, num)
+            if name not in provset:
                 base = "%s — %s %s" % (act, kind, num.split("(")[0])
                 name = base if base in provset else name
             out.append({"line": i, "start": m.start(), "end": m.end(), "kind": "sec", "name": name})
@@ -77,8 +95,6 @@ def law_spans(lines, acts, provisions, const_spans=None):
             if any(m.start() < ue and m.end() > us for us, ue in used):
                 continue
             out.append({"line": i, "start": m.start(), "end": m.end(), "kind": "sec", "name": "मुलुकी ऐन — " + m.group(0)})
-        if acts_here:
-            last_act = max(acts_here, key=lambda x: x[1])[2]
     return out
 
 

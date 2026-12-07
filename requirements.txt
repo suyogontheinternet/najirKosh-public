@@ -2,3 +2,4 @@ requests>=2.25
 beautifulsoup4>=4.9
 flask>=2.0
 nepali-datetime>=1.0
+pymupdf>=1.24  # the law texts: reads and renders the official statute PDFs and the dictionary PDF

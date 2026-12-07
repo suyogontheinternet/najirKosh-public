@@ -139,6 +139,7 @@
   let focus = null;               // {type, key}
   const history = [];
   let EXT = {};                   // hooks an add-on script provides (see "add-ons" near the end of this file)
+  let LAWS = {};                  // the same for the official statute text (static/statutes.js)
   let restoring = location.hash.length > 1, panelPage = null;                  // the address keeps your place
                                                                                // (not rewritten until it is restored)
 
@@ -194,7 +195,7 @@
   // 1) the first screen only: counts, starter topics, key precedents and the small graph
   let fullReady = false, resolveFull;
   const FULL = new Promise((r) => { resolveFull = r; });
-  const needsFull = qs.has("q") || qs.has("view") || qs.has("g");
+  const needsFull = qs.has("q") || qs.has("view") || qs.has("g") || qs.has("pick");
   // the server may still be starting (or rebuilding its caches) when the page loads: keep trying instead of
   // leaving a half-empty page that only a refresh fixes
   const getJSON = (url, tries = 40) => fetch(url).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
@@ -218,6 +219,10 @@
     $("viewtitle").innerHTML = `Showing the <b>top 15 precedents</b> across all ${NE(boot.count)} downloaded judgements`;
     $("legend").innerHTML = legendHTML();
   }).catch(() => {});
+  // a search handed over from the welcome page (/search?q=...) is sent at once, alongside the case index, instead
+  // of waiting ~2 s for the index first
+  const PREFETCH = qs.has("q") && location.hash.length <= 1 && !/^\s*$/.test(qs.get("q")) ? { q: qs.get("q").trim(), p: null } : null;
+  if (PREFETCH) PREFETCH.p = fetch("/api/search?q=" + encodeURIComponent(PREFETCH.q)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   // 2) the lean index of every case, for search, filters, gravity and entity pages
   getJSON("/api/cases").then((data) => {
     fullReady = true;
@@ -226,7 +231,12 @@
     if (qs.has("view")) { $("topn").value = qs.get("view"); mode = qs.get("view") === "all" ? "all" : "top"; }
     resolveFull();
     if (location.hash.length > 1) restoreHash();          // a bookmarked or refreshed page: back to that place
-    else if (qs.has("q")) { $("q").value = qs.get("q"); doSearch(); } else refresh();
+    else if (qs.has("q")) { $("q").value = qs.get("q"); doSearch(); }
+    else if (qs.has("pick") && qs.get("v")) {         // a suggestion picked on the welcome page: the same as a click here
+      const u = new URL(location.href); u.searchParams.delete("pick"); u.searchParams.delete("v");
+      window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+      refresh(); pickChip(qs.get("pick"), qs.get("v"));
+    } else refresh();
   });
 
   function setCases(data) {
@@ -406,28 +416,40 @@
     if (!m) return null;
     const kind = m[1], num = m[2].replace(/\s+/g, "");
     const actWords = s.slice(0, m.index).replace(/[,।]/g, " ").split(/\s+/).filter((w) => w.length > 2 && w !== "को");
+    let prov = null;      // the first matching provision, as the cases show it (for the official-text hint)
     const hits = CASES.filter((c) => c.provisions.some((p) => {
       const [act, sec] = ASCII(p).split(" — ");
       if (!sec) return false;
       const secOk = sec === `${kind} ${num}` || sec.startsWith(`${kind} ${num}(`);
-      return secOk && actWords.every((w) => act.includes(w));
+      const ok = secOk && actWords.every((w) => act.includes(w));
+      if (ok && !prov) prov = p;
+      return ok;
     }));
-    return hits.length ? { ids: hits.map((c) => c.id), label: `${actWords.join(" ")} ${kind} ${num}`.trim() } : null;
+    return hits.length ? { ids: hits.map((c) => c.id), label: `${actWords.join(" ")} ${kind} ${num}`.trim(), prov } : null;
   }
   // every way of writing a decision number or an NKP reference (same rules as nkp/roman.py):
   // 10007 · १०००७ · नि.नं. १०००७ · नि.नं.१०००७ · ni.no. 10007 · ni no 10007 · #10007 ·
   // ने.का.प. २०७५ अंक ५ नि.नं. १०००७ · nkp 2075 anka 5
+  // also full citations: "N.K.P. 2063, Vol 5, D.N. 7694", "NKP 2063 nirnaya 7694", "nkp 2063/5", "2063 ank 5"
+  // (a decision number written anywhere wins)
+  const REF_PRE = String.raw`(?:ने\s*\.?\s*का\s*\.?\s*प\s*\.?|(?<![a-z])n\s*\.?\s*k\s*\.?\s*p(?![a-z])\s*\.?|(?<![a-z])ne\s*\.?\s*ka\s*\.?\s*pa(?![a-z])\s*\.?)`;
+  const ISSUE_KW = String.raw`(?:अङ्क|अंक|(?<![a-z])(?:anka?|ank|issue|no|vol(?:ume)?|v)(?![a-z])\s*\.?)`;
+  const REF_RX = new RegExp(REF_PRE + String.raw`\s*,?\s*((?:19|20)\d\d)(?!\d)(?:\s*(?:,|/|-)?\s*(?:` + ISSUE_KW + String.raw`\s*:?\s*)?(\d{1,2})(?!\d))?`, "i");
+  const YEAR_ISSUE_RX = /(?<!\d)((?:19|20)\d\d)\s*,?\s*(?:अङ्क|अंक|(?<![a-z])(?:anka?|ank|issue)(?![a-z])\s*\.?)\s*(\d{1,2})(?!\d)/i;
+  const DN_RX = new RegExp(String.raw`(?:नि\s*\.?\s*नं\s*\.?|नि\s*\.\s*न\s*\.|निर्णय\s*(?:नं|नम्बर)?\s*\.?|(?<![a-z])(?:nirn?aya?(?:\s*(?:no|number|n)\.?)?|ni\s*\.?\s*n(?:o|um|am)?\s*\.?|d\s*\.?\s*n(?:o)?\s*\.?|dec(?:ision)?\s*(?:no|number)?\s*\.?)|#)\s*[:.]?\s*(\d{2,6})(?!\d)`, "i");
+  const DN_AFTER_RX = /^\s*[,;.]?\s*(?:(?<![a-z])d(?![a-z])\s*\.?\s*)?(\d{3,6})\s*\.?\s*$/i;
   function parseNum(q) {
     const s = ASCII(q).replace(/।/g, ".").trim();
-    const dnIn = (t) => { const m = t.match(/(?:नि\s*\.?\s*नं\s*\.?|ni\s*\.?\s*no\s*\.?|#|decision\s*no\.?)\s*(\d{2,6})/i); return m ? +m[1] : null; };
-    const ref = s.match(/(?:ने\s*\.?\s*का\s*\.?\s*प\s*\.?|nkp|n\.k\.p\.?|\bne\s*\.?\s*ka\s*\.?\s*pa(?![a-z])\s*\.?)\s*,?\s*(\d{4})\s*,?\s*(?:(?:अङ्क|अंक|anka?|ank|issue|no\.?)\s*(\d{1,2}))?/i);
+    const ref = s.match(REF_RX) || s.match(YEAR_ISSUE_RX);
+    let d = s.match(DN_RX);
     if (ref) {
       const o = { year: +ref[1] };
-      if (ref[2]) o.issue = +ref[2];
-      const d = dnIn(s.slice(ref.index + ref[0].length)) || dnIn(s);
-      if (d) o.dn = d;
+      if (ref[2] && +ref[2] >= 1 && +ref[2] <= 12) o.issue = +ref[2];
+      if (!d) d = s.slice(ref.index + ref[0].length).match(DN_AFTER_RX);
+      if (d) o.dn = +d[1];
       return o;
     }
+    if (d && !(s.slice(0, d.index) + s.slice(d.index + d[0].length)).replace(/[\s.,:;#]/g, "")) return { dn: +d[1] };
     const t = s.replace(/^\s*(?:#|नि\s*\.?\s*नं\s*\.?|नि\s*\.?\s*न\s*\.|निर्णय\s*(?:नं|नम्बर)\s*\.?|n\s*i\s*\.?\s*n\s*(?:o|um|am)?\s*\.?|ni\s*\.?\s*no\s*\.?|dec(?:ision)?\s*(?:no|number)?\s*\.?|no\s*\.)\s*(?=\d)/i, "").replace(/^[\s.,]+|[\s.,]+$/g, "");
     return /^\d{2,6}$/.test(t) ? { dn: +t } : null;
   }
@@ -436,25 +458,8 @@
   // "since 2075", "before 2070", "year 2079 बलात्कार". It sets the फैसला मिति from/to fields, so it combines with
   // the topic pills, shows as a chip, lives in the URL, and the slider under the search box follows it.
   // A bare 4-digit number inside the data's year range is read as a year (a link offers the नि.नं. instead).
-  const YW = "(?:year|years|yr|decided(?:\\s+in)?|in|साल|वर्ष|सन्|फैसला\\s*मिति)";
-  function parseYears(q) {
-    const s = ASCII(q).replace(/\s+/g, " ").trim(), b = yearBounds();
-    const ok = (y) => y >= 1990 && y <= 2100;
-    let m = s.match(new RegExp(`(?:(?:^|\\s)(?:${YW}\\s*|from\\s+|between\\s+))?(?<![0-9/.])(\\d{4})\\s*(?:-|–|—|~|to|till|until|through|and|देखि|बाट)\\s*(?:साल\\s*)?(\\d{4})(?:\\s*(?:सम्म|samma))?(?=\\s|$)`, "i"));
-    // ("and" only after "between": "2060 and 2070" alone is too loose)
-    if (m && !(ok(+m[1]) && ok(+m[2]) && (!/\band\b/i.test(m[0]) || /between/i.test(m[0])))) m = null;
-    if (m) { const [a, z] = [+m[1], +m[2]].sort((x, y) => x - y); return { from: a, to: z, rest: cut(s, m) }; }
-    m = s.match(new RegExp(`(?:^|\\s)(?:since|after|from|onwards?\\s+from)\\s+(\\d{4})(?=\\s|$)|(?:^|\\s)(\\d{4})\\s*(?:देखि|बाट|onwards?|and\\s+later|\\+)(?=\\s|$)`, "i"));
-    if (m && ok(+(m[1] || m[2]))) { const y = +(m[1] || m[2]); return { from: /after/i.test(m[0]) ? y + 1 : y, to: null, rest: cut(s, m) }; }
-    m = s.match(new RegExp(`(?:^|\\s)(?:before|until|till|up\\s+to|upto)\\s+(\\d{4})(?=\\s|$)|(?:^|\\s)(\\d{4})\\s*(?:सम्म|samma|and\\s+earlier)(?=\\s|$)`, "i"));
-    if (m && ok(+(m[1] || m[2]))) { const y = +(m[1] || m[2]); return { from: null, to: /before/i.test(m[0]) ? y - 1 : y, rest: cut(s, m) }; }
-    m = s.match(new RegExp(`(?:^|\\s)${YW}\\s*(\\d{4})(?:\\s*(?:साल|को))?(?=\\s|$)`, "i"));
-    if (m && ok(+m[1])) return { from: +m[1], to: +m[1], rest: cut(s, m) };
-    m = s.match(/^(\d{4})\s*(?:साल|को\s*साल)?$/);
-    if (m && b && +m[1] >= b.min && +m[1] <= b.max) return { from: +m[1], to: +m[1], rest: "", bare: true };
-    return null;
-  }
-  const cut = (s, m) => (s.slice(0, m.index) + " " + s.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim();
+  // (the parsing itself is shared with the welcome page: static/suggest.js)
+  function parseYears(q) { return NKSuggest.parseYears(q, yearBounds()); }
   window.NKPParseYears = parseYears;
   // a case's decision year: the फैसला मिति year, or (for the few with a blank or impossible date) the edition year
   function decYear(c) {
@@ -476,13 +481,7 @@
   }
   const isYearOnly = (v) => /^\d{4}$/.test(ASCII(v).trim());
   const yearFilterLabel = () => yrLabel(ASCII($("f-from").value).trim(), ASCII($("f-to").value).trim());
-  function yrLabel(f, t) {
-    f = f ? String(f) : ""; t = t ? String(t) : "";
-    if (!f && !t) return "";
-    if (!(isYearOnly(f || "0000") && isYearOnly(t || "0000"))) return `Date: ${NE(f || "…")}–${NE(t || "…")}`;
-    if (f && t) return f === t ? `Decided ${NE(f)}` : `Decided ${NE(f)}–${NE(t)}`;
-    return f ? `Decided ${NE(f)} onward` : `Decided up to ${NE(t)}`;
-  }
+  function yrLabel(f, t) { return NKSuggest.yrLabel(f, t); }
   function setYearFilter(from, to) {
     $("f-from").value = from ? String(from) : "";
     $("f-to").value = to ? String(to) : "";
@@ -579,6 +578,7 @@
     if (pm) {
       if (!tryPill({ kind: "q", q, label: pm.label, ids: new Set(pm.ids), terms: [] })) { $("searchinfo").innerHTML = noResultsNote(esc(NE(pm.label)), pm.ids.length > 0); return; }
       $("searchinfo").textContent = `${pm.ids.length} judgement(s) cite ${NE(pm.label)}`;
+      searched(q, null, pm.prov);
       goTop(); return;
     }
     $("searchinfo").textContent = "searching…";
@@ -589,8 +589,16 @@
     const slow = setTimeout(() => { if (seq === searchSeq) $("searchinfo").textContent = "still searching… the first search after the app starts takes up to half a minute while its word index loads"; }, 3500);
     busy(1);
     let r;
-    try { r = await fetch("/api/search?q=" + encodeURIComponent(q) + (onlyP ? "&scope=principles" : "") + (drop ? "&drop=" + encodeURIComponent(drop) : "")).then((r) => r.json()); }
-    catch (e) { r = null; }
+    const url = "/api/search?q=" + encodeURIComponent(q) + (onlyP ? "&scope=principles" : "") + (drop ? "&drop=" + encodeURIComponent(drop) : "");
+    try {
+      if (PREFETCH && PREFETCH.p && PREFETCH.q === q && !onlyP && !drop) { r = await PREFETCH.p; PREFETCH.p = null; }
+      // the server can be briefly busy (another task writing the database): say so and try again a few times
+      for (let k = 0; !r && k < 4; k++) {
+        if (k) { $("searchinfo").textContent = "The app is busy for a moment, trying again…"; await new Promise((res) => setTimeout(res, 1500 * k)); }
+        if (seq !== searchSeq) return;
+        r = await fetch(url).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      }
+    }
     finally { busy(-1); clearTimeout(slow); }
     if (seq !== searchSeq) return;
     if (!r) { $("searchinfo").textContent = "The search didn't go through. Is the app still running? Try again."; return; }
@@ -627,7 +635,15 @@
         (oth.length ? ` Or did you mean: ${oth.map((w) => w.others.map((o) => `<button class="linkbtn" data-retry="${esc(cv.to.split(w.to).join(o))}" title="Search this instead">${esc(o)}</button>`).join(", ")).join(", ")}` : "") + `</div>`;
     }
     if (extra.length || searchDrop.set.size) {
-      html += `<div class="alsos"><span>Also searched:</span>${extra.map((a) => `<span class="xterm" data-drop="${esc(a)}" title="Remove this word from the search">${esc(NE(a))} <b>×</b></span>`).join("")}` +
+      // several spellings fold into one line ("also searched 3 other spellings ▾"); one is shown as it is
+      // a spelling found in the judgements (रजिस्ट्रेसन for रजिष्ट्रेशन) shows how many more judgements it adds
+      const sp = r.spellings || {};
+      const more = (a) => (sp[a] && !onlyP ? ` <span class="m" title="judgements found only under this spelling">+${NE(sp[a])}</span>` : "");
+      const chips = extra.map((a) => `<span class="xterm" data-drop="${esc(a)}" title="${sp[a] ? "Another spelling used in the judgements. Remove it from the search" : "Remove this word from the search"}">${esc(NE(a))}${more(a)} <b>×</b></span>`).join("");
+      const allSp = extra.length && extra.every((a) => sp[a]);
+      const plus = extra.reduce((t, a) => t + (sp[a] || 0), 0);
+      html += `<div class="alsos">${extra.length > 3 ? `<button class="linkbtn alsotog" title="Show the other spellings searched; remove any with ×">${allSp ? `also found under ${NE(extra.length)} other spellings${onlyP ? "" : ` (+${NE(plus)} judgements)`}` : `also searched ${NE(extra.length)} other spellings`} ▾</button><span class="alsolist hidden">${chips}</span>`
+        : extra.length ? `<span>${allSp ? "Also found as:" : "Also searched:"}</span>${chips}` : ""}` +
         (searchDrop.set.size ? `<button class="linkbtn" data-undrop="1" title="Put back the words you removed">restore ${NE(searchDrop.set.size)}</button>` : "") + `</div>`;
     }
     const um = r.unmatched || [];
@@ -636,14 +652,27 @@
       const without = um.length < words.length ? words.filter((w) => !um.includes(w.toLowerCase())).join(" ") : "";
       html += `<div class="searchtip"><b>Few results?</b> ${um.map((w) => `“${esc(w)}”`).join(", ")} ${um.length > 1 ? "aren't" : "isn't"} in the English–Nepali word list, so ${um.length > 1 ? "they were" : "it was"} searched only in English, and most judgements are in Nepali. Try the Nepali word (or romanized Nepali, like <i>jagga</i>, <i>mohi</i>).` +
         (without ? ` <button class="linkbtn" data-retry="${esc(without)}">Search “${esc(without)}” instead</button>` : "") + `</div>`;
-    } else if (!n) {
+    }
+    if (r.didyoumean) {
+      const d = r.didyoumean;
+      html += `<div class="searchtip">Did you mean <button class="linkbtn" data-retry="${esc(d.q)}" title="Search this instead">${esc(d.q)}</button>? (“${esc(d.word)}” is in ${NE(d.n)} judgements)</div>`;
+    } else if (!n && !(um.length && n < 25)) {
       html += `<div class="searchtip"><b>Nothing found.</b> Check the spelling, use fewer words${onlyP ? ", or untick “principles only”" : ""}. A suggestion chip above the list is often more precise.</div>`;
     }
     $("searchinfo").innerHTML = html;
+    searched(q, r);
     for (const x of $("searchinfo").querySelectorAll("[data-drop]")) x.onclick = () => { searchDrop.set.add(x.dataset.drop); doSearch(); };
+    const tog = $("searchinfo").querySelector(".alsotog");
+    if (tog) tog.onclick = () => { const l = tog.nextElementSibling; l.classList.toggle("hidden"); tog.textContent = tog.textContent.replace(/[▾▴]$/, l.classList.contains("hidden") ? "▾" : "▴"); };
     const u = $("searchinfo").querySelector("[data-undrop]");
     if (u) u.onclick = () => { searchDrop.set.clear(); doSearch(); };
     for (const rt of $("searchinfo").querySelectorAll("[data-retry]")) rt.onclick = () => { $("q").value = rt.dataset.retry; doSearch(); };
+  }
+  // after a search has filled the line under the box: the law texts (statutes.js, dictionary.js) may add a hint there,
+  // such as the official text of the act searched for, or the word's meaning in the legal dictionary
+  let searchedSeq = 0;
+  function searched(q, r, prov) {
+    document.dispatchEvent(new CustomEvent("najirkosh:searched", { detail: { q, r, prov, seq: ++searchedSeq, box: $("searchinfo"), current: () => searchedSeq } }));
   }
   // ---- recent searches (this browser only), shown on the start screen
   const RECENT_KEY = "nkp-recent";
@@ -760,39 +789,30 @@
   $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
 
   let ENTITIES = null, sugTimer = null, sugSeq = 0;
+  // the chips are built by static/suggest.js, the same code the welcome page uses
   function suggest() {
     clearTimeout(sugTimer);
-    const raw = $("q").value.trim(), q = ASCII(raw).toLowerCase();
-    if (q.length < 2) { $("suggest").innerHTML = ""; return; }
+    const raw = $("q").value.trim(), q = NKSuggest.suggestQuery(raw);
+    if (!q) { $("suggest").innerHTML = ""; return; }
     sugTimer = setTimeout(async () => {
       const seq = ++sugSeq;
       const r = await fetch("/api/suggest?q=" + encodeURIComponent(q)).then((x) => x.json()).catch(() => null);
       if (!r || seq !== sugSeq) return;     // a newer keystroke already asked
-      const lab = { judge: "Judge", act: "Act", inst: "Institution", cat: "Topic", tag: "About" };
-      const x = r.exact, yr = parseYears(raw), ent = yr ? "" : " <small>↵</small>";
-      const yrChip = !yr ? "" : `<span class="chip exact" data-t="year" data-v="${esc(raw)}" title="Enter applies it; combines with your topics">Year filter: ${esc(yrLabel(yr.from, yr.to))}${yr.rest ? ` + “${esc(trunc(yr.rest, 24))}”` : ""} <small>↵</small></span>`;
-      const exact = !x ? "" : x.type === "case"
-        ? `<span class="chip exact" data-t="case" data-v="${x.id}" title="${yr ? "Open this case" : "Enter opens it"}">${nn(x.decision_no)} ${esc(trunc(x.subject, 30))}${ent}</span>`
-        : `<span class="chip exact" data-t="ext" data-v="${x.decision_no}" title="${yr ? "Open this number" : "Enter opens it"}">${nn(x.decision_no)} ${x.cited ? `cited by ${NE(x.cited)} · not downloaded` : `not in the database${EXT.fetchButton ? " · fetch from NKP" : ""}`}${ent}</span>`;
-      const issue = r.issue ? `<span class="chip exact" data-t="issue" data-v="${r.issue.year}|${r.issue.issue || ""}">ने.का.प. ${NE(r.issue.year)}${r.issue.issue ? ", अङ्क " + NE(r.issue.issue) : ""} <small>${NE(r.issue.n)} case(s) ↵</small></span>` : "";
-      // cases by a party's name: the name that matched, then the case
-      const parties = (r.parties || []).map((p) => `<span class="chip party" data-t="case" data-v="${p.id}" title="${esc(p.party_line)} · ${esc(p.subject)}"><i>Party</i>${esc(trunc(p.party, 30))} ${nn(p.decision_no)} <small>${esc(trunc(p.subject, 18))}</small></span>`).join("") +
-        (r.parties_total > (r.parties || []).length ? `<span class="chip party" data-t="partyall" data-v="${esc(raw)}" title="Search: every case with a matching party first">all ${NE(r.parties_total)} cases with this party →</span>` : "");
-      const dev = r.dev && !x ? `<span class="chip exact" data-t="dev" data-v="${esc(r.dev)}" title="Your romanized words in Nepali: Enter searches this"><i>नेपाली</i>${esc(r.dev)} <small>↵</small></span>` : "";
-      $("suggest").innerHTML = yrChip + exact + issue + dev + parties + r.cases.map((c) => `<span class="chip" data-t="case" data-v="${c.id}">${nn(c.decision_no)} ${esc(trunc(c.subject, 26))}</span>`).join("") +
-        r.entities.map((e) => `<span class="chip" data-t="${e.type}" data-v="${esc(e.v)}"><i>${lab[e.type] || e.type}</i>${esc(trunc(e.v, 40))} <small>${e.n}</small>${e.r ? `<small class="rom">${esc(trunc(e.r, 40))}</small>` : ""}</span>`).join("");
-      for (const ch of $("suggest").children) ch.onclick = async () => {
-        if (ch.dataset.t === "partyall" || ch.dataset.t === "year" || ch.dataset.t === "dev") { $("q").value = ch.dataset.v; doSearch(); return; }
-        $("q").value = ""; $("suggest").innerHTML = "";
-        await FULL;
-        if (ch.dataset.t === "case") { focusCase(+ch.dataset.v); return; }
-        if (ch.dataset.t === "ext") { openNumber(+ch.dataset.v); return; }
-        if (ch.dataset.t === "issue") { const [y, i] = ch.dataset.v.split("|"); $("q").value = `nkp ${y}${i ? " anka " + i : ""}`; doSearch(); return; }
-        // topics stack: each pick adds a pill to the ones already there (judges, acts, offices also open their page)
-        if (FILTERS[ch.dataset.t]) { pushEntityPill(ch.dataset.t, ch.dataset.v); goTop(); }
-        if (!["cat", "tag"].includes(ch.dataset.t)) openEntity(ch.dataset.t, ch.dataset.v);
-      };
+      $("suggest").innerHTML = NKSuggest.chipsHTML(r, raw, { yr: parseYears(raw), fetchButton: EXT.fetchButton });
+      for (const ch of $("suggest").children) ch.onclick = () => pickChip(ch.dataset.t, ch.dataset.v);
     }, 160);
+  }
+  // a suggestion picked here, or on the welcome page (it arrives as /search?pick=<type>&v=<value>)
+  async function pickChip(t, v) {
+    if (t === "partyall" || t === "year" || t === "dev") { $("q").value = v; doSearch(); return; }
+    $("q").value = ""; $("suggest").innerHTML = "";
+    await FULL;
+    if (t === "case") { focusCase(+v); return; }
+    if (t === "ext") { openNumber(+v); return; }
+    if (t === "issue") { const [y, i] = v.split("|"); $("q").value = `nkp ${y}${i ? " anka " + i : ""}`; doSearch(); return; }
+    // topics stack: each pick adds a pill to the ones already there (judges, acts, offices also open their page)
+    if (FILTERS[t]) { pushEntityPill(t, v); goTop(); }
+    if (!["cat", "tag"].includes(t)) openEntity(t, v);
   }
 
   // ------------------------------------------------------------------ topic + precedent score
@@ -816,7 +836,11 @@
   // a "Ratio only" search counts as a filter too: only judgements whose own headnotes / ratio contain the word are
   // drawn and listed, not the precedents they cite (which may not mention it at all)
   const filterActive = () => !!(Object.values(FILTERS).some((f) => $(f.el).value) || $("f-prov").value.trim() || $("f-from").value || $("f-to").value ||
-    STACK.some((p) => p.exact));
+    STACK.some((p) => p.exact) || fewHits);
+  // a search with only a handful of results shows just those: the map is not padded with other judgements they cite
+  // (set by refresh())
+  const FEW_HITS = 15;
+  let fewHits = false;
   const topicActive = () => !!(searchIds || Object.values(FILTERS).some((f) => $(f.el).value) || $("f-prov").value || $("f-from").value || $("f-to").value);
   function topicLabel() {
     const parts = [];
@@ -906,6 +930,7 @@
     $("welcome").classList.toggle("hidden", chips.length > 0);
   }
 
+  const MATCH_BONUS = 12;   // = 3 citations inside the topic
   const BENCH_BONUS = { "full bench": 1, "special bench": 1.5, "extended full bench": 1.5 };
   /** Rank precedents for a set of cases: [{key, dn, c (case or null), ref, topic, all, citers, score}] */
   function rankPrecedents(topicCases) {
@@ -916,13 +941,21 @@
     };
     for (const c of topicCases) for (const k of c.cited) { const x = get(k.decision_no); x.topic++; x.citers.push(c.id); }
     for (const c of topicCases) if (c.decision_no) get(c.decision_no);   // the topic's own cases compete too
+    // a searched topic's own precedents come first: citations inside the topic count most, a case whose subject,
+    // case type or headnote itself names the searched words gets a boost, and fame across the whole database
+    // only breaks ties (it used to let a habeas corpus landmark lead a बहुविवाह search)
+    const terms = (searchTerms || []).map((t) => String(t).toLowerCase()).filter((t) => t.length > 1);
+    const about = (c) => [c.subject, c.key_principle, ...(c.categories || []), ...(c.principle_tags || [])].join(" ").toLowerCase();
     const out = [];
     for (const x of cand.values()) {
       x.all = citeAll.get(x.dn) || 0;
       const bench = x.c ? BENCH_BONUS[x.c.bench_en] || 0 : 0;
       const year = x.c ? x.c.nkp_year : x.ref.year;
       const rec = year ? Math.max(0, Math.min(1, (year - 2030) / 55)) * 0.5 : 0;
-      x.score = 3 * x.topic + x.all + bench + rec;
+      x.own = !!(terms.length && x.c && (() => { const a = about(x.c); return terms.some((t) => a.includes(t)); })());
+      // a judgement that itself contains the searched words outweighs one that is only cited by them
+      x.match = !!(searchIds && terms.length && x.c && searchIds.has(x.c.id));
+      x.score = 4 * x.topic + (x.own ? 6 : 0) + (x.match ? MATCH_BONUS : 0) + 2 * Math.log2(1 + x.all) + bench + rec;
       x.key = x.c ? x.c.id : "x:" + x.dn;
       out.push(x);
     }
@@ -949,6 +982,10 @@
     if (!cl) { renderKeyList(viewKeys.ranked, viewKeys.n); return; }
     renderKeyList(rankPrecedents(cl.members.filter((m) => m.c).map((m) => m.c)).filter((x) => x.topic > 0), 15, cl);
   }
+  // a writ's subject is just the writ's name ("उत्प्रेषण ।", "परमादेश"): such cases look alike in the compact list,
+  // so their party line is shown there too (as the page writes it)
+  const GENERIC_SUBJ = /उत्प्रेषण|परमादेश|प्रतिषेध|बन्दी\s*प्रत्यक्षीकरण|अधिकार\s*पृच्छा|निषेधाज्ञा|आज्ञा\s*आदेश|^\s*रिट\s*[।.]?\s*$/;
+  const genericSubject = (s) => GENERIC_SUBJ.test(s || "");
   function renderKeyList(ranked, n, cl) {
     keyCluster = cl || null;
     if (!cl) viewKeys = { ranked, n };
@@ -963,7 +1000,7 @@
         <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && benchNe(x.c) ? ` · ${esc(benchNe(x.c))}` : ""}</div>
         <div class="km"><i class="fam" style="background:${x.c ? catColour(x.c.categories[0] || "") : "transparent"}"></i>${keyMeta(x)}</div>
         <div class="kc"><span>cited in ${where}</span><span class="dots"></span><b>${NE(x.topic)}</b></div>
-        ${x.c && x.c.party_line ? `<div class="kparty">${esc(x.c.party_line)}</div>` : ""}
+        ${x.c && x.c.party_line ? `<div class="kparty${genericSubject(x.c.subject) ? " kgen" : ""}">${esc(x.c.party_line)}</div>` : ""}
         ${x.c ? (x.c.key_principle ? `<div class="kp" title="Click to expand">${esc(x.c.key_principle)}${x.c.kp_unmatched ? " (not matched word for word to the page)" : ""}</div>` : "") : `<div class="kr">not downloaded yet — click to ${EXT.fetchButton ? "fetch it" : "see who cites it"}</div>`}
       </li>`);
     if (ranked.length > n) items.push(`<li class="more" data-more="1" tabindex="0"><span>Show more precedents</span></li>`);
@@ -2443,7 +2480,7 @@
   // Fit the camera to what matters in the visible graph area (the canvas already excludes the sidebar and the
   // details half/panel): the focused node and its neighbourhood, or the topic's nodes. Never fights the user:
   // if they panned or zoomed since the view changed, automatic recentring is skipped.
-  let fitSince = 0, userMovedAt = 0;
+  let fitSince = 0, userMovedAt = 0, panelOpenedAt = 0;
   // any press on the graph (a node too) means the user is working there: stop the remaining automatic refits, which
   // would otherwise slide nodes out from under the pointer for a few seconds after a search pick
   for (const ev of ["wheel", "mousedown", "touchstart"]) el.addEventListener(ev, () => { userMovedAt = Date.now(); }, { passive: true });
@@ -3104,6 +3141,7 @@
     // with a filter on (a dropdown, the section or the years), only judgements that match it exactly are drawn:
     // precedents they cite that don't match, and ones not downloaded yet, are left out
     let ranked = rankPrecedents(vis);
+    fewHits = !!searchIds && vis.length <= FEW_HITS;
     if (filterActive()) { const vs = new Set(vis.map((c) => c.id)); ranked = ranked.filter((x) => x.c && vs.has(x.c.id)); }
     rankIndex = new Map(ranked.map((x) => [x.dn, x]));
     const n = $("topn").value === "all" ? 15 : +$("topn").value;
@@ -3152,6 +3190,7 @@
     else if (mode === "all" && clFocus) title = `Focus: cluster <b>${esc(trunc(clFocus.label, 50))}</b> — its ${NE(vis.length)} cases`;
     else if (mode === "all") title = allCapped ? `Showing the <b>${NE(ALL_CAP)} most-cited</b> of ${NE(allCapped)} ${topicActive() ? "matching " : ""}cases · narrow with search or filters to see the rest`
       : `Showing <b>all ${vis.length}</b> ${topicActive() ? "matching " : ""}cases`;
+    else if (fewHits) title = `Showing the <b>${NE(vis.length)} matching case(s)</b> for ${esc(trunc(topicLabel(), 50))}`;
     else title = `Showing the <b>top ${Math.min(n, ranked.length)} precedents</b> ${topicActive() ? `for ${esc(trunc(topicLabel(), 50))}` : "across all downloaded judgements"} · ${vis.length} case(s) in this topic`;
     $("viewtitle").innerHTML = title + (DRILL.length ? ` · <button class="linkbtn crumb" data-up="1" title="Back to the clusters this one came from">↑ up a level</button>` : "");
     $("viewtitle").title = $("viewtitle").textContent;   // the whole title on hover when it is cut to one line
@@ -3383,7 +3422,7 @@
     window.history.go(-steps);
   }
   // ---- the first visit from the welcome page: one small card on reading the map (instead of the full tour)
-  let hintShown = false;
+  let hintShown = false, tipThisVisit = false;
   function mapHint() {
     hintShown = true;
     if (localStorage.getItem("nkp-maphint")) return;
@@ -3395,8 +3434,9 @@
         <li><b>Click</b> a dot to read it. <b>Double-click</b> to see everything around it.</li>
         <li><b>← Back</b> (or Esc) steps back. The trail above always shows where you are; click any step to return.</li></ul>
         <div class="mh-f"><button class="btn small primary" id="maphint-ok">Got it</button><span class="hint">The ⋯ menu has a full guided tour.</span></div></div>`);
-      const close = () => { localStorage.setItem("nkp-maphint", "1"); localStorage.setItem(TOUR_KEY, "done"); const h = $("maphint"); if (h) h.remove();
-        if (topicActive() && mode !== "focus" && !G.picked.size) groupTip(); };
+      // one tip per visit: the Group by tip waits for the next visit
+      tipThisVisit = true;
+      const close = () => { localStorage.setItem("nkp-maphint", "1"); localStorage.setItem(TOUR_KEY, "done"); const h = $("maphint"); if (h) h.remove(); };
       $("maphint-ok").onclick = close;
       $("maphint").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } });
     }, 1400);
@@ -3409,10 +3449,11 @@
     const t = $("grouptip"); if (t) t.remove();
   }
   function groupTip() {
-    if (localStorage.getItem("nkp-grouptip") || $("grouptip") || $("maphint") || $("tour")) return;
+    if (tipThisVisit || localStorage.getItem("nkp-grouptip") || $("grouptip") || $("maphint") || $("tour")) return;
     clearTimeout(groupTip.t);
     groupTip.t = setTimeout(() => {
-      if (localStorage.getItem("nkp-grouptip") || $("grouptip") || $("maphint") || G.picked.size || mode === "focus") return;
+      if (tipThisVisit || localStorage.getItem("nkp-grouptip") || $("grouptip") || $("maphint") || G.picked.size || mode === "focus") return;
+      tipThisVisit = true;
       $("gravbox").insertAdjacentHTML("beforeend", `<div id="grouptip" class="grouptip" role="note">
         <b>Tip · सुझाव</b> <span><b>Group by</b> gathers these cases by judge, act, year and more, so patterns stand out.</span>
         <div class="gt-f"><button class="btn small primary" id="grouptip-try">Show me</button><button class="linkbtn" id="grouptip-no">No thanks</button></div></div>`);
@@ -3668,6 +3709,7 @@
     const back = panelStack.length > 1 ? `<button class="btn small pback" title="Back to the previous page (Esc)">← Back</button>` : "";
     const wasW = el.clientWidth, sn = selNode(), s0 = sn && sn.x != null ? Graph.graph2ScreenCoords(sn.x, sn.y) : null;
     $("detail").innerHTML = back + html;
+    if ($("panel").classList.contains("hidden")) panelOpenedAt = Date.now();
     $("panel").classList.remove("hidden");
     renderCrumbs();
     $("panel").scrollTop = 0;
@@ -3704,7 +3746,7 @@
     };
     for (const a of d.querySelectorAll(".ft-cite")) a.onclick = (ev) => { ev.preventDefault(); openExt(+a.dataset.cite); };
     for (const a of d.querySelectorAll(".ft-law")) a.onclick = () => {
-      if (a.dataset.law === "prov" && !a.dataset.v.includes(" — ")) return;   // a section we couldn't tie to an act
+      if (!a.dataset.v || (a.dataset.law === "prov" && !a.dataset.v.includes(" — "))) return;   // a section we couldn't tie to an act
       const curCase = selCase();
       if (curCase) openMentions(curCase, a.dataset.law, a.dataset.v); else openEntity(a.dataset.law, a.dataset.v);
     };
@@ -3731,6 +3773,7 @@
     wireClusters(d);
     for (const bar of d.querySelectorAll(".citebar")) drawCiteBar(bar);
     if (EXT.wirePanel) EXT.wirePanel(d);
+    if (LAWS.wirePanel) LAWS.wirePanel(d);
   }
   const tabs = (list) => `<div class="tabs">${list.map(([k, l], i) => `<button class="tab ${i ? "" : "on"}" data-tab="${k}">${l}</button>`).join("")}</div>`;
   const pane = (k, html, first) => `<div class="tabpane ${first ? "" : "hidden"}" data-pane="${k}">${html}</div>`;
@@ -3802,6 +3845,7 @@
       <div class="abouttags">${aboutTags({ ...c, about: c.about && c.about.length ? c.about : (lc && lc.about) || [] }).map((t) => aboutChip(t)).join("")}</div>
       <div class="meta"><b>${nkpRef(c)}</b> · ${NE(c.decision_date_bs || "")}</div>
       ${partiesBlock(c)}
+      ${matchBlock(c)}
       ${ratioBlock(c)}
       ${tabs([["sum", "Summary"], ["prec", `Precedents (${cites.length}↗ ${by.length}↙)`], ["judges", `Judges (${c.judges.length})`], ["laws", `Laws (${acts.size})`], ["inst", `Institutions (${c.institutions.length})`]])}
       ${pane("sum", summary, true)}
@@ -3853,6 +3897,56 @@
       <div class="pgrid">${col("petitioner")}<div class="vs">वि.</div>${col("respondent")}</div></div>`;
   }
   const unmatchedNote = `<div class="aswritten unc">couldn't be matched word for word to the nkp.gov.np page: check the original</div>`;
+  // ---- opened from a search: where the searched words appear in this judgement (the page's own text, marked),
+  // unless the ratio shown below already contains them; "Show in full judgement" opens the text at that place
+  function searchRx() {
+    const ts = searchTerms.filter((t) => t && t.length > 1).map((t) => anyDigits(t));
+    return ts.length ? new RegExp(ts.join("|"), "g") : null;
+  }
+  function matchBlock(c) {
+    const rx = searchRx();
+    if (!rx || !c.full_text) return "";
+    const prim = ((c.ratio || {}).primary || {}).text || "";
+    rx.lastIndex = 0;
+    if (prim && rx.test(prim)) return "";
+    const lines = c.full_text.split("\n");
+    let n = 0, first = -1;
+    lines.forEach((l, i) => { rx.lastIndex = 0; const m = l.match(rx); if (m) { n += m.length; if (first < 0) first = i; } });
+    if (first < 0) {
+      // a precedent shown because the searched cases cite it, though its own text never uses the words
+      const n2 = searchIds ? (citedBy.get(c.id) || []).filter((i) => searchIds.has(i)).length : 0;
+      return n2 ? `<div class="matchbox none"><div class="rlabel">Why it's here</div><div class="hint">This judgement doesn't use your search words. It's shown because ${NE(n2)} judgement${n2 === 1 ? "" : "s"} in your search cite${n2 === 1 ? "s" : ""} it.</div></div>` : "";
+    }
+    const l = lines[first];
+    rx.lastIndex = 0;
+    const at = l.search(rx), a = Math.max(0, at - 220), z = Math.min(l.length, at + 320);
+    const piece = (a > 0 ? "… " : "") + l.slice(a, z) + (z < l.length ? " …" : "");
+    return `<div class="matchbox"><div class="rlabel">Where your search appears · ${NE(n)} mention${n === 1 ? "" : "s"} in this judgement
+        <button class="btn small" data-hitgo="1" title="Open the full judgement at the first mention; use ↑ ↓ there for the others">Show in full judgement</button></div>
+      <div class="mtext">${highlightText(esc(piece))}</div></div>`;
+  }
+  // ↑ ↓ between the marked words in the open full judgement
+  function hitNav(panel, dir) {
+    const wrap = panel.querySelector(".fulltextwrap");
+    if (!wrap) return;
+    wrap.open = true;
+    const marks = [...wrap.querySelectorAll(".fulltext mark")];
+    if (!marks.length) return;
+    let k = +(wrap.dataset.hit ?? -1) + dir;
+    k = (k + marks.length) % marks.length;
+    wrap.dataset.hit = k;
+    marks.forEach((m, i) => m.classList.toggle("cur", i === k));
+    marks[k].scrollIntoView({ block: "center", behavior: "smooth" });
+    const lab = wrap.querySelector(".hitpos");
+    if (lab) lab.textContent = `${NE(k + 1)} / ${NE(marks.length)}`;
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-hitgo],[data-hitnav]");
+    if (!b) return;
+    const panel = b.closest("#detail") || document;
+    if (b.dataset.hitgo) { const w = panel.querySelector(".fulltextwrap"); if (w) delete w.dataset.hit; hitNav(panel, 1); }
+    else hitNav(panel, +b.dataset.hitnav);
+  });
   // ---- ratio decidendi: the primary principle, copyable with its citation; the rest on demand
   function ratioBlock(c) {
     const r = c.ratio || {};
@@ -3895,6 +3989,9 @@
           if (!citeFirst.has(sp.dn)) citeFirst.set(sp.dn, idc);
           const t = byDec.get(sp.dn);
           out += `<a id="${idc}" class="ft-cite" data-cite="${sp.dn}" title="${t ? esc("नि.नं. " + NE(sp.dn) + " — " + t.subject) : "Not downloaded yet — click to see it or fetch it"}">${txt}</a>`;
+        } else if (sp.unclear) {
+          // a section whose law isn't clear (or isn't one we recognise): marked, never linked to a guess
+          out += `<span class="ft-law sec unclear" title="${esc(NE(sp.name))}: which law this belongs to is not clear, so it is not linked">${txt}</span>`;
         } else {
           const idl = `ftl-${cid}-${sp.k}`;
           if (!lawFirst.has(sp.name)) lawFirst.set(sp.name, idl);
@@ -3927,7 +4024,9 @@
     if (jumps.heads.length) idx.push(jumps.heads.map((h) => `<a href="#${h.id}">Headnote ${NE(h.n)}</a>`).join(" · "));
     const block = (title, items) => items.length ? `<details class="jumpgroup"><summary>${title}</summary><div class="jumplist">${items.join("")}</div></details>` : "";
     return `<details class="fulltextwrap"><summary>Read full judgement · ${Math.round((c.full_text || "").length / 1000)}k characters</summary>
-      <div class="jumps">${idx.length ? `Jump to: ${idx.join(" · ")}` : ""}
+      <div class="jumps">${(() => { const rx = searchRx(); if (!rx) return ""; const n = ((c.full_text || "").match(rx) || []).length;
+          return n ? `<div class="hitnav">Your search: <span class="hitpos">${NE(n)} mention${n === 1 ? "" : "s"}</span><button class="btn small" data-hitnav="-1" title="Previous mention">↑</button><button class="btn small" data-hitnav="1" title="Next mention">↓</button></div>` : ""; })()}
+        ${idx.length ? `Jump to: ${idx.join(" · ")}` : ""}
         ${block(`Precedents cited (${NE(precIdx.length)})`, precIdx.map((x) => `<a href="#${x.idc}" class="jrow">${nn(x.dn)}<span>${x.t ? esc(trunc(x.t.subject, 34)) : "not downloaded"}</span><small>cited by ${NE(x.all)} case${x.all === 1 ? "" : "s"} in the database</small></a>`))}
         ${block(`Passages later cases quote (${NE(quotedJ.length)})`, quotedJ.map((x, k) => `<a href="#${x.id}" class="jrow"><span>Passage ${NE(k + 1)}</span><small>quoted by ${NE(x.n)} later case${x.n > 1 ? "s" : ""}</small></a>`))}
         ${block(`Laws (${NE(lawIdx.length)})`, lawIdx.map(([name, idl]) => `<a href="#${idl}" class="jrow ${name.includes(" — ") ? "sec" : "act"}"><span>${esc(NE(name))}</span></a>`))}
@@ -4007,7 +4106,10 @@
 
   $("close").onclick = () => {
     if (document.body.classList.contains("fs")) { showKeyInPanel(); return; }   // split view: back to the key list
-    $("panel").classList.add("hidden"); panelPage = null; clearTrail(); showClusterKeys(null); select(null); panelStack.length = 0; setTimeout(() => Graph.width(el.clientWidth), 0);
+    $("panel").classList.add("hidden"); panelPage = null; clearTrail(); showClusterKeys(null); select(null); panelStack.length = 0;
+    // the graph widens again: frame the view anew, unless the reader panned or zoomed while the panel was open
+    // (the click that opened it doesn't count)
+    setTimeout(() => { Graph.width(el.clientWidth); if (userMovedAt <= panelOpenedAt + 600) setTimeout(() => recentre(false, false, true), 60); }, 0);
   };
 
   // "where and how does this judgement cite this act / section?"
@@ -4069,16 +4171,18 @@
 
   // ------------------------------------------------------------------ add-ons
   // An optional script loaded before this one may set window.najirKoshExt = (core) => hooks.
-  if (window.najirKoshExt) {
-    EXT = window.najirKoshExt({
-      $, NE, esc, trunc, toast, nkpRef, nn, aboutLine, showPanel, select, saveHash, goTop, reloadCases, showSet,
-      openCase, drawCiteBar, markKeyList, panelStack, FILTERS,
-      // reloading the cases replaces these maps, so they are looked up through functions
-      caseById: (i) => byId.get(i), caseByDecision: (d) => byDec.get(d), extRef: (d) => extRef.get(d),
-      showAll: () => { mode = "all"; $("topn").value = "all"; },
-      clusters: () => ({ CL, DRILL, G, FIELD_LABEL, describe, pct, topicActive, topicLabel }),
-    }) || {};
-  }
+  // The official statute text (static/statutes.js, loaded only when the laws are downloaded) uses the same parts.
+  const CORE = {
+    $, NE, esc, trunc, toast, nkpRef, nn, aboutLine, showPanel, select, saveHash, goTop, reloadCases, showSet,
+    openCase, drawCiteBar, markKeyList, panelStack, FILTERS, openEntity,
+    actCounts: () => counts((c) => c.acts),
+    // reloading the cases replaces these maps, so they are looked up through functions
+    caseById: (i) => byId.get(i), caseByDecision: (d) => byDec.get(d), extRef: (d) => extRef.get(d),
+    showAll: () => { mode = "all"; $("topn").value = "all"; },
+    clusters: () => ({ CL, DRILL, G, FIELD_LABEL, describe, pct, topicActive, topicLabel }),
+  };
+  if (window.najirKoshExt) EXT = window.najirKoshExt(CORE) || {};
+  if (window.najirKoshStatutes) LAWS = window.najirKoshStatutes(CORE) || {};
 
   // ------------------------------------------------------------------ the address keeps your place
   // The part after # holds the search, filters, view and what the panel shows, so a refresh, a bookmark or a
@@ -4173,12 +4277,20 @@
     { el: "#q", title: "Search any way you like", text: "Type a topic, a section, a judge or a decision number (नि.नं.). Nepali, romanized Nepali and English all work: जबरजस्ती करणी, jabarjasti karani and rape find the same cases. Suggestions appear as you type." },
     { el: "#keybox", title: "The key precedents", text: "The decisions your topic relies on most, ranked by how often they are cited. Click one to read its parties, ratio decidendi, judges, laws and citations." },
     { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it." },
-    { el: "#keybox", title: "A case's details", text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement shows the whole text exactly as nkp.gov.np publishes it." },
+    // the details panel on the right: if no case is open yet, the guide opens the first key precedent to show it
+    { el: "#panel", title: "A case's details", before: () => {
+        if (!$("panel").classList.contains("hidden")) return;
+        const li = [...$("keylist").children].find((x) => x.dataset.key && !x.dataset.key.startsWith("x:"));
+        if (li) li.click();
+      }, text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement shows the whole text exactly as nkp.gov.np publishes it." },
     { el: "#gravbox", title: "Group by · समूह", text: "Searches start as one map. Group by gathers the cases by judge, act, section, institution, principle or year, so patterns stand out; tick one or more. Clear puts them back." },
     { el: "#morebtn", title: "Your place is kept", text: "The address bar holds your search and the case you have open, so a refresh, a bookmark or Back brings you to the same place. This ⋯ menu has the Manual, and plays this guide again." },
   ];
   if (EXT.tourStep) TOUR.splice(TOUR.length - 1, 0, EXT.tourStep);
   if (EXT.tourSteps) TOUR.splice(TOUR.length - 1, 0, ...EXT.tourSteps);
+  if (LAWS.tourSteps) TOUR.splice(TOUR.length - 1, 0, ...LAWS.tourSteps);
+  // the dictionary loads after this file; its step is dropped when the page has no dictionary (no data, or switched off)
+  TOUR.splice(TOUR.length - 1, 0, { el: "#dict-open", title: "Legal dictionary · कानूनी शब्दकोश", text: "Select any word in a judgement and press the शब्दकोश chip, or press D (or this श button), to look it up in the Law Commission's legal dictionary, shown exactly as printed." });
   const TOUR_KEY = "nkp-tour";
   let tourAt = -1;
   function tourKeys(e) {
@@ -4201,6 +4313,7 @@
     if (i >= TOUR.length) { endTour(); return; }
     tourAt = Math.max(0, i);
     const s = TOUR[tourAt], last = tourAt === TOUR.length - 1;
+    if (s.before) { try { s.before(); } catch (e) { /* the step still shows, centred */ } }
     const card = $("tour").querySelector(".tour-card");
     card.innerHTML = `<div class="tour-n">${tourAt + 1} of ${TOUR.length} · Welcome to NajirKosh</div>
       <h3 id="tour-title">${esc(s.title)}</h3><p>${esc(s.text)}</p>
@@ -4210,6 +4323,7 @@
     const b = card.querySelector(".tour-back"); if (b) b.onclick = () => tourStep(tourAt - 1);
     const k = card.querySelector(".tour-skip"); if (k && !last) k.onclick = endTour; else if (k) k.remove();
     tourPlace();
+    if (s.before) { const at = tourAt; for (const ms of [300, 900]) setTimeout(() => { if (tourAt === at) tourPlace(); }, ms); }   // the panel slides in
     card.querySelector(".tour-next").focus({ preventScroll: true });
   }
   function tourPlace() {
@@ -4226,7 +4340,7 @@
     const W = window.innerWidth, H = window.innerHeight, cw = Math.min(360, W - 32), ch = card.offsetHeight || 200;
     card.style.width = cw + "px";
     if (!r || !r.width) { spot.style.display = "none"; card.style.left = (W - cw) / 2 + "px"; card.style.top = (H - ch) / 2 + "px"; return; }
-    const pad = 6, big = r.width > W * 0.4;   // the graph: spotlight its middle, not the whole screen
+    const pad = 6, big = r.width > W * 0.4 && t.id !== "panel";   // the graph: spotlight its middle, not the whole screen
     const box = big ? { left: r.left + 24, top: r.top + 70, width: r.width - 48, height: r.height - 140 } : { left: r.left - pad, top: r.top - pad, width: r.width + 2 * pad, height: r.height + 2 * pad };
     Object.assign(spot.style, { display: "block", left: box.left + "px", top: box.top + "px", width: box.width + "px", height: box.height + "px" });
     let x, y;

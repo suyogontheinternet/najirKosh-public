@@ -289,7 +289,7 @@ def ensure(helpers, full=False):
 def finish_in_background(helpers):
     """Build the ratio analysis and the complete index, then write them to the disk cache."""
     def work():
-        from . import ratio, searchindex, roman, tags
+        from . import ratio, searchindex, roman, tags, people
         english_map()               # warm the word lists so the first search does not wait for them
         st = ensure(helpers)
         # the name maps every opened judgement needs (from their disk cache; ~25 s only after the database changed)
@@ -302,6 +302,7 @@ def finish_in_background(helpers):
             roman.build_index(_state.get("key"), cases_list(helpers))
             party_index(helpers)        # ~5 s; otherwise the first keystroke would wait for it
             searchindex.build_blobs()   # compact search texts for ranking (~1 min, once per database version)
+            people.build(helpers)       # people named in the texts (from disk; ~1.5 min once per database version)
             ratio.all_ratios()          # warm (loads from its own disk cache when present)
             return
         ratio.all_ratios()
@@ -321,6 +322,7 @@ def finish_in_background(helpers):
         roman.build_index(key, cases)
         party_index(helpers)
         searchindex.build_blobs()
+        people.build(helpers)
     threading.Thread(target=work, daemon=True).start()
 
 
@@ -393,7 +395,30 @@ def english_terms(q):
     if ql in en:
         return en[ql]
     hits = [v for k, vs in en.items() if len(ql) >= 4 and k.startswith(ql) for v in vs]
+    if not hits and " " not in ql and len(ql) >= 5:
+        # another form of a known word: polygamous -> polygamy, tenants -> tenant, forged -> forgery, evicted -> eviction
+        for form in english_forms(ql):
+            if form in en:
+                hits = list(en[form])
+                break
     return list(dict.fromkeys(hits))[:6]
+
+
+_EN_ENDINGS = [("ous", ["y", ""]), ("ies", ["y"]), ("ied", ["y"]), ("ing", ["", "e", "ion"]), ("ed", ["", "e", "ion", "y", "ery"]),
+               ("es", ["", "e"]), ("s", [""]), ("al", ["", "e"]), ("ly", [""]), ("er", ["", "e", "ery"]),
+               ("ion", ["", "e"]), ("ive", ["", "e", "ion"]), ("ity", ["", "e"]), ("ment", [""])]
+
+
+def english_forms(w):
+    """Candidate base forms of an English word, most likely first (no dictionary: only tried against our list)."""
+    out = []
+    for end, subs in _EN_ENDINGS:
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            stem = w[: -len(end)]
+            out += [stem + s for s in subs]
+            if len(stem) > 3 and stem[-1] == stem[-2]:     # admitted -> admit
+                out.append(stem[:-1])
+    return [f for f in dict.fromkeys(out) if f != w]
 
 
 _party_cache = {"key": None, "items": None}

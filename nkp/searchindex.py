@@ -92,6 +92,10 @@ def build():
             _save_cached(key, tokens, post)
     finally:
         _state["building"] = False
+    if ready():
+        # the spelling-tolerant search's folded word list (~2 s), made now instead of on the first search
+        from . import spelling
+        threading.Thread(target=spelling._folded, daemon=True).start()
 
 
 def ready():
@@ -153,8 +157,22 @@ def search(groups, con):
     return result or set()
 
 
+_verified = {}     # (database version, phrase) -> (case ids checked, those containing the phrase)
+
+
 def verify(con, ids, phrase):
-    return {cid for cid, blob in blobs(con, ids) if phrase in blob}
+    """The candidates that really contain the phrase. Remembered per phrase: a search checks the same phrase
+    twice (is it a phrase? which cases?), and "दफा ३" has ~9,000 candidates to read (~3 s each time)."""
+    ids = set(ids)
+    k = (_key(), phrase)
+    got = _verified.get(k)
+    if got and ids <= got[0]:
+        return got[1] & ids
+    res = {cid for cid, blob in blobs(con, ids) if phrase in blob}
+    if len(_verified) > 200:
+        _verified.clear()
+    _verified[k] = (ids, res)
+    return res
 
 
 # ---------------------------------------------------------------- compact copy of the search text

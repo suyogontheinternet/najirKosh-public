@@ -483,7 +483,7 @@ def extract_provisions(text, finder, decided=None, notes=None):
     """(provisions, acts). Laws are read by nkp/lawfind.py (with or without the year written; `decided` = the
     decision year, BS, picks the version when no year is written, and those picks go into `notes`).
     The older year-only finder is the fallback for names not on the known list."""
-    from . import lawfind
+    from . import lawfind, seclink
     sc = lawfind.load().scan(text, decided)
     provs, acts = [], []
     last_act = None
@@ -502,6 +502,8 @@ def extract_provisions(text, finder, decided=None, notes=None):
             act = last_act
         else:
             act = act_at(m.start(), kind)
+        if act and not seclink.fits(act, kind):     # a constitution has no दफा, an ऐन no नियम: don't guess
+            act = None
         if act:
             last_act = act
             found.append((m.start(), act, kind, num))

@@ -64,6 +64,8 @@ def translit(s):
 
 
 _PH = [
+    # a schwa after w is often written o in Nepali names: Bishweshwor, Ishwor, Bishwo (विश्वेश्वर, ईश्वर, विश्व)
+    (r"wor(?=[^aeiou ])", "war"), (r"wor$", "war"), (r"wor(?= )", "war"), (r"wo(?=$| )", "wa"),
     (r"ksh", "ks"), (r"chh", "c"), (r"ch", "c"), (r"sh", "s"), (r"ph", "f"), (r"([kgjtdbr])h", r"\1"),
     (r"w", "b"), (r"v", "b"), (r"z", "j"), (r"q", "k"), (r"x", "ks"), (r"ee", "i"), (r"ii", "i"), (r"oo", "u"),
     (r"uu", "u"), (r"ou", "au"), (r"m(?=[bcdfghjklnpqrstvz])", "n"),
@@ -110,22 +112,37 @@ def sim(a, b):
 # ---------------------------------------------------------------- decision numbers and NKP references
 _NUM_PREFIX = re.compile(r"^\s*(?:#|नि\s*\.?\s*नं\s*\.?|नि\s*\.?\s*न\s*\.|निर्णय\s*(?:नं|नम्बर)\s*\.?|"
                          r"n\s*i\s*\.?\s*n\s*(?:o|um|am)?\s*\.?|ni\s*\.?\s*no\s*\.?|dec(?:ision)?\s*(?:no|number)?\s*\.?|no\s*\.)\s*(?=\d)", re.I)
-_REF = re.compile(r"(?:ने\s*\.?\s*का\s*\.?\s*प\s*\.?|nkp|n\.k\.p\.?|\bne\s*\.?\s*ka\s*\.?\s*pa(?![a-z])\s*\.?)\s*,?\s*(\d{4})\s*,?\s*(?:(?:अङ्क|अंक|anka?|ank|issue|no\.?)\s*(\d{1,2}))?", re.I)
-_DN_IN = re.compile(r"(?:नि\s*\.?\s*नं\s*\.?|ni\s*\.?\s*no\s*\.?|#|decision\s*no\.?)\s*(\d{2,6})", re.I)
+# the ने.का.प. reference: "ने.का.प. २०६३, अङ्क ५", "NKP 2063 Vol 5", "N.K.P. 2063/5", "ne.ka.pa. 2063 anka 5"
+_REF_PRE = r"(?:ने\s*\.?\s*का\s*\.?\s*प\s*\.?|(?<![a-z])n\s*\.?\s*k\s*\.?\s*p(?![a-z])\s*\.?|(?<![a-z])ne\s*\.?\s*ka\s*\.?\s*pa(?![a-z])\s*\.?)"
+_ISSUE_KW = r"(?:अङ्क|अंक|(?<![a-z])(?:anka?|ank|issue|no|vol(?:ume)?|v)(?![a-z])\s*\.?)"
+_REF = re.compile(_REF_PRE + r"\s*,?\s*((?:19|20)\d\d)(?!\d)(?:\s*(?:,|/|-)?\s*(?:" + _ISSUE_KW + r"\s*:?\s*)?(\d{1,2})(?!\d))?", re.I)
+# a year and an issue without the ने.का.प. in front: "2063 ank 5", "२०६३ अंक ५"
+_YEAR_ISSUE = re.compile(r"(?<!\d)((?:19|20)\d\d)\s*,?\s*(?:अङ्क|अंक|(?<![a-z])(?:anka?|ank|issue)(?![a-z])\s*\.?)\s*(\d{1,2})(?!\d)", re.I)
+# the decision number anywhere in the query: नि.नं. ७६९४, निर्णय नं. 7694, nirnaya 7694, ni.n. 7694, D.N. 7694, #7694
+_DN_IN = re.compile(r"(?:नि\s*\.?\s*नं\s*\.?|नि\s*\.\s*न\s*\.|निर्णय\s*(?:नं|नम्बर)?\s*\.?|"
+                    r"(?<![a-z])(?:nirn?aya?(?:\s*(?:no|number|n)\.?)?|ni\s*\.?\s*n(?:o|um|am)?\s*\.?|d\s*\.?\s*n(?:o)?\s*\.?|"
+                    r"dec(?:ision)?\s*(?:no|number)?\s*\.?)|#)\s*[:.]?\s*(\d{2,6})(?!\d)", re.I)
+# after a ने.का.प. reference a lone "D 7694" or a trailing number also means the decision number
+_DN_AFTER_REF = re.compile(r"^\s*[,;.]?\s*(?:(?<![a-z])d(?![a-z])\s*\.?\s*)?(\d{3,6})\s*\.?\s*$", re.I)
 
 
 def parse_number(q):
-    """{"dn": 10007} / {"year": 2075, "issue": 5, "dn": 10007?} / {"prefix": "100"} / None"""
+    """{"dn": 10007} / {"year": 2075, "issue": 5, "dn": 10007?} / {"prefix": "100"} / None.
+    A decision number written anywhere wins: "N.K.P. 2063, Vol 5, D.N. 7694" opens नि.नं. ७६९४ itself."""
     s = (q or "").translate(DIGITS).replace("।", ".").strip()
-    m = _REF.search(s)
+    m = _REF.search(s) or _YEAR_ISSUE.search(s)
+    d = _DN_IN.search(s)
     if m:
         out = {"year": int(m.group(1))}
-        if m.group(2):
+        if m.group(2) and 1 <= int(m.group(2)) <= 12:      # an issue (अङ्क) is 1-12; "Vol 48" is the भाग
             out["issue"] = int(m.group(2))
-        d = _DN_IN.search(s[m.end():]) or _DN_IN.search(s)
+        if not d:
+            d = _DN_AFTER_REF.match(s[m.end():])
         if d:
             out["dn"] = int(d.group(1))
         return out
+    if d and not re.sub(r"[\s.,:;#]", "", s[:d.start()] + s[d.end():]):
+        return {"dn": int(d.group(1)), "prefix": d.group(1)}
     t = _NUM_PREFIX.sub("", s).strip(" .,")
     if re.fullmatch(r"\d{2,6}", t):
         return {"dn": int(t), "prefix": t}

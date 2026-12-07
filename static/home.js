@@ -26,6 +26,7 @@
       free: "Free", student: "Student", pro: "Pro", month: "/ month", start: "Start free", choose: "Choose",
       f_free: ["Search and the map", "Full texts as published", "Save 20 cases"], f_student: ["Unlimited saved cases", "Export to Word and Excel", "Needs a student ID"],
       f_pro: ["Everything in Student", "Cluster tables as spreadsheets", "New Pro tools first"],
+      soon: "Coming soon", f_laws: "Statute text and legal dictionary", vat_soon: "Student and Pro are coming soon. Searching is always free.",
     },
     ne: {
       nav_search: "खोज", nav_pricing: "मूल्य", nav_signin: "साइन इन", eyebrow: "नेपाल कानून पत्रिका · सर्वोच्च अदालत, नेपाल",
@@ -44,6 +45,7 @@
       free: "निःशुल्क", student: "विद्यार्थी", pro: "प्रो", month: "/ महिना", start: "निःशुल्क सुरु गर्नुहोस्", choose: "छान्नुहोस्",
       f_free: ["खोज र नक्सा", "प्रकाशित पूर्ण पाठ", "२० मुद्दा सुरक्षित"], f_student: ["असीमित सुरक्षित मुद्दा", "Word र Excel मा निर्यात", "विद्यार्थी परिचयपत्र चाहिन्छ"],
       f_pro: ["विद्यार्थी योजनाका सबै", "क्लस्टर तालिका स्प्रेडसिटमा", "नयाँ प्रो सुविधा पहिले"],
+      soon: "छिट्टै आउँदै", f_laws: "ऐनको आधिकारिक पाठ र कानूनी शब्दकोश", vat_soon: "विद्यार्थी र प्रो योजना छिट्टै आउँदैछन्। खोज सधैं निःशुल्क।",
     },
   };
   let lang = localStorage.getItem("najirkosh-lang") === "en" ? "en" : "ne";   // Nepali unless English was picked
@@ -74,9 +76,31 @@
   $("hsearch").addEventListener("submit", (e) => {
     e.preventDefault();
     const q = $("hq").value.trim();
-    if (!q) { $("hq").focus(); return; }
-    go(searchURL(q));
+    go(q ? searchURL(q) : "/search?from=home");        // an empty box simply opens the search page
   });
+
+  // ------------------------------------------------------------------ suggestions while typing
+  // The same chips as the search page (static/suggest.js builds both). A picked chip opens the search page and does
+  // there exactly what the same chip does when clicked on it; Enter sends the typed words, as on the search page.
+  let sugTimer = null, sugSeq = 0;
+  $("hq").addEventListener("input", () => {
+    clearTimeout(sugTimer);
+    const raw = $("hq").value.trim(), q = NKSuggest.suggestQuery(raw);
+    if (!q) { sugSeq++; $("hsuggest").innerHTML = ""; return; }
+    sugTimer = setTimeout(async () => {
+      const seq = ++sugSeq;
+      const r = await fetch("/api/suggest?q=" + encodeURIComponent(q)).then((x) => x.json()).catch(() => null);
+      if (!r || seq !== sugSeq) return;     // a newer keystroke already asked
+      const bounds = DATA && DATA.years && DATA.years[0] ? { min: DATA.years[0], max: DATA.years[1] } : null;
+      $("hsuggest").innerHTML = NKSuggest.chipsHTML(r, raw, { yr: NKSuggest.parseYears(raw, bounds) });
+      for (const ch of $("hsuggest").children) { ch.tabIndex = 0; ch.setAttribute("role", "link"); }
+    }, 160);
+  });
+  const pickURL = (t, v) => (["partyall", "year", "dev"].includes(t) ? searchURL(v)
+    : "/search?pick=" + encodeURIComponent(t) + "&v=" + encodeURIComponent(v) + "&from=home");
+  function pick(ch) { go(pickURL(ch.dataset.t, ch.dataset.v)); }
+  $("hsuggest").addEventListener("click", (e) => { const ch = e.target.closest(".chip"); if (ch) pick(ch); });
+  $("hsuggest").addEventListener("keydown", (e) => { const ch = e.target.closest(".chip"); if (ch && e.key === "Enter") { e.preventDefault(); pick(ch); } });
   document.addEventListener("click", (e) => {
     const a = e.target.closest("a[data-go]");
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
@@ -142,9 +166,16 @@
       const plan = (k, price, feats, cta, href, feat) => `<div class="plan${feat ? " feat" : ""}"><h3>${esc(t(k))}</h3>
         <div class="price">Rs ${fmt(price)} ${price ? `<small>${esc(t("month"))}</small>` : ""}</div>
         <ul>${feats.map((f) => `<li>${esc(f)}</li>`).join("")}</ul><a class="btn${feat ? " primary" : ""}" href="${href}">${esc(cta)}</a></div>`;
-      $("plancards").innerHTML = plan("free", 0, t("f_free"), t("start"), site.signed_in ? "/search" : "/signup") +
-        plan("student", (p.student || {})["1m"] || 0, t("f_student"), t("choose"), "/pricing") +
-        plan("pro", (p.pro || {})["1m"] || 0, t("f_pro"), t("choose"), "/pricing", true);
+      // paid plans not on sale yet (Admin > Settings > Paid plans): shown without a price or a button
+      const soon = (k, feats) => `<div class="plan soon-plan"><h3>${esc(t(k))}</h3><div class="price"><span class="soon">${esc(t("soon"))}</span></div>
+        <ul>${feats.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>`;
+      const freeFeats = site.legal_texts ? [...t("f_free").slice(0, 2), t("f_laws"), ...t("f_free").slice(2)] : t("f_free");
+      $("plancards").innerHTML = plan("free", 0, freeFeats, t("start"), site.signed_in ? "/search" : "/signup", !site.sales) +
+        (site.sales ? plan("student", (p.student || {})["1m"] || 0, t("f_student"), t("choose"), "/pricing") +
+          plan("pro", (p.pro || {})["1m"] || 0, t("f_pro"), t("choose"), "/pricing", true)
+          : soon("student", t("f_student")) + soon("pro", t("f_pro")));
+      const vat = document.querySelector('#plans [data-t="vat"]');
+      if (vat) vat.textContent = t(site.sales ? "vat" : "vat_soon");
     }
   }
   const load = (tries = 30) => fetch("/api/home").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })

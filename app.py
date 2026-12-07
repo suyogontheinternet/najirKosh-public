@@ -64,6 +64,9 @@ def _load_hosted():
 
 HOSTED = _load_hosted()
 
+# the law texts (official statute text, the legal dictionary): free since 2026-12-06, shown when their data is here
+from nkp import laws  # noqa: E402
+
 JSON_FIELDS = ["case_numbers", "judges", "parties", "categories", "principles", "principle_tags", "acts",
                "provisions", "cited", "institutions"]
 
@@ -444,7 +447,7 @@ def _page(name, extra=None):
         except OSError:
             return m.group(0)
         return f"{m.group(1)}?v={v}"
-    html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css))(\?v=[^"]*)?', stamp, html)
+    html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css|suggest\.js))(\?v=[^"]*)?', stamp, html)
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -464,10 +467,11 @@ def home():
 @app.route("/search")
 def index():
     """The map: search, the graph of precedents and the reading panel."""
-    extra = None
-    if PRO:
-        opts = HOSTED.pro_options() if HOSTED else {}
-        extra = lambda html: PRO.add_to_page(html, **opts)   # noqa: E731
+    law_opts = HOSTED.law_options() if HOSTED else {}
+
+    def extra(html):
+        html = laws.add_to_page(html, **law_opts)
+        return PRO.add_to_page(html) if PRO else html
     return _page("index.html", extra)
 
 
@@ -522,6 +526,13 @@ def suggest_api():
     from nkp import payload
     q = strip_titles(norm(request.args.get("q", "")).strip())
     out = payload.suggest(helpers(), q) if len(q) >= 2 else {"entities": [], "cases": []}
+    # a person named in the judgements whose name this is (or begins): "bishweshwor pra" -> विश्वेश्वरप्रसाद कोइराला
+    if len(q) >= 4 and not roman.parse_number(q):
+        from nkp import people
+        out["people"] = [{"v": it["v"], "n": it["n"]} for it in people.prefix(q)]
+        if not out["people"] and roman.has_latin(q) and len(q.split()) >= 2:
+            # a whole name typed that the list doesn't have ("sher bahadur deuba"): what the search will look for
+            out["people"] = [{"v": v, "n": None} for v in name_phrases(q)[:1]]
     if len(q) >= 3 and roman.has_latin(q) and not roman.parse_number(q):
         # romanized Nepali: the Devanagari it will be searched as ("jagga" -> जग्गा), offered first
         notes = []
@@ -640,14 +651,30 @@ def dev_word(p):
     cands = list(dict.fromkeys(c for c in cands if c))
     if not cands:
         return None, [], []
-    best, bk = cands[0], roman.key(cands[0])
+    best = cands[0]
+    if roman.key(best) != roman.phon(p):
+        # no word in the titles and names sounds exactly like it: the commonest word in the judgements' text that
+        # does ("bishweshwor" -> विश्वेश्वर, not विश्वेश्वरलाल)
+        from nkp import people
+        same = (people._state.get("tokens") or {}).get(people.jkey(p)) or []
+        if same and " " not in roman.phon(p):
+            w = norm(same[0][1]).lower()
+            return w, [], [c for c in cands if c != w][:3]
+        # the nearest word is the query plus a case ending ("boksi" -> बोक्सीको): search the word itself, which
+        # also finds every ending (search is by substring)
+        stem = re.sub(r"(?:को|का|की|ले|मा|लाई|बाट|सँग|हरू|हरु)$", "", best)
+        if stem != best and len(stem) >= 3 and roman.key(stem) == roman.phon(p):
+            best = stem
+    bk = roman.key(best)
     variants = [c for c in cands[1:] if roman.key(c) == bk and abs(len(c) - len(best)) <= 1 and best not in c]
     return best, variants, [c for c in cands[1:] if c not in variants and best not in c]
 
 
-def terms(q, drop=(), notes=None):
+def terms(q, drop=(), notes=None, spell=None):
     """Search groups (AND of ORs). notes, if given, gets {"from","to","others"} for every romanized word or
-    phrase that was turned into Devanagari, so the page can say what was searched instead."""
+    phrase that was turned into Devanagari, so the page can say what was searched instead. spell, if given (a
+    dict), turns on the other spellings of each Devanagari word (रजिष्ट्रेशन -> रजिस्ट्रेसन) and gets
+    {spelling: judgements it adds}."""
     q = strip_titles(q)
     try:
         parts = shlex.split(q)
@@ -692,7 +719,25 @@ def terms(q, drop=(), notes=None):
             out = [[ql] + [a for a in (norm(x).lower() for x in ne) if a not in drop]]
     if notes is not None:
         notes.extend(conv)
+    if spell is not None:
+        out = [add_spellings(alts, drop, spell) for alts in out]
     return out
+
+
+def add_spellings(alts, drop, spell):
+    """alts plus the other spellings of each Devanagari word or phrase in it that the judgements really use."""
+    from nkp import spelling
+    more = []
+    for a in alts:
+        if not spelling.is_deva(a) or a.isdigit():
+            continue
+        found = spelling.phrase_variants(a, db.connect()) if " " in a.strip() else spelling.variants(a)
+        for v, n in found:
+            v = norm(v).lower()
+            if v not in drop and v not in alts and v not in more:
+                more.append(v)
+                spell[v] = max(spell.get(v, 0), n)
+    return alts + more
 
 
 def converted(q, notes):
@@ -724,8 +769,13 @@ def search():
     if not q:
         return jsonify({"ids": None})
     drop = {norm(x).lower() for x in request.args.get("drop", "").split("|") if x.strip()}
-    resp = search_core(q, drop)
+    names = name_phrases(q) if request.args.get("scope") != "principles" else []
+    spell = {}
+    resp = search_core(q, drop, [n for n in names if n not in drop], spell)
     data = resp.get_json()
+    if spell and data.get("terms"):
+        used = {a for alts in data["terms"] for a in alts}
+        data["spellings"] = {v: n for v, n in spell.items() if v in used}
     if data.get("terms") is not None and "number" not in data:
         data["unmatched"] = unmatched(terms(q)) if roman.has_latin(q) else []   # (words you removed don't count)
         data["dropped"] = sorted(drop)
@@ -747,7 +797,25 @@ def search():
                 data["ids"] = pids + [i for i in (data.get("ids") or []) if i not in have]
                 data["party_ids"] = pids
                 data["unmatched"] = []
+        if len(data.get("ids") or []) <= 2 and not names and not data.get("judges") and not data.get("party_ids"):
+            dym = did_you_mean(q, drop)
+            if dym and dym["n"] > len(data.get("ids") or []):
+                data["didyoumean"] = dym
     return jsonify(data)
+
+
+def did_you_mean(q, drop):
+    """A Devanagari word that finds almost nothing, one letter away from a common word of the judgements:
+    {"q": the search with that word, "word", "n": judgements with it}. Only offered, never searched by itself."""
+    from nkp import spelling
+    words = strip_titles(q).replace('"', " ").split()
+    for i, w in enumerate(words):
+        if norm(w).lower() in drop or not spelling.is_deva(w):
+            continue
+        nr = spelling.nearest(norm(w).lower())
+        if nr:
+            return {"q": " ".join(words[:i] + [nr[0]] + words[i + 1:]), "word": nr[0], "from": w, "n": nr[1]}
+    return None
 
 
 _ratio_blobs = {"src": None, "blobs": {}}
@@ -769,11 +837,55 @@ def ratio_blobs():
     return _ratio_blobs["blobs"]
 
 
-def search_core(q, drop):
+def name_phrases(q):
+    """A romanized name of two or more words ("Prakash Mani Sharma", "babbar prasad singh") is searched as the
+    Devanagari name it spells: the words of a judge's or party's name that match it, as written in the
+    judgements (प्रकाशमणि शर्मा, बब्बरप्रसाद सिंह). Word by word it came out wrong (मनी, भार) and loose.
+    Only when few spellings match (at most 6); "ram bahadur" (dozens of names) stays a phrase."""
+    words = strip_titles(q).split()
+    if not roman.has_latin(q) or roman.parse_number(q) or q.lower().strip() in payload.english_map():
+        return []
+    # people named in the judgements' text (politicians, officials, advocates): "bishweshwor prasad koirala",
+    # "bishweshworprasad koirala" -> विश्वेश्वरप्रसाद कोइराला
+    from nkp import people
+    pn = [norm(it["v"]).lower() for it in people.exact(q)] if len(words) >= 2 or len(people.jkey(q)) >= 10 else []
+    if len(words) < 2:
+        return pn[:6]
+    qn = payload._pk(roman.phon(" ".join(words))).replace(" ", "")
+    if len(qn) < 6:
+        return []
+    found = [(it["v"], len(it["ids"])) for it in payload.judge_matches(helpers(), q)]
+    found += [(it["v"], len(it.get("ids") or ())) for it in payload.party_matches(helpers(), q, whole_words=True)]
+    runs, weight = [], {}
+    for v, nc in found:
+        ws = re.findall(r"[ऀ-ॿ]+", v)
+        ks = [payload._pk(roman.key(w)).replace(" ", "") for w in ws]
+        for a in range(len(ws)):
+            run = ""
+            for b in range(a, len(ws)):
+                run += ks[b]
+                if run == qn:
+                    r = norm(" ".join(ws[a:b + 1])).lower()
+                    runs.append(r)
+                    weight[r] = weight.get(r, 0) + nc
+                if len(run) >= len(qn):
+                    break
+    runs = sorted(dict.fromkeys(runs), key=lambda r: -weight[r])     # the commonest spelling first
+    if not (0 < len(runs) <= 6):
+        runs = []
+    runs += [p for p in pn if p not in runs]
+    if not runs:
+        # a name that is neither a judge, a party nor in the people list: word by word from the judgements' words,
+        # ending in a surname, kept only where that phrase is really written ("sher bahadur deuba" -> शेरबहादुर देउवा)
+        runs = [norm(p).lower() for p in people.guess(strip_titles(q), db.connect())]
+    return runs[:6]
+
+
+def search_core(q, drop, names=(), spell=None):
     notes = []
     if request.args.get("scope") == "principles":
         # only the headnotes / ratio of each judgement: a case counts only when that text itself contains the word
-        ts = terms(q, drop, notes)
+        ts = terms(q, drop, notes, spell)
         res = []
         for cid, blob in ratio_blobs().items():
             if all(any(a in blob for a in alts) for alts in ts):
@@ -794,8 +906,13 @@ def search_core(q, drop):
                 args.append(num["issue"])
             rows = con.execute(sql + " ORDER BY pub_order DESC", args).fetchall()
         return jsonify({"ids": [r["id"] for r in rows], "results": [], "terms": [], "number": num})
-    ts = terms(q, drop, notes)
+    ts = terms(q, drop, notes, None if names else spell)
     conv = converted(q, notes)
+    if names:
+        ts = [list(names)]
+        # every spelling is searched: the others show as "also searched" chips, not as "or did you mean"
+        conv = {"from": q, "to": names[0], "words": [{"from": q.lower(), "to": names[0], "others": []}],
+                "whole": True, "name": True}
     # a romanized phrase is looked for as the Devanagari phrase it was turned into ("jagga bikri" -> जग्गा बिक्री)
     phrase = conv["to"] if conv and conv["whole"] else norm(q).lower()
     from nkp import searchindex
@@ -805,6 +922,8 @@ def search_core(q, drop):
             cand, _ = searchindex.candidates(phrase)
             if cand and searchindex.verify(con, cand, phrase):
                 ts = [[phrase]]
+                if spell is not None and not names:
+                    ts = [add_spellings(ts[0], drop, spell)]
         ids = list(searchindex.search(ts, con))
         order = {r[0]: r[1] for r in con.execute("SELECT id, pub_order FROM cases")}
         ids.sort(key=lambda i: -(order.get(i) or 0))
@@ -876,6 +995,7 @@ def _open_browser_when_ready(port):
     webbrowser.open(base)
 
 
+laws.register(app)
 if PRO:
     PRO.register(app, helpers=helpers, row_to_case=row_to_case)
 if HOSTED:
@@ -907,6 +1027,7 @@ if __name__ == "__main__":
     from nkp import payload
     # ratio analysis + full index, cached on disk for next time; starts a moment later so the first page is served first
     threading.Timer(1.5, payload.finish_in_background, args=(helpers(),)).start()
+    laws.start()
     if PRO:
         PRO.start()
     if HOSTED:

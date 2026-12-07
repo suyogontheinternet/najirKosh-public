@@ -40,6 +40,7 @@ document.documentElement.lang = localStorage.getItem("najirkosh-lang") === "en" 
       <input type="hidden" name="from" value="home">
       <button type="submit"><span class="lbl" data-t="go">Search</span> <span class="arr" aria-hidden="true">→</span></button>
     </form>
+    <div class="hsuggest" id="hsuggest" aria-live="polite"></div>
     <p class="hint-line rise d3" data-t="hint">Nepali, romanized Nepali, English, or a decision number (नि.नं.).</p>
 
     <div class="try rise d4" id="try" aria-label="Example searches">
@@ -81,6 +82,7 @@ document.documentElement.lang = localStorage.getItem("najirkosh-lang") === "en" 
 </main>
 
 <!--site-foot-->
+<script defer src="/static/suggest.js"></script>
 <script defer src="/static/home.js"></script>
 </body>
 </html>
