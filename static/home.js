@@ -1,4 +1,4 @@
-/* NajirKosh — the welcome page: suggestions, the "worth exploring" cards, English/नेपाली, and the hand-off to the
+/* NajirKosh — the welcome page: suggestions, English/नेपाली, and the hand-off to the
    map (the search box glides into the map's search bar where the browser supports view transitions). */
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -144,17 +144,6 @@
       if (all.length > 3) examples = all;
     }
     tr.hidden = !tr.querySelector(".try-row");        // no examples (yet): no empty heading either
-    const kinds = { most_cited: "k_most_cited", new: "k_new", bench: "k_bench", week: "k_week" };
-    $("cards").innerHTML = d.cards.map((c) => {
-      const meta = c.kind === "new" ? T[lang].newcount(c.count, c.issue) : c.kind === "bench" && c.cited < 2 ? T[lang].benchcount(c.count) : T[lang].cited(c.cited);
-      const href = `/search?from=home#focus=case%3A${c.id}&case=${c.id}`;
-      return `<a class="card" data-go="1" href="${href}">
-        <span class="kind">${esc(t(kinds[c.kind]))}</span>
-        <span class="nn">नि.नं. ${esc(ne(c.dn))}${c.year ? " · " + esc(ne(c.year)) : ""}</span>
-        <h3 lang="ne">${esc(c.subject)}</h3>
-        <span class="meta">${esc(meta)}${c.bench && c.kind !== "new" ? " · " + esc(c.bench.split(" / ")[lang === "ne" ? 0 : 1] || c.bench) : ""}</span>
-        <span class="go" aria-hidden="true">↗</span></a>`;
-    }).join("");
     $("t-count").textContent = fmt(d.count);
     $("t-years").textContent = d.years && d.years[0] ? `${lang === "ne" ? ne(d.years[0]) : d.years[0]}–${lang === "ne" ? ne(d.years[1]) : d.years[1]}` : "";
     $("t-upd").textContent = d.updated ? (lang === "ne" ? ne(d.updated) : d.updated) : "";

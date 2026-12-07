@@ -795,3 +795,16 @@ html.arriving #searching span { animation: searchingIn .5s ease-out both, search
 #graph { transition: opacity .35s ease; }
 html.arriving body.phone[data-mview="list"] #searching { display: none !important; }
 @media (prefers-reduced-motion: reduce) { html.arriving #searching span { animation: none; } #keybox, #btools, #graph { transition: none; } }
+
+/* ---------- Group by, Key and Graph options float over the graph slightly see-through, so you can watch the graph
+   change behind them while you adjust them. A soft blur behind keeps their text crisp and readable; pointing at one
+   firms it up. (Phones keep them solid: there they sit in the Options sheet, not over the graph.) */
+body:not(.phone) #gravbox, body:not(.phone) #legendbox, body:not(.phone) #gobox {
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  -webkit-backdrop-filter: blur(3px) saturate(1.05); backdrop-filter: blur(3px) saturate(1.05);
+  transition: background-color .2s ease;
+}
+body:not(.phone) #gravbox:hover, body:not(.phone) #legendbox:hover, body:not(.phone) #gobox:hover,
+body:not(.phone) #gravbox:focus-within, body:not(.phone) #legendbox:focus-within, body:not(.phone) #gobox:focus-within {
+  background: color-mix(in srgb, var(--paper) 86%, transparent);
+}

@@ -328,8 +328,11 @@
     $("g-factors").innerHTML = GFACTORS.map(([k, label]) =>
       `<label><input type="checkbox" value="${k}" ${G.picked.has(k) ? "checked" : ""}><span>${esc(label)}</span></label>`).join("");
     for (const box of $("g-factors").querySelectorAll("input")) box.onchange = () => {
-      if (box.checked) G.picked.add(box.value); else G.picked.delete(box.value);
-      autoBalance(true); saveGravity(); regravity(); autoBalance(false);
+      // inside a focused cluster, one factor at a time: ticking one unticks the others (and the choice isn't saved,
+      // so leaving the cluster brings back the factors you had)
+      if (box.checked && clFocus) { G.picked = new Set([box.value]); syncFactorBoxes(); }
+      else if (box.checked) G.picked.add(box.value); else G.picked.delete(box.value);
+      autoBalance(true); if (!clFocus) saveGravity(); regravity(); autoBalance(false);
     };
     $("g-explore").onclick = () => openExplorer();
     $("g-collapse").onclick = () => { CL.state = CL.k > 0.5 || CL.state === "on" ? "off" : "on"; setTimeout(updateCollapseBtn, 600); };
@@ -402,6 +405,7 @@
   function goTop() {
     if (guardFilters()) { refresh(); return; }   // a filter that leaves nothing: keep the level and view as they are
     leaveTrail();   // switching topic from a node's page: keep that node in sight
+    if (clFocus && clFocus.rootPicked) { G.picked = new Set(clFocus.rootPicked); syncFactorBoxes(); saveGravity(); }
     DRILL.length = 0; clFocus = null;
     if (mode === "focus") { mode = $("topn").value === "all" ? "all" : "top"; focus = null; }
     history.length = 0;
@@ -1374,7 +1378,9 @@
         for (const v of [].concat(get(n.c) || [])) for (const m of groups.get(v) || []) if (m !== n) others.add(m.id);
         n.w += others.size;
       }
-      const shared = [...groups.entries()].filter(([, ms]) => ms.length >= 2).sort((a, b) => b[1].length - a[1].length).slice(0, 150);
+      // inside a focused cluster, the value every case shares (the cluster's own, usually) can't tell them apart:
+      // leave it out, so the cases group by what else they have in common
+      const shared = [...groups.entries()].filter(([, ms]) => ms.length >= 2 && !(clFocus && ms.length === cases.length)).sort((a, b) => b[1].length - a[1].length).slice(0, 150);
       for (const [v, members] of shared) {
         let lab = v;
         if (f === "cite") { const t = byDec.get(+v.slice(1)); lab = `नि.नं. ${NE(v.slice(1))}${t ? " " + t.subject : ""}`; }
@@ -1407,6 +1413,8 @@
     if (!el) return;
     let msg = "";
     if (G.picked.size && mode === "focus") msg = "Grouping is paused in a focus view, which keeps its own fixed layout. Go Back to see the groups.";
+    else if (G.picked.size && clFocus && CL.list.length) msg = `${NE(CL.list.length)} group(s) inside this cluster. Inside a cluster you group by one factor at a time; Back brings your other factors back.`;
+    else if (G.picked.size && clFocus) msg = "No groups of 3 or more inside this cluster by this factor. Try another one (one at a time inside a cluster).";
     else if (G.picked.size) {
       const fs = [...G.picked].filter((f) => f !== "cite");
       const has = cases.filter((n) => fs.some((f) => [].concat(GF[f].get(n.c) || []).some(Boolean))).length;
@@ -2003,7 +2011,7 @@
       const f = picked[0], get = GF[f].get, size = new Map();
       for (const n of cases) for (const v of [].concat(get(n.c) || [])) if (v) size.set(v, (size.get(v) || 0) + 1);
       groupsOf = new Map(cases.map((n) => {
-        const vs = [].concat(get(n.c) || []).filter(Boolean);
+        const vs = [].concat(get(n.c) || []).filter((v) => v && !(clFocus && size.get(v) === cases.length));   // see computeGravity
         const best = vs.sort((a, b) => (size.get(b) || 0) - (size.get(a) || 0))[0];
         return [n, best ? f + "|" + best : null];
       }));
@@ -2025,6 +2033,7 @@
       const adj = Array.from({ length: N }, () => new Map());
       for (const [k, ms] of memb) {
         if (ms.length < 2 || ms.length > Math.min(150, Math.max(12, N * 0.12))) continue;   // near-universal values say little
+        if (clFocus && ms.length === N) continue;   // inside a focused cluster: the value they all share splits nothing
         const w = (W[k.split("|")[0]] || 1) / (ms.length - 1);
         for (let a = 0; a < ms.length; a++) for (let b2 = a + 1; b2 < ms.length; b2++) {
           const i = idx.get(ms[a]), j = idx.get(ms[b2]);
@@ -3399,6 +3408,7 @@
     $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
     if (h.stack) { STACK = h.stack.slice(); STACK_ANY = h.stackAny; stackIds = h.stackIds; }
+    if (clFocus && clFocus.prevPicked) { G.picked = new Set(clFocus.prevPicked); syncFactorBoxes(); saveGravity(); }   // the factors from before this cluster
     clFocus = h.clFocusPrev || null;
     refresh(h);
   }
@@ -3409,7 +3419,14 @@
     const ids = cl.members.map((m) => m.c.id);
     history.push(snapshot());
     window.history.pushState({ nkpDepth: history.length }, ""); navKinds.push("g");
-    clFocus = { label: cl.label, n: ids.length };
+    // one factor at a time inside a cluster: keep the cluster's own factor if it has one, else the first picked;
+    // Back (prevPicked) and Start over (rootPicked) bring back the factors picked before
+    const prevPicked = [...G.picked], rootPicked = clFocus ? clFocus.rootPicked : prevPicked;
+    if (G.picked.size > 1) {
+      const own = String(cl.key || "").split("|")[0];
+      G.picked = new Set([GF[own] && G.picked.has(own) ? own : prevPicked[0]]); syncFactorBoxes();
+    }
+    clFocus = { label: cl.label, n: ids.length, prevPicked, rootPicked };
     searchIds = new Set(ids); searchTerms = []; searchLabel = "cluster: " + cl.label;
     $("searchinfo").textContent = `${ids.length} judgement(s) in the cluster “${cl.label}”`;
     mode = "all"; focus = null; $("topn").value = "all";
@@ -4340,6 +4357,8 @@
       for (const [k, f] of Object.entries(FILTERS)) { if (p.get(k)) setSelect($(f.el), p.get(k)); else $(f.el).value = ""; }
       $("f-prov").value = p.get("prov") || ""; $("f-from").value = p.get("from") || ""; $("f-to").value = p.get("to") || "";
       $("topn").value = p.get("n") || "15"; mode = p.get("n") === "all" ? "all" : "top"; focus = null; history.length = 0;
+      if (clFocus && clFocus.rootPicked) { G.picked = new Set(clFocus.rootPicked); syncFactorBoxes(); saveGravity(); }   // out of any cluster
+      clFocus = null; DRILL.length = 0;
       searchIds = null; searchTerms = []; searchLabel = ""; $("q").value = "";
       if (!p.get("case") && !p.get("ext") && !p.get("ent") && !p.get("page") && !$("panel").classList.contains("hidden")) $("close").click();
       $("q-principles").checked = p.get("scope") === "p";
