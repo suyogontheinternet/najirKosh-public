@@ -1,0 +1,916 @@
+"""Plain, server-made pages that search engines can read (no JavaScript needed):
+
+  /case/<नि.नं.>          the judgement viewer: one judgement, its headnotes and its whole text as nkp.gov.np
+                          publishes it, with annotations (citations linked, acts and sections marked, headnote and
+                          party lines, "quoted by N later cases") that a switch turns off. /case/<नि.नं.>-<id> when
+                          two judgements share a number (then /case/<नि.नं.> lists both); /case/n-<id> when the
+                          number is missing. /c/<id> and /case/१०००७ redirect to the one address.
+  /nkp, /nkp/<year>, /nkp/<year>/<issue>   browse every Nepal Kanoon Patrika year and issue
+  /sitemap.xml, /sitemaps/*.xml, /robots.txt
+  /api/viewer/me          what this visitor may open (law texts, account), read by static/viewer.js
+
+Every page is the same for every visitor (who is signed in is filled in by viewer.js), so a page is built once and
+kept on disk, gzipped, in data/cache/pages until the database or the page code changes. Statute text and dictionary
+entries are never written into a page: the viewer asks for them only when a signed-in reader clicks.
+"""
+import gzip
+import html
+import json
+import os
+import re
+import shutil
+import threading
+import urllib.parse
+
+from flask import Response, abort, jsonify, redirect, request
+
+from . import db
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(os.path.dirname(HERE), "static")
+CACHE = os.path.join(os.path.dirname(db.DB_PATH), "cache", "pages")
+VIEWER_ADDONS = []     # functions giving script URLs the judgement viewer loads (an add-on package appends here)
+VERSION = "1"          # raise to rebuild every kept page after a change in how pages are made
+
+NUM = str.maketrans("0123456789", "०१२३४५६७८९")
+LATIN = str.maketrans("०१२३४५६७८९", "0123456789")
+E = html.escape
+
+
+def ne(x):
+    return str(x if x is not None else "").translate(NUM)
+
+
+def _q(s):
+    return urllib.parse.quote(str(s), safe="")
+
+
+# ---------------------------------------------------------------- the index every page needs (small, in memory)
+_idx = {"key": None}
+_lock = threading.Lock()
+
+
+def _db_mtime():
+    try:
+        return int(os.path.getmtime(db.DB_PATH))
+    except OSError:
+        return 0
+
+
+def index():
+    """{id: row}, {नि.नं.: [ids]}, {नि.नं.: [ids of later judgements citing it]}, issues. Rebuilt when the database changes."""
+    key = _db_mtime()
+    if _idx["key"] == key:
+        return _idx
+    with _lock:
+        if _idx["key"] == key:
+            return _idx
+        con = db.connect()
+        rows = con.execute("SELECT id, decision_no, nkp_year, nkp_issue, nkp_month_name, nkp_volume, decision_date_bs, "
+                           "decision_date_ad, pub_order, cited FROM cases").fetchall()
+        con.close()
+        by_id, by_dn, citers, issues = {}, {}, {}, {}
+        for r in rows:
+            cid, dn = r[0], r[1]
+            by_id[cid] = {"id": cid, "dn": dn, "year": r[2], "issue": r[3], "month": r[4], "volume": r[5],
+                          "bs": r[6], "ad": r[7], "order": r[8] or 0}
+            if dn is not None:
+                by_dn.setdefault(dn, []).append(cid)
+            for ref in json.loads(r[9] or "[]"):
+                d = ref.get("decision_no")
+                if d is not None and d != dn:
+                    lst = citers.setdefault(d, [])
+                    if cid not in lst:
+                        lst.append(cid)
+            if r[2] and r[3]:
+                iss = issues.setdefault((r[2], r[3]), {"year": r[2], "issue": r[3], "month": r[4], "volume": r[5], "ids": []})
+                iss["ids"].append(cid)
+        for ids in by_dn.values():
+            ids.sort()
+        for lst in citers.values():
+            lst.sort(key=lambda i: -by_id[i]["order"])
+        _idx.update({"key": key, "by_id": by_id, "by_dn": by_dn, "citers": citers, "issues": issues})
+        return _idx
+
+
+def case_path(cid, ix=None):
+    ix = ix or index()
+    c = ix["by_id"].get(cid)
+    if not c:
+        return None
+    dn = c["dn"]
+    if dn is None:
+        return "/case/n-%d" % cid
+    if len(ix["by_dn"].get(dn, [])) > 1:
+        return "/case/%d-%d" % (dn, cid)
+    return "/case/%d" % dn
+
+
+def dn_path(dn):
+    """The address for a cited नि.नं. (the list page when two judgements share it); None if NajirKosh hasn't it."""
+    ids = index()["by_dn"].get(dn)
+    if not ids:
+        return None
+    return "/case/%d" % dn if len(ids) > 1 else case_path(ids[0])
+
+
+def subjects(ids):
+    """The subject of each judgement in nkp.gov.np's own wording (the database's when the page can't be read)."""
+    from . import verbatim
+    out = {}
+    if not ids:
+        return out
+    con = db.connect()
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        for cid, s in con.execute("SELECT id, subject FROM cases WHERE id IN (%s)" % ",".join("?" * len(part)), part):
+            out[cid] = s
+    con.close()
+    try:
+        for cid, pg in verbatim.pages(list(ids)):
+            out[cid] = pg.title_parts()[1] or out.get(cid)
+    except Exception:
+        pass
+    return out
+
+
+# ---------------------------------------------------------------- the disk cache
+def _asset_v(name):
+    try:
+        return int(os.path.getmtime(os.path.join(STATIC, name)))
+    except OSError:
+        return 0
+
+
+_hashes = {}
+
+
+def _content(path):
+    """A short fingerprint of a file's contents (re-read only when its time changes). File times alone would change
+    with every release (a deploy unpacks every file anew), and every page would be made again for nothing."""
+    import hashlib
+    try:
+        m = os.path.getmtime(path)
+    except OSError:
+        return "-"
+    got = _hashes.get(path)
+    if not got or got[0] != m:
+        with open(path, "rb") as f:
+            got = (m, hashlib.sha1(f.read()).hexdigest()[:12])
+        _hashes[path] = got
+    return got[1]
+
+
+def _cache_key():
+    """Kept pages are made again when any of these change: the database, this file, app.py (which reads a case),
+    the page's styles and script, the footer, or the site's address."""
+    import hashlib
+    root = os.path.dirname(HERE)
+    parts = [VERSION, str(_db_mtime()), _content(__file__), _content(os.path.join(root, "app.py"))]
+    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "home.css", "donate.css")]
+    frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
+    parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
+    parts.append(site_url())
+    return "|".join(parts)
+
+
+_cache_state = {"key": None}
+
+
+def _cache_dir():
+    key = _cache_key()
+    if _cache_state["key"] != key:
+        with _lock:
+            mark = os.path.join(CACHE, "KEY")
+            try:
+                with open(mark, encoding="utf-8") as f:
+                    same = f.read() == key
+            except OSError:
+                same = False
+            if not same:
+                shutil.rmtree(CACHE, ignore_errors=True)
+                os.makedirs(CACHE, exist_ok=True)
+                with open(mark, "w", encoding="utf-8") as f:
+                    f.write(key)
+            _cache_state["key"] = key
+    return CACHE
+
+
+def cached(name, build):
+    """The gzipped page kept under this name, made by build() the first time."""
+    path = os.path.join(_cache_dir(), name + ".html.gz")
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        pass
+    data = gzip.compress(build().encode("utf-8"), 6)
+    tmp = path + ".%d.tmp" % threading.get_ident()
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return data
+
+
+def send_page(gz, status=200):
+    if "gzip" in request.headers.get("Accept-Encoding", ""):
+        resp = Response(gz, status=status, mimetype="text/html")
+        resp.headers["Content-Encoding"] = "gzip"
+    else:
+        resp = Response(gzip.decompress(gz), status=status, mimetype="text/html")
+    resp.headers["Vary"] = "Accept-Encoding"
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    return resp
+
+
+# ---------------------------------------------------------------- the frame every page shares
+CTX = {"footer": lambda: "", "donate": lambda: "", "hosted": None}
+
+
+def site_url():
+    u = os.environ.get("NAJIRKOSH_SITE_URL")
+    if u:
+        return u.rstrip("/")
+    try:
+        return request.url_root.rstrip("/")
+    except RuntimeError:
+        return ""
+
+
+FAVICON = ("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 "
+           "height=%2732%27 fill=%27%23ebe5d8%27/%3E%3Ctext x=%2716%27 y=%2725%27 font-size=%2726%27 text-anchor=%27middle%27 "
+           "fill=%27%231b1a17%27 font-family=%27serif%27%3E%E0%A4%A8%3C/text%3E%3C/svg%3E")
+COURT = {"@type": "GovernmentOrganization", "name": "Supreme Court of Nepal", "alternateName": "सर्वोच्च अदालत, नेपाल",
+         "url": "https://supremecourt.gov.np/"}
+
+
+def frame(path, title, description, body, crumbs=(), ld=(), robots=None, og_type="website"):
+    """A whole page. crumbs: [(label, path or None)], the last one being this page. ld: JSON-LD objects."""
+    base = site_url()
+    url = base + path
+    items = [{"@type": "ListItem", "position": i + 1, "name": lab, **({"item": base + p} if p else {})}
+             for i, (lab, p) in enumerate([("NajirKosh", "/")] + list(crumbs))]
+    lds = list(ld) + ([{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": items}] if crumbs else [])
+    ld_html = "".join('<script type="application/ld+json">%s</script>\n' % json.dumps(x, ensure_ascii=False).replace("</", "<\\/")
+                      for x in lds)
+    crumb_html = ""
+    if crumbs:
+        parts = ['<a href="/">NajirKosh</a>']
+        for lab, p in crumbs:
+            parts.append('<a href="%s">%s</a>' % (E(p), E(lab)) if p and p != path else '<span aria-current="page">%s</span>' % E(lab))
+        crumb_html = '<nav class="crumbs" aria-label="Breadcrumb">%s</nav>' % '<span class="sep">›</span>'.join(parts)
+    v = lambda n: "/static/%s?v=%d" % (n, _asset_v(n))
+    return f"""<!doctype html>
+<html lang="ne" data-theme="paper">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{E(title)}</title>
+<meta name="description" content="{E(description)}">
+<link rel="canonical" href="{E(url)}">
+{'<meta name="robots" content="%s">' % robots if robots else ''}
+<meta property="og:site_name" content="NajirKosh नजिरकोश">
+<meta property="og:type" content="{og_type}">
+<meta property="og:title" content="{E(title)}">
+<meta property="og:description" content="{E(description)}">
+<meta property="og:url" content="{E(url)}">
+<meta property="og:locale" content="ne_NP">
+<link rel="icon" href="{FAVICON}">
+<script>document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
+if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setProperty("--fs", localStorage.getItem("najirkosh-fs"));</script>
+<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSerifDevanagari-400-devanagari-cffc5e.woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="{v('home.css')}">
+<link rel="stylesheet" href="{v('viewer.css')}">
+{ld_html}</head>
+<body class="site viewer">
+<header class="site-head"><div class="wrap">
+  <a class="logo" href="/" aria-label="NajirKosh home"><span class="en">NajirKosh</span><span class="dot">·</span><span class="ne">नजिरकोश</span></a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="/search"><span lang="ne">खोज</span><span lang="en">Search</span></a>
+    <a href="/nkp" class="hide-sm"><span lang="ne">ने.का.प. अङ्कहरू</span><span lang="en">NKP issues</span></a>
+    <a href="/login" class="hidden signin" id="signin"><span lang="ne">साइन इन</span><span lang="en">Sign in</span></a>
+    <a href="/account" class="hidden" id="acct"></a>
+    <button class="iconbtn" id="themetoggle" title="Paper or ink" aria-label="Switch between light and dark">◐</button>
+  </nav>
+</div></header>
+<main class="wrap vw">
+{crumb_html}
+{body}
+</main>
+{CTX['footer']()}
+{CTX['donate']()}
+<script defer src="{v('viewer.js')}"></script>
+</body>
+</html>
+"""
+
+
+def cut(text, n=155):
+    """A description: the start of a passage as printed, cut at a word boundary."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if len(t) <= n:
+        return t
+    t = t[:n].rsplit(" ", 1)[0]
+    return t.rstrip(" ,।;:") + "…"
+
+
+def nkp_ref(c):
+    if not c.get("nkp_year"):
+        return "नि.नं. %s" % ne(c.get("decision_no") or "")
+    return "ने.का.प. %s, अङ्क %s, नि.नं. %s" % (ne(c["nkp_year"]), ne(c.get("nkp_issue") or ""), ne(c.get("decision_no") or ""))
+
+
+# ---------------------------------------------------------------- the judgement viewer
+def _annotated(c):
+    """The judgement's text, line by line, with the same marks as the map's reading panel (static/app.js fullTextBlock)."""
+    lines = (c.get("full_text") or "").split("\n")
+    prin_texts = [p.get("text") or "" for p in (c.get("ratio") or {}).get("principles") or []]
+    party_raw = [(p.get("detail") or p.get("name") or "") for p in c.get("parties_detail") or []]
+    mk = c.get("marks") or {}
+    by_line = {}
+    for k, x in enumerate(mk.get("cites") or []):
+        by_line.setdefault(x["line"], []).append(dict(x, type="cite", k=k))
+    for k, x in enumerate(mk.get("laws") or []):
+        by_line.setdefault(x["line"], []).append(dict(x, type="law", k=k))
+    quoted = {q["line"]: q["n"] for q in mk.get("quoted") or []}
+    first_cite, first_law = {}, {}
+
+    def mark(line, i):
+        spans = sorted(by_line.get(i, []), key=lambda s: (s["start"], 0 if s["type"] == "cite" else 1))
+        out, pos = [], 0
+        for sp in spans:
+            if sp["start"] < pos:
+                continue
+            out.append(E(line[pos:sp["start"]]))
+            txt = E(line[sp["start"]:sp["end"]])
+            if sp["type"] == "cite":
+                dn = sp["dn"]
+                aid = "c-%d" % sp["k"]
+                first_cite.setdefault(dn, aid)
+                href = dn_path(dn)
+                if href:
+                    out.append('<a id="%s" class="ft-cite" href="%s" title="नि.नं. %s">%s</a>' % (aid, href, ne(dn), txt))
+                else:
+                    out.append('<span id="%s" class="ft-cite ext" title="नि.नं. %s: not in NajirKosh yet">%s</span>' % (aid, ne(dn), txt))
+            elif sp.get("unclear"):
+                out.append('<span class="ft-law sec unclear" title="%s: which law this belongs to is not clear, so it is not linked">%s</span>'
+                           % (E(ne(sp["name"])), txt))
+            else:
+                lid = "l-%d" % sp["k"]
+                first_law.setdefault(sp["name"], lid)
+                kind = "act" if sp.get("kind") == "act" else "sec"
+                out.append('<span id="%s" class="ft-law %s" data-law="%s" data-v="%s" tabindex="0" role="button" title="%s">%s</span>'
+                           % (lid, kind, "act" if kind == "act" else "prov", E(sp["name"]), E(ne(sp["name"])), txt))
+            pos = sp["end"]
+        out.append(E(line[pos:]))
+        return "".join(out)
+
+    heads, rows = [], []
+    for i, l in enumerate(lines):
+        e = mark(l, i)
+        is_party = len(l) > 8 and any(x and (x[:40] in l or l[:40] in x) for x in party_raw)
+        hn = next((k for k, t in enumerate(prin_texts) if len(l) > 25 and l[:60] in t), -1)
+        q = quoted.get(i)
+        tag = ('<span class="ft-qtag" lang="en">quoted by %d later case%s</span>' % (q, "s" if q > 1 else "")) if q else ""
+        lid = "t-%d" % i
+        if is_party:
+            rows.append('<span id="%s" class="ft-party">%s</span>' % (lid, e))
+        elif hn >= 0:
+            heads.append((lid, hn + 1))
+            rows.append('<span id="%s" class="ft-ratio%s">%s%s</span>' % (lid, " ft-quoted" if q else "", tag, e))
+        elif q:
+            rows.append('<span id="%s" class="ft-quoted">%s%s</span>' % (lid, tag, e))
+        else:
+            rows.append(e)
+    return "\n".join(rows), first_cite, first_law, heads
+
+
+def _fact(label_ne, label_en, value):
+    if not value:
+        return ""
+    return '<div><dt><span lang="ne">%s</span> <span lang="en" class="en">%s</span></dt><dd>%s</dd></div>' % (label_ne, label_en, value)
+
+
+def _uncertain(text):
+    return ' <span class="unc" title="%s">uncertain</span>' % E(text)
+
+
+def render_case(c, row_to_case=None):
+    """The whole judgement viewer page for one full case record (app.row_to_case(..., full=True))."""
+    ix = index()
+    cid, dn = c["id"], c.get("decision_no")
+    path = case_path(cid)
+    subject = c.get("subject") or ""
+    ref = nkp_ref(c)
+    flags = c.get("flags") or {}
+    text_html, first_cite, first_law, heads = _annotated(c)
+
+    # headnote principles, exactly as printed
+    prins = c.get("principles") or []
+    prin_html = ""
+    if prins:
+        items = []
+        for p in prins:
+            note = ' <span class="unc" title="These words could not be matched to the page\'s own text">not matched to the page</span>' if p.get("unmatched") else ""
+            paras = ' <span class="paras">प्रकरण %s</span>' % E(ne(p["paras"])) if p.get("paras") else ""
+            items.append("<li>%s%s%s</li>" % (E(p.get("text") or ""), paras, note))
+        prin_html = ('<section class="vw-heads" aria-labelledby="h-heads"><h2 id="h-heads"><span lang="ne">नजिर सिद्धान्त</span> '
+                     '<span class="en" lang="en">Headnote principles</span></h2><ol>%s</ol></section>' % "".join(items))
+
+    # facts
+    date = ""
+    if c.get("decision_date_bs"):
+        date = E(ne(c["decision_date_bs"])) + (' <span class="en" lang="en">(%s)</span>' % E(c["decision_date_ad"]) if c.get("decision_date_ad") else "")
+        if flags.get("date"):
+            date += _uncertain("The decision date on the page looks wrong")
+    bench = E(c.get("bench_type") or c.get("bench") or "")
+    judges = ", ".join('<a href="/search?q=%s">%s</a>' % (_q(j), E(j)) for j in c.get("judges") or [])
+    ctype = " · ".join(E(x) for x in [c.get("site_case_type"), c.get("procedure")] if x)
+    if c.get("category_basis") == "uncertain":
+        ctype += _uncertain("The case type is a guess from the headnote")
+    nums = ", ".join(E(x) for x in c.get("case_numbers") or [])
+    nkp = ""
+    if c.get("nkp_year"):
+        nkp = '<a href="/nkp/%d/%d">ने.का.प. %s, अङ्क %s%s</a>%s' % (
+            c["nkp_year"], c.get("nkp_issue") or 0, ne(c["nkp_year"]), ne(c.get("nkp_issue") or ""),
+            " (%s)" % E(c["nkp_month_name"]) if c.get("nkp_month_name") else "",
+            ", भाग %s" % ne(c["nkp_volume"]) if c.get("nkp_volume") else "")
+    shared = len(ix["by_dn"].get(dn, [])) > 1 if dn is not None else False
+    dn_html = E(ne(dn)) if dn is not None else ""
+    if shared:
+        dn_html += _uncertain("Another judgement carries the same नि.नं.") + ' <a href="/case/%d">both</a>' % dn
+    facts = "".join([
+        _fact("नि.नं.", "Decision no.", dn_html),
+        _fact("प्रकाशन", "Published in", nkp),
+        _fact("फैसला मिति", "Decided", date),
+        _fact("इजलास", "Bench", bench),
+        _fact("न्यायाधीश", "Judges", judges),
+        _fact("मुद्दा", "Case type", ctype),
+        _fact("मुद्दा नं.", "Case no.", nums),
+        _fact("परिणाम", "Outcome", E(c.get("site_outcome") or "")),
+    ])
+
+    # side lists: what it cites, who cites it, the laws it relies on
+    cited_refs = []
+    seen = set()
+    for r in c.get("cited") or []:
+        d = r.get("decision_no")
+        if d is None or d in seen or d == dn:
+            continue
+        seen.add(d)
+        cited_refs.append(d)
+    citer_ids = ix["citers"].get(dn, []) if dn is not None else []
+    names = subjects([i for d in cited_refs for i in ix["by_dn"].get(d, [])[:1]] + citer_ids[:200])
+
+    def case_li(cid2, jump=None):
+        r = ix["by_id"][cid2]
+        y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
+        j = ' <a class="jump" href="#%s" title="Where it is cited in this text">↓</a>' % jump if jump else ""
+        return '<li><a href="%s"><span class="nn">%s</span> %s</a>%s%s</li>' % (
+            case_path(cid2), ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), y, j)
+
+    cites_li = []
+    for d in cited_refs:
+        ids = ix["by_dn"].get(d)
+        if ids:
+            cites_li.append(case_li(ids[0], first_cite.get(d)))
+        else:
+            cites_li.append('<li><span class="nn">%s</span> <span class="meta" lang="en">not in NajirKosh yet</span></li>' % ne(d))
+    citers_li = [case_li(i) for i in citer_ids[:200]]
+    more = len(citer_ids) - 200
+    def block(ne_t, en_t, items, extra=""):
+        if not items:
+            return ""
+        return ('<section class="vw-list"><h2><span lang="ne">%s</span> <span class="en" lang="en">%s</span> <span class="count">%s</span></h2>'
+                '<ul>%s</ul>%s</section>' % (ne_t, en_t, ne(len(items) + (max(more, 0) if extra else 0)), "".join(items), extra))
+    more_html = ('<p class="meta"><a href="/search#case=%d">+%s more in the map</a></p>' % (cid, ne(more))) if more > 0 else ""
+    aside = (block("उद्धृत नजिरहरू", "Precedents it cites", cites_li)
+             + block("पछि उद्धृत गर्ने फैसलाहरू", "Later judgements citing it", citers_li, more_html))
+
+    # jump links inside the text
+    jumps = []
+    if heads:
+        jumps.append(" · ".join('<a href="#%s">Headnote %s</a>' % (lid, ne(n)) for lid, n in heads))
+    jump_html = '<p class="vw-jumps" lang="en">%s</p>' % " · ".join(jumps) if jumps else ""
+
+    nv = ""
+    if c.get("not_verbatim"):
+        nv = ('<p class="vw-note" lang="en">This copy could not be matched word for word to nkp.gov.np\'s page; '
+              'read the original for the exact wording.</p>')
+    cite_text = ((c.get("party_line") or "") + ", " if c.get("party_line") else "") + ref
+    cinf = (" data-const='%s'" % E(json.dumps(c["const_inf"], ensure_ascii=False))) if c.get("const_inf") else ""
+    head = f"""<article class="judgement" data-case="{cid}" data-no="{E(str(dn if dn is not None else ''))}"{cinf}>
+<header class="vw-head">
+  <p class="eyebrow"><span lang="ne">सर्वोच्च अदालत, नेपाल</span> · <span lang="en">Supreme Court of Nepal</span></p>
+  <h1>{E(subject)}</h1>
+  <p class="vw-cite">{E(ref)} <span class="en" lang="en">(NKP {E(str(c.get('nkp_year') or ''))}{', Issue ' + E(str(c['nkp_issue'])) if c.get('nkp_issue') else ''}, Decision No. {E(str(dn if dn is not None else ''))})</span></p>
+  {'<p class="vw-parties">%s</p>' % E(c['party_line']) if c.get('party_line') else ''}
+  <div class="vw-actions">
+    <a class="btn primary" href="{E(c['url'])}" target="_blank" rel="noopener"><span lang="ne">nkp.gov.np मा हेर्नुहोस्</span> <span lang="en" class="en">View on nkp.gov.np</span> ↗</a>
+    <a class="btn" href="/search#case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
+    <button class="btn" type="button" id="copycite" data-cite="{E(cite_text)}" hidden><span lang="en">Copy citation</span></button>
+  </div>
+</header>
+<dl class="vw-facts">{facts}</dl>
+{prin_html}
+<div class="vw-grid">
+<section class="vw-text" aria-labelledby="h-text">
+  <div class="vw-texthead">
+    <h2 id="h-text"><span lang="ne">पूर्ण पाठ</span> <span class="en" lang="en">Full judgement</span></h2>
+    <input type="checkbox" id="ann" class="ann-box" checked>
+    <label for="ann" class="ann-switch" title="Links to cited judgements, marked acts and sections, headnote and party lines, and quoted-by tags"><span class="knob" aria-hidden="true"></span><span lang="en">Annotations</span></label>
+    <script>if (localStorage.getItem("najirkosh-ann") === "off") document.getElementById("ann").checked = false;</script>
+    <span class="vw-tools"><span id="dict-slot"></span><span class="fs hidden" id="fs" role="group" aria-label="Text size"><button type="button" data-fs="-1" title="Smaller text" aria-label="Smaller text">A−</button><button type="button" data-fs="1" title="Larger text" aria-label="Larger text">A+</button></span></span>
+    {jump_html}
+    <div class="fulltext">{text_html}</div>
+  </div>
+  {nv}
+  <p class="vw-source" lang="en">Text as published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">nkp.gov.np</a>. Annotations are NajirKosh's own aids, not the court's words.</p>
+</section>
+<aside class="vw-side">{aside}</aside>
+</div>
+</article>"""
+
+    first = prins[0].get("text") if prins and not prins[0].get("unmatched") else (c.get("key_principle") or "")
+    desc = cut(first) if first else cut("%s। %s, सर्वोच्च अदालत, नेपाल।" % (c.get("party_line") or subject, ref))
+    title = "%s | %s (NKP %s) | नजिरकोश NajirKosh" % (subject, ref, dn if dn is not None else "")
+    work = {"@context": "https://schema.org", "@type": "CreativeWork", "name": subject, "headline": subject,
+            "identifier": ref, "url": site_url() + path, "inLanguage": "ne", "author": COURT,
+            "isBasedOn": c["url"], "isPartOf": {"@type": "PublicationIssue", "name": "नेपाल कानून पत्रिका (Nepal Kanoon Patrika)",
+                                               **({"issueNumber": str(c["nkp_issue"])} if c.get("nkp_issue") else {})}}
+    if c.get("decision_date_ad") and not flags.get("date"):
+        work["dateCreated"] = c["decision_date_ad"]
+    if first:
+        work["abstract"] = first
+    crumbs = [("ने.का.प.", "/nkp")]
+    if c.get("nkp_year"):
+        crumbs.append((ne(c["nkp_year"]), "/nkp/%d" % c["nkp_year"]))
+        if c.get("nkp_issue"):
+            crumbs.append(("अङ्क " + ne(c["nkp_issue"]), "/nkp/%d/%d" % (c["nkp_year"], c["nkp_issue"])))
+    crumbs.append(("नि.नं. " + ne(dn if dn is not None else ""), path))
+    return frame(path, title, desc, head, crumbs=crumbs, ld=[work], og_type="article")
+
+
+def render_shared(dn):
+    """/case/<नि.नं.> when two judgements carry the same number: both, each with its own page."""
+    ix = index()
+    ids = ix["by_dn"][dn]
+    names = subjects(ids)
+    lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a> <span class="meta">%s</span></li>' % (
+        case_path(i), ne(dn), E(names.get(i) or ""), E(ne(ix["by_id"][i]["bs"] or ""))) for i in ids)
+    body = ('<header class="vw-head"><h1>नि.नं. %s</h1><p class="vw-note" lang="en">nkp.gov.np lists %d judgements under this '
+            'decision number. Pick one.</p></header><ul class="vw-cases">%s</ul>' % (ne(dn), len(ids), lis))
+    return frame("/case/%d" % dn, "नि.नं. %s (NKP %d) | नजिरकोश NajirKosh" % (ne(dn), dn),
+                 "Judgements published as नि.नं. %s in Nepal Kanoon Patrika." % ne(dn), body, robots="noindex, follow")
+
+
+# ---------------------------------------------------------------- browse pages
+def render_years():
+    ix = index()
+    years = {}
+    for (y, i), iss in ix["issues"].items():
+        years.setdefault(y, 0)
+        years[y] += len(iss["ids"])
+    lis = "".join('<li><a href="/nkp/%d"><b>%s</b> <span class="meta">%s फैसला</span></a></li>' % (y, ne(y), ne(n))
+                  for y, n in sorted(years.items(), reverse=True))
+    body = ('<header class="vw-head"><p class="eyebrow"><span lang="ne">सर्वोच्च अदालत, नेपाल</span> · <span lang="en">Supreme Court of Nepal</span></p>'
+            '<h1>नेपाल कानून पत्रिका</h1><p class="vw-cite"><span lang="en">Nepal Kanoon Patrika: every year in NajirKosh, %d judgements of the '
+            'Supreme Court of Nepal</span></p></header><ul class="vw-years">%s</ul>' % (len(ix["by_id"]), lis))
+    return frame("/nkp", "नेपाल कानून पत्रिका: सबै वर्ष | Nepal Kanoon Patrika, Supreme Court of Nepal decisions | नजिरकोश NajirKosh",
+                 "सर्वोच्च अदालतका नजिर, नेपाल कानून पत्रिका वर्ष र अङ्क अनुसार। Supreme Court of Nepal judgements published in Nepal Kanoon Patrika, by year and issue.",
+                 body, crumbs=[("ने.का.प.", "/nkp")])
+
+
+def render_year(y):
+    ix = index()
+    iss = sorted((v for (yy, i), v in ix["issues"].items() if yy == y), key=lambda v: v["issue"])
+    if not iss:
+        return None
+    lis = "".join('<li><a href="/nkp/%d/%d"><b>अङ्क %s</b> <span class="meta">%s%s · %s फैसला</span></a></li>' % (
+        y, v["issue"], ne(v["issue"]), E(v["month"] or ""), ", भाग %s" % ne(v["volume"]) if v.get("volume") else "", ne(len(v["ids"])))
+        for v in iss)
+    body = ('<header class="vw-head"><h1>नेपाल कानून पत्रिका %s</h1><p class="vw-cite"><span lang="en">Nepal Kanoon Patrika %d: %d issues, '
+            'Supreme Court of Nepal decisions</span></p></header><ul class="vw-years">%s</ul>' % (ne(y), y, len(iss), lis))
+    return frame("/nkp/%d" % y, "नेपाल कानून पत्रिका %s | NKP %d, Supreme Court of Nepal decisions | नजिरकोश NajirKosh" % (ne(y), y),
+                 "ने.का.प. %s का सबै अङ्क र सर्वोच्च अदालतका फैसला। Nepal Kanoon Patrika %d: every issue and judgement." % (ne(y), y),
+                 body, crumbs=[("ने.का.प.", "/nkp"), (ne(y), "/nkp/%d" % y)])
+
+
+def render_issue(y, i):
+    ix = index()
+    v = ix["issues"].get((y, i))
+    if not v:
+        return None
+    ids = sorted(v["ids"], key=lambda c: (ix["by_id"][c]["dn"] or 0))
+    names = subjects(ids)
+    lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a> <span class="meta">%s</span></li>' % (
+        case_path(c), ne(ix["by_id"][c]["dn"] if ix["by_id"][c]["dn"] is not None else ""), E(names.get(c) or ""),
+        E(ne(ix["by_id"][c]["bs"] or ""))) for c in ids)
+    month = " (%s)" % v["month"] if v.get("month") else ""
+    body = ('<header class="vw-head"><h1>नेपाल कानून पत्रिका %s, अङ्क %s%s</h1><p class="vw-cite"><span lang="en">Nepal Kanoon Patrika %d, '
+            'Issue %d: %d Supreme Court of Nepal decisions</span></p></header><ul class="vw-cases">%s</ul>'
+            % (ne(y), ne(i), E(month), y, i, len(ids), lis))
+    return frame("/nkp/%d/%d" % (y, i),
+                 "नेपाल कानून पत्रिका %s अङ्क %s | NKP %d Issue %d, Supreme Court of Nepal decisions | नजिरकोश NajirKosh" % (ne(y), ne(i), y, i),
+                 "ने.का.प. %s, अङ्क %s%s मा प्रकाशित सर्वोच्च अदालतका %s फैसला। Nepal Kanoon Patrika %d, Issue %d." % (
+                     ne(y), ne(i), month, ne(len(ids)), y, i),
+                 body, crumbs=[("ने.का.प.", "/nkp"), (ne(y), "/nkp/%d" % y), ("अङ्क " + ne(i), "/nkp/%d/%d" % (y, i))])
+
+
+# ---------------------------------------------------------------- the welcome page's head
+def home_head(page_html):
+    """The welcome page (/) as search engines should know the site: its one address, and who and what NajirKosh is
+    (WebSite + Organization: Google takes the site's name in results from these)."""
+    base = site_url()
+    site = {"@context": "https://schema.org", "@type": "WebSite", "name": "NajirKosh",
+            "alternateName": ["नजिरकोश", "Najir Kosh", "najirkosh.com"], "url": base + "/", "inLanguage": ["ne", "en"],
+            "description": "Supreme Court of Nepal judgements published in Nepal Kanoon Patrika (नेपाल कानून पत्रिका), "
+                           "searchable in Nepali, romanized Nepali and English, with the citations between them mapped.",
+            "potentialAction": {"@type": "SearchAction", "target": base + "/search?q={q}", "query-input": "required name=q"}}
+    org = {"@context": "https://schema.org", "@type": "Organization", "name": "NajirKosh", "alternateName": "नजिरकोश",
+           "url": base + "/"}
+    head = ('<link rel="canonical" href="%s/">\n<meta property="og:site_name" content="NajirKosh नजिरकोश">\n'
+            '<meta property="og:type" content="website">\n<meta property="og:url" content="%s/">\n'
+            '<meta property="og:title" content="नजिरकोश NajirKosh - सर्वोच्च अदालतका नजिर | Supreme Court of Nepal cases">\n'
+            % (E(base), E(base)))
+    head += "".join('<script type="application/ld+json">%s</script>\n' % json.dumps(x, ensure_ascii=False) for x in (site, org))
+    return page_html.replace("</head>", head + "</head>", 1)
+
+
+# ---------------------------------------------------------------- sitemap and robots
+def sitemap_index():
+    base = site_url()
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            '<sitemap><loc>%s/sitemaps/pages.xml</loc></sitemap>\n<sitemap><loc>%s/sitemaps/cases.xml</loc></sitemap>\n'
+            '</sitemapindex>\n' % (base, base))
+
+
+def _urlset(paths):
+    base = site_url()
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "".join("<url><loc>%s%s</loc></url>\n" % (base, E(p)) for p in paths) + "</urlset>\n")
+
+
+def sitemap_pages():
+    ix = index()
+    paths = ["/", "/about", "/manual", "/nkp"]
+    paths += ["/nkp/%d" % y for y in sorted({y for y, i in ix["issues"]}, reverse=True)]
+    paths += ["/nkp/%d/%d" % k for k in sorted(ix["issues"], reverse=True)]
+    return _urlset(paths)
+
+
+_sm = {"key": None}
+
+
+def sitemap_cases():
+    ix = index()
+    key = (ix["key"], site_url())
+    if _sm["key"] != key:
+        ids = sorted(ix["by_id"], key=lambda c: -ix["by_id"][c]["order"])
+        _sm.update({"key": key, "xml": gzip.compress(_urlset(case_path(c, ix) for c in ids).encode("utf-8"), 6)})
+    return gzip.decompress(_sm["xml"])
+
+
+PRIVATE = ("/api/", "/admin", "/pay/", "/bill/", "/student-id/")
+NOINDEX = ("/search", "/login", "/signup", "/forgot", "/reset/", "/verify/", "/account", "/missing-laws", "/logout")
+
+
+def robots_txt():
+    return ("User-agent: *\n" + "".join("Disallow: %s\n" % p for p in PRIVATE) + "Allow: /\n\nSitemap: %s/sitemap.xml\n" % site_url())
+
+
+# ---------------------------------------------------------------- building every page ahead (the website)
+def full_case(cid):
+    con = db.connect()
+    r = con.execute("SELECT *, (SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases WHERE id=?",
+                    (cid,)).fetchone()
+    con.close()
+    return CTX["row_to_case"](r, full=True) if r else None
+
+
+def build_all(pause=0.0):
+    """Make every page not yet kept (python -m nkp.pages build). On the website it runs as its own low-priority
+    process after the app has warmed up (start_prebuild), so a crawler reading thousands of pages gets kept files and
+    searches are not slowed by pages being made. Returns how many pages it made."""
+    import time
+    import app as _app          # noqa: F401  (registers the routes and the frame's footer)
+    ix = index()
+    made = 0
+    with _app.app.test_request_context("/"):
+        d = _cache_dir()
+        # one builder at a time (a restart while one runs would start a second): a lock file, taken over after 3 hours
+        lock = os.path.join(d, "BUILDING")
+        try:
+            if time.time() - os.path.getmtime(lock) < 3 * 3600:
+                print("another page build is running", flush=True)
+                return 0
+        except OSError:
+            pass
+        with open(lock, "w") as f:
+            f.write(str(os.getpid()))
+        try:
+            return made + _build_jobs(ix, d, pause)
+        finally:
+            try:
+                os.remove(lock)
+            except OSError:
+                pass
+
+
+def _build_jobs(ix, d, pause):
+    import time
+    made = 0
+    if True:
+        def need(name):
+            return not os.path.exists(os.path.join(d, name + ".html.gz"))
+        jobs = [("nkp", render_years)]
+        jobs += [("nkp-%d" % y, (lambda y=y: render_year(y))) for y in sorted({y for y, i in ix["issues"]})]
+        jobs += [("nkp-%d-%d" % k, (lambda k=k: render_issue(*k))) for k in sorted(ix["issues"])]
+        jobs += [("shared-%d" % dn, (lambda dn=dn: render_shared(dn))) for dn, ids in ix["by_dn"].items() if len(ids) > 1]
+        order = sorted(ix["by_id"], key=lambda c: -ix["by_id"][c]["order"])
+        jobs += [("case-%d" % c, (lambda c=c: render_case(full_case(c)))) for c in order]
+        for name, fn in jobs:
+            if _cache_dir() != d or _cache_state["key"] != _cache_key():
+                break               # new data or code arrived meanwhile: the next start builds again
+            if need(name):
+                try:
+                    cached(name, fn)
+                    made += 1
+                except Exception as e:
+                    print("page %s: %s" % (name, e), flush=True)
+                if pause:
+                    time.sleep(pause)
+    return made
+
+
+def start_prebuild(delay_until_warm=True):
+    """Start build_all in its own process at low priority, once the app's own background builds are done."""
+    import subprocess
+    import sys
+    import time
+
+    def run():
+        if delay_until_warm:
+            from . import payload
+            for _ in range(1800):
+                if payload._state.get("warm"):
+                    break
+                time.sleep(2)
+        kw = {}
+        if hasattr(os, "nice"):
+            kw["preexec_fn"] = lambda: os.nice(15)
+        root = os.path.dirname(HERE)
+        try:
+            subprocess.run([sys.executable, "-m", "nkp.pages", "build"], cwd=root, **kw)
+        except Exception as e:
+            print("page prebuild failed: %s" % e, flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+
+# ---------------------------------------------------------------- routes
+def _num(s):
+    s = (s or "").strip().translate(LATIN)
+    return int(s) if s.isdigit() else None
+
+
+def register(app, row_to_case, footer=None, donate=None, hosted=None):
+    CTX.update({"footer": footer or (lambda: ""), "donate": donate or (lambda: ""), "hosted": hosted,
+                "row_to_case": row_to_case})
+
+    @app.before_request
+    def _www():
+        host = request.host or ""
+        if host.startswith("www."):
+            u = request.url.replace("//" + host, "//" + host[4:], 1)
+            site = os.environ.get("NAJIRKOSH_SITE_URL", "")
+            if site.startswith("https://") and u.startswith("http://"):
+                u = "https://" + u[len("http://"):]     # straight to https, not via a second redirect
+            return redirect(u, 301)
+
+    @app.after_request
+    def _robots_header(resp):
+        p = request.path
+        if p.startswith(NOINDEX) or p.startswith(PRIVATE):
+            resp.headers["X-Robots-Tag"] = "noindex, follow"
+        return resp
+
+    @app.route("/case/<slug>")
+    def case_page(slug):
+        ix = index()
+        m = re.fullmatch(r"n-(\d+)", slug)
+        if m:
+            cid = int(m.group(1))
+        else:
+            m = re.fullmatch(r"([0-9०-९]+)(?:-(\d+))?", slug)
+            if not m:
+                abort(404)
+            dn = _num(m.group(1))
+            ids = ix["by_dn"].get(dn)
+            if not ids:
+                abort(404)
+            if m.group(2):
+                cid = int(m.group(2))
+                if cid not in ids:
+                    abort(404)
+            elif len(ids) > 1:
+                if slug != str(dn):
+                    return redirect("/case/%d" % dn, 301)
+                return send_page(cached("shared-%d" % dn, lambda: render_shared(dn)))
+            else:
+                cid = ids[0]
+        want = case_path(cid)
+        if not want:
+            abort(404)
+        if request.path != want:
+            return redirect(want, 301)
+        return send_page(cached("case-%d" % cid, lambda: render_case(full_case(cid))))
+
+    @app.route("/c/<int:cid>")
+    def case_by_id(cid):
+        p = case_path(cid)
+        if not p:
+            abort(404)
+        return redirect(p, 301)
+
+    @app.route("/case")
+    def case_by_query():
+        dn = _num(request.args.get("ni") or request.args.get("no"))
+        p = dn_path(dn) if dn is not None else None
+        if not p:
+            abort(404)
+        return redirect(p, 301)
+
+    @app.route("/nkp")
+    def nkp_years():
+        return send_page(cached("nkp", render_years))
+
+    @app.route("/nkp/<int:y>")
+    def nkp_year(y):
+        if not any(yy == y for yy, i in index()["issues"]):
+            abort(404)
+        return send_page(cached("nkp-%d" % y, lambda: render_year(y)))
+
+    @app.route("/nkp/<int:y>/<int:i>")
+    def nkp_issue(y, i):
+        if (y, i) not in index()["issues"]:
+            abort(404)
+        return send_page(cached("nkp-%d-%d" % (y, i), lambda: render_issue(y, i)))
+
+    def xml(body):
+        resp = Response(body, mimetype="application/xml")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
+    @app.route("/sitemap.xml")
+    def sitemap():
+        return xml(sitemap_index())
+
+    @app.route("/sitemaps/pages.xml")
+    def sitemap_p():
+        return xml(sitemap_pages())
+
+    @app.route("/sitemaps/cases.xml")
+    def sitemap_c():
+        return xml(sitemap_cases())
+
+    @app.route("/robots.txt")
+    def robots():
+        resp = Response(robots_txt(), mimetype="text/plain")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
+    @app.route("/api/viewer/me")
+    def viewer_me():
+        """What this visitor may open on a judgement page: law texts (on / locked behind an account / off) and who is signed in."""
+        from . import laws
+        have = laws.available()
+        out = {"hosted": bool(hosted), "user": None, "admin": False}
+        if hosted:
+            opts = hosted.law_options()
+            out["locked"] = bool(opts.get("locked"))
+            out["statutes"] = bool(opts.get("statutes") and have["statutes"])
+            out["dictionary"] = bool(opts.get("dictionary") and have["dictionary"])
+            info = hosted.site_info()       # who is signed in (the website's own module; none in the free edition)
+            if info.get("signed_in"):
+                out["user"] = info.get("name") or "Account"
+                out["admin"] = bool(info.get("admin"))
+                out["token"] = info.get("token")
+        else:
+            out.update({"locked": False, "statutes": have["statutes"], "dictionary": have["dictionary"]})
+        out["addons"] = [u for u in (f() for f in VIEWER_ADDONS) if u]
+        out["v"] = {n: _asset_v(n) for n in ("dictionary.js", "dictionary.css", "statutes.js", "statutes.css")}
+        resp = jsonify(out)
+        resp.headers["Cache-Control"] = "no-store, private"
+        return resp
+
+
+if __name__ == "__main__":
+    import sys
+    import time
+    if sys.argv[1:2] == ["build"]:
+        t = time.time()
+        sys.path.insert(0, os.path.dirname(HERE))
+        from nkp import pages as _self     # the imported module, which app.py registers (not this __main__ copy)
+        n = _self.build_all(pause=float(sys.argv[2]) if len(sys.argv) > 2 else 0.0)
+        print("made %d pages in %.0f s" % (n, time.time() - t), flush=True)

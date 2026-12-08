@@ -90,9 +90,18 @@ Click any case, in the list or on the graph, to open its details panel on the ri
   - **Summary:** outcome, bench (इजलास) as nkp.gov.np lists it (and the judgement's own wording when it differs), dates in BS and AD, case type, topics and principle tags.
   - **Precedents:** ↗ the cases it cites and ↙ the cases that cite it.
   - **Judges**, **Laws** and **Institutions**.
-- **Read full judgement** shows the whole text, with an index of the precedents it cites and the passages later cases quote from it.
+- **Read full judgement ↗** opens the whole text on the judgement's own page (see "A judgement's own page"). After a search, **Show in full judgement ↗** opens it with your words marked.
 
 Click a judge, act or institution anywhere to open its own page with all its cases.
+
+## A judgement's own page
+
+Every judgement also has a page of its own, the **judgement viewer**, at an address such as `najirkosh.com/case/10007` (the number is the नि.नं.). Open it with **Read full judgement ↗** in a case's panel, or type the address. It shows the title, citation, bench, judges and headnote principles, then the whole judgement as nkp.gov.np publishes it, with the precedents it cites and the later judgements that cite it beside it.
+
+- **Annotations** are on at first: cited judgements are links, acts and sections are marked, headnote passages and party lines are shaded, and passages later cases quote carry a "quoted by" tag. The **Annotations** switch above the text turns them off for plain reading, and **A− / A+** change the text size. Both choices are remembered. Select a word and press **शब्दकोश** for its meaning in the legal dictionary.
+- Click a marked act or section and its official text opens in a panel beside the judgement (at the bottom on a phone), with links to where this judgement cites it in the map and to the other judgements citing it. On najirkosh.com the official text needs a free account.
+- **View on nkp.gov.np** opens the original, and **Open in the map** opens the same case in the map.
+- **NKP issues**, at the bottom of every page, lists every Nepal Kanoon Patrika year and issue with its judgements.
 
 ## See how an act or section was cited
 

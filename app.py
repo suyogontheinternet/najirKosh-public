@@ -406,10 +406,10 @@ def site_footer():
     Each label is in both languages; the page shows the one in its <html lang> (Nepali unless English was picked)."""
     def a(href, ne, en, extra=""):
         return '<a href="%s"%s><span lang="ne">%s</span><span lang="en">%s</span></a>' % (href, extra, ne, en)
-    links = [a("/about", "बारेमा", "About"), a("/manual", "सहायता", "Manual")]
+    links = [a("/about", "बारेमा", "About"), a("/manual", "सहायता", "Manual"), a("/nkp", "ने.का.प. अङ्कहरू", "NKP issues")]
     if HOSTED:
         contact = HOSTED.config.CONTACT
-        links += [a("/terms", "सर्तहरू", "Terms"), a("/privacy", "गोपनीयता", "Privacy"), a("/refunds", "फिर्ता", "Refunds"),
+        links += ([a("/terms", "सर्तहरू", "Terms")] if HOSTED.config.TERMS_ON else []) + [a("/privacy", "गोपनीयता", "Privacy"), a("/refunds", "फिर्ता", "Refunds"),
                   a("mailto:" + contact, "सम्पर्क", "Contact", ' title="%s"' % contact)]
     links.append(a("https://nkp.gov.np/", "स्रोत: nkp.gov.np ↗", "Source: nkp.gov.np ↗", ' target="_blank" rel="noopener"'))
     return ('<footer class="site-foot"><div class="wrap">%s<span class="note"><span lang="ne">अनुसन्धानको साधन, कानूनी सल्लाह होइन</span>'
@@ -482,7 +482,8 @@ def home():
     # only the map's own parameters send people on; tracking tags (?utm_…, ?fbclid) or a cache-buster keep the welcome page
     if any(k in request.args for k in ("q", "g", "w", "p", "view")):
         return redirect("/search?" + request.query_string.decode("utf-8", "replace"), 302)
-    return _page("home.html")
+    from nkp import pages as _pg
+    return _page("home.html", _pg.home_head)
 
 
 @app.route("/search")
@@ -1047,6 +1048,8 @@ def _open_browser_when_ready(port):
 
 
 laws.register(app)
+from nkp import pages as _pages      # the judgement viewer, browse pages, sitemap and robots.txt (for search engines)
+_pages.register(app, row_to_case, footer=site_footer, donate=donate_button, hosted=HOSTED)
 if PRO:
     PRO.register(app, helpers=helpers, row_to_case=row_to_case)
 if HOSTED:

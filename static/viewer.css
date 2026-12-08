@@ -1,0 +1,149 @@
+/* NajirKosh: the judgement viewer and browse pages (nkp/pages.py). Built on home.css's header, footer and tones. */
+:root, [data-theme="paper"] { --act: #6F6B2C; --sec: #A8322D; --gold: #A67410; --nn-bg: #F2D477; --nn-ink: #1C1B19;
+  --hl-act: rgba(142, 138, 63, .22); --hl-sec: rgba(168, 50, 45, .12); }
+[data-theme="ink"] { --act: #BDB86E; --sec: #D8716B; --gold: #f2b84b; --nn-bg: #6A5214; --nn-ink: #FFF1C9;
+  --hl-act: rgba(185, 180, 106, .2); --hl-sec: rgba(216, 113, 107, .18); }
+
+html[lang="ne"] .site-nav [lang="en"], html[lang="ne"] .site-foot [lang="en"] { display: none; }
+.vw { padding-top: 26px; padding-bottom: 64px; }
+.vw .en { font-family: var(--grotesk); font-size: .78em; color: var(--ink-3); font-weight: 400; }
+.crumbs { font-family: var(--grotesk); font-size: 13px; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 26px; }
+.crumbs a { color: var(--ink-2); text-decoration: none; } .crumbs a:hover { color: var(--ink); text-decoration: underline; }
+.crumbs .sep { color: var(--rule-strong); }
+
+.vw-head .eyebrow { margin-bottom: 14px; }
+.vw-head h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(26px, 3.4vw, 38px); line-height: 1.3; margin: 0 0 10px; }
+.vw-cite { font-family: var(--sans); font-size: 15px; color: var(--ink-2); margin: 0 0 6px; }
+.vw-parties { font-family: var(--serif); font-size: clamp(20px, 2.2vw, 24px); line-height: 1.45; margin: 4px 0 18px; }
+.vw-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 8px; }
+:is(.vw, .law-pop, .law-sheet) .btn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--grotesk); font-size: 14px; font-weight: 500; padding: 8px 15px;
+  border: 1px solid var(--ink); background: transparent; color: var(--ink); text-decoration: none; cursor: pointer; text-transform: none; letter-spacing: normal; }
+:is(.vw, .law-pop, .law-sheet) .btn .en { color: inherit; font-size: 1em; }
+:is(.vw, .law-pop, .law-sheet) .btn:hover { background: var(--surface); color: var(--ink); }
+:is(.vw, .law-pop, .law-sheet) .btn.primary { background: var(--ink); color: var(--paper); }
+:is(.vw, .law-pop, .law-sheet) .btn.primary:hover { background: var(--ink-2); color: var(--paper); }
+:is(.vw, .law-pop, .law-sheet) .btn.small { padding: 5px 10px; font-size: 13px; }
+.vw-note { font-family: var(--grotesk); font-size: 13.5px; color: var(--ink-2); border-left: 2px solid var(--gold); padding: 4px 10px; }
+.unc { font-family: var(--mono); font-size: 10.5px; color: var(--gold); border: 1px solid var(--gold); padding: 0 4px; margin-left: 4px; vertical-align: 2px; cursor: help; }
+.meta { font-family: var(--grotesk); font-size: 12.5px; color: var(--ink-3); }
+.nn { display: inline-block; font-family: var(--mono); font-weight: 600; font-size: 12px; background: var(--nn-bg); color: var(--nn-ink); padding: 0 5px; margin-right: 4px; }
+
+.vw-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px 28px; margin: 22px 0 30px;
+  padding: 18px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.vw-facts dt { font-family: var(--grotesk); font-size: 12px; letter-spacing: .04em; color: var(--ink-3); }
+.vw-facts dd { margin: 2px 0 0; font-size: 15px; }
+.vw-facts a { text-decoration: none; } .vw-facts a:hover { text-decoration: underline; }
+
+.vw h2 { font-family: var(--display); font-weight: 700; font-size: 19px; margin: 0 0 12px; }
+.vw-heads { margin-bottom: 34px; }
+.vw-heads ol { margin: 0; padding-left: 22px; }
+.vw-heads li { font-family: var(--serif); font-size: calc(17px * var(--fs, 1)); line-height: 1.85; margin-bottom: 12px; padding-left: 4px; }
+.vw-heads .paras { font-family: var(--grotesk); font-size: 12px; color: var(--ink-3); margin-left: 6px; }
+
+.vw-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 44px; align-items: start; }
+.vw-texthead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.vw-texthead h2 { margin: 0; }
+.vw-texthead .fulltext, .vw-texthead .vw-jumps { flex-basis: 100%; }
+.vw-tools { display: inline-flex; align-items: center; gap: 8px; }
+.vw-tools .iconbtn { width: 30px; height: 28px; font-size: 14px; }
+.fs { display: inline-flex; border: 1px solid var(--rule-strong); }
+.fs button { background: none; border: 0; color: var(--ink-2); font-family: var(--grotesk); font-size: 13px; padding: 4px 9px; cursor: pointer; }
+.fs button + button { border-left: 1px solid var(--rule-strong); font-size: 15px; }
+.fs button:hover { color: var(--ink); background: var(--surface); }
+mark.hl { background: var(--nn-bg); color: var(--nn-ink); padding: 0 1px; }
+mark.hl.cur { outline: 2px solid var(--ink); }
+.hlbar { position: sticky; top: 8px; z-index: 5; display: flex; align-items: center; gap: 10px; flex-basis: 100%; font-family: var(--grotesk); font-size: 13px;
+  background: var(--surface); border: 1px solid var(--rule-strong); padding: 6px 10px; }
+.hlbar button { background: none; border: 1px solid var(--rule-strong); color: var(--ink); cursor: pointer; padding: 1px 8px; }
+.vw-jumps { font-family: var(--grotesk); font-size: 13px; margin: 0; color: var(--ink-3); }
+.vw-jumps a { color: var(--ink-2); }
+
+/* the Annotations switch: a real checkbox, so it works with JavaScript off */
+.ann-box { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ann-switch { display: inline-flex; align-items: center; gap: 8px; font-family: var(--grotesk); font-size: 13px; color: var(--ink-2); cursor: pointer; user-select: none; margin-left: auto; }
+.ann-switch .knob { width: 32px; height: 18px; border: 1px solid var(--ink-2); position: relative; border-radius: 10px; transition: background .15s; }
+.ann-switch .knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink-2); transition: transform .15s; }
+.ann-box:checked + .ann-switch .knob { background: var(--ink); border-color: var(--ink); }
+.ann-box:checked + .ann-switch .knob::after { transform: translateX(14px); background: var(--paper); }
+.ann-box:focus-visible + .ann-switch { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+.fulltext { font-family: var(--serif); font-size: calc(16.5px * var(--fs, 1)); line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
+.fulltext a { text-decoration: none; }
+/* quiet marks: thin underlines for links and laws, the faintest tint for passages */
+.ft-party { background: color-mix(in srgb, var(--act) 8%, transparent); }
+.ft-ratio { background: color-mix(in srgb, var(--sec) 6%, transparent); }
+.ft-quoted { background: color-mix(in srgb, var(--gold) 8%, transparent); }
+.ft-cite { color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+a.ft-cite:hover { text-decoration-color: var(--ink); }
+.ft-cite.ext { font-weight: 400; text-decoration-style: dotted; text-decoration-thickness: 1.5px; }
+.ft-law { padding: 0; border-top: 0; cursor: pointer; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+.ft-law.act { text-decoration-color: var(--act); }
+.ft-law.sec { text-decoration-color: var(--sec); }
+.ft-law:hover { background: var(--hl-sec); }
+.ft-law.sec.unclear { cursor: help; text-decoration-style: dashed; text-decoration-thickness: 1px; }
+.ft-law.sec.unclear:hover { background: none; }
+.ft-qtag { display: inline-block; font-family: var(--grotesk); font-size: 11px; line-height: 1.5; color: var(--ink-3); border: 1px solid var(--rule); background: var(--paper); padding: 0 6px; margin-right: 6px; vertical-align: 2px; border-radius: 8px; }
+.ft-law:focus-visible { outline: 2px solid var(--ink); }
+/* Annotations off: plain text (the links stay in the page, just unstyled) */
+.ann-box:not(:checked) ~ .fulltext :is(.ft-party, .ft-ratio, .ft-quoted, .ft-cite, .ft-law) { background: none; box-shadow: none; text-decoration: none; font-weight: inherit; border: 0; cursor: text; padding: 0; outline: 0; }
+.ann-box:not(:checked) ~ .fulltext a.ft-cite { pointer-events: none; color: inherit; }
+.ann-box:not(:checked) ~ .fulltext .ft-law { pointer-events: none; }
+.ann-box:not(:checked) ~ .fulltext .ft-qtag, .ann-box:not(:checked) ~ .vw-jumps { display: none; }
+
+.vw-source { font-family: var(--grotesk); font-size: 13px; color: var(--ink-3); border-top: 1px solid var(--rule); margin-top: 26px; padding-top: 12px; }
+.vw-side { position: sticky; top: 18px; max-height: calc(100vh - 36px); overflow: auto; padding-right: 4px; }
+.vw-list { margin-bottom: 28px; }
+.vw-list h2 { font-size: 16px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.vw-list .count { font-family: var(--mono); font-size: 12px; color: var(--ink-3); font-weight: 400; }
+.vw-list ul, .vw-cases, .vw-years { list-style: none; margin: 0; padding: 0; }
+.vw-list li { font-size: 14px; line-height: 1.5; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.vw-list li a { text-decoration: none; } .vw-list li a:hover { text-decoration: underline; }
+.vw-list .jump { color: var(--ink-3); margin-left: 4px; }
+
+.vw-cases li { padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 16px; }
+.vw-cases a { text-decoration: none; } .vw-cases a:hover { text-decoration: underline; }
+.vw-years { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 18px; }
+.vw-years a { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--rule); text-decoration: none; }
+.vw-years a:hover { border-color: var(--ink); background: var(--surface); }
+.vw-years b { font-family: var(--display); font-size: 20px; }
+
+/* the box a highlighted act or section opens */
+.law-pop { position: absolute; z-index: 60; width: min(340px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--ink);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .18); padding: 14px 16px; font-family: var(--grotesk); font-size: 13.5px; }
+.law-pop .lp-name { font-family: var(--sans); font-size: 16px; font-weight: 600; margin: 0 22px 8px 0; }
+.law-pop .lp-close { position: absolute; top: 6px; right: 8px; background: none; border: 0; font-size: 20px; color: var(--ink-2); cursor: pointer; }
+.law-pop p { margin: 6px 0; color: var(--ink-2); }
+.law-pop .lp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+@media (max-width: 900px) {
+  .vw-grid { grid-template-columns: 1fr; }
+  .vw-side { position: static; max-height: none; overflow: visible; }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 0 18px; }
+  .hide-sm { display: none; }
+  .site-nav { gap: 14px; }
+  .fulltext { font-size: calc(16px * var(--fs, 1)); line-height: 1.85; }
+  .vw-heads li { font-size: calc(16px * var(--fs, 1)); }
+  .ann-switch { margin-left: 0; }
+  .vw .btn { padding: 8px 12px; }
+  .vw-facts { grid-template-columns: 1fr 1fr; gap: 12px 18px; }
+}
+@media print {
+  .site-head, .site-foot, .vw-actions, .ann-switch, .vw-side, .nk-donate, .crumbs { display: none !important; }
+  .vw-grid { display: block; }
+}
+
+/* the official text of an act or section, in a sheet at the side; the judgement stays readable beside it */
+.law-sheet { box-sizing: border-box; position: fixed; z-index: 70; top: 0; right: 0; bottom: 0; width: min(560px, 46vw); overflow-y: auto; background: var(--paper);
+  border-left: 1px solid var(--ink); box-shadow: -8px 0 28px rgba(0, 0, 0, .14); padding: 16px 20px 28px; font-family: var(--grotesk); font-size: 13.5px; }
+.law-sheet .ls-top { display: flex; align-items: flex-start; gap: 10px; position: sticky; top: -16px; background: var(--paper); padding: 4px 0 6px; margin-top: -4px; }
+.law-sheet .lp-name { flex: 1; font-family: var(--sans); font-size: 17px; font-weight: 600; margin: 0; }
+.law-sheet .lp-close { background: none; border: 0; font-size: 24px; line-height: 1; color: var(--ink-2); cursor: pointer; }
+.law-sheet .lp-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.ft-law.on { background: color-mix(in srgb, var(--accent, #b8860b) 18%, transparent); }
+@media (min-width: 901px) { body.sheet-open .vw { margin-right: min(560px, 46vw); } }
+@media (max-width: 900px) { .law-sheet { width: 100%; left: 0; top: auto; height: 78vh; border-left: 0; border-top: 1px solid var(--ink); box-shadow: 0 -8px 28px rgba(0, 0, 0, .18); } }
+.vw-actions .btn.on { border-color: var(--ink); }
+.vw-savenote { flex-basis: 100%; font-family: var(--grotesk); font-size: 13px; color: var(--ink-2); }
+.vw-savenote:empty { display: none; }

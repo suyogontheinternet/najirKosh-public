@@ -3953,8 +3953,7 @@
         <dt>Case type</dt><dd>${c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(c.site_case_type)}" title="nkp.gov.np's मुद्दाको किसिम. Click for all cases of this type">${esc(c.site_case_type)}</span>` : ""}${procNe(c) && kindOf(c) !== c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(kindOf(c))}" title="${PROC_TIP}. Click for all cases of this type that came this way">${esc(procNe(c))}</span><span class="cmark" title="${PROC_TIP}">inferred</span>` : ""}${!c.site_case_type && !procNe(c) ? "—" : ""}</dd>
         <dt>Topics</dt><dd>${c.categories.map((x) => `<span class="badge clickable" data-filter="cat" data-v="${esc(x)}">${esc(x)}</span>`).join("") || "—"}${catUnc(c)}</dd>
         <dt>Principle tags</dt><dd>${c.principle_tags.map((x) => `<span class="badge clickable" data-filter="prin" data-v="${esc(x)}">${esc(x)}</span>`).join("") || "—"}</dd>
-      </dl>
-      ${fullTextBlock(c)}`;
+      </dl>`;
     const notes = (names) => names.map((n) => [n, asWritten(n)]).filter(([, h]) => h).map(([n, h]) => `<div class="hint">${esc(n)}: ${h}</div>`).join("");
     const judges = `<ul class="rows">${c.judges.map((j) => entLink("judge", j, casesOfEntity("judge", j).length)).join("") || "<li>—</li>"}</ul>${notes(c.judges)}
       <div class="hint">Click a judge for their cases, co-bench judges and most-applied laws.</div>`;
@@ -4045,7 +4044,7 @@
     const at = l.search(rx), a = Math.max(0, at - 220), z = Math.min(l.length, at + 320);
     const piece = (a > 0 ? "… " : "") + l.slice(a, z) + (z < l.length ? " …" : "");
     return `<div class="matchbox"><div class="rlabel">Where your search appears · ${NE(n)} mention${n === 1 ? "" : "s"} in this judgement
-        <button class="btn small" data-hitgo="1" title="Open the full judgement at the first mention; use ↑ ↓ there for the others">Show in full judgement</button></div>
+        <a class="btn small" href="/c/${c.id}?hl=${encodeURIComponent(searchTerms.filter((t) => t && t.length > 1).join("|"))}" target="_blank" rel="noopener" title="Open the full judgement at the first mention; use ↑ ↓ there for the others">Show in full judgement ↗</a></div>
       <div class="mtext">${highlightText(esc(piece))}</div></div>`;
   }
   // ↑ ↓ between the marked words in the open full judgement
@@ -4280,7 +4279,9 @@
   // the strip under a case's title
   function citeBar(key, cite, dn) { return `<div class="citebar" data-key="${key}" data-cite="${esc(cite)}" data-dn="${dn || ""}"></div>`; }
   function drawCiteBar(bar) {
-    bar.innerHTML = `<div class="citerow"><button class="btn small cite-copy" title="Copy: ${esc(bar.dataset.cite)}">Copy citation</button></div>`;
+    // a judgement in NajirKosh ("c:<id>") also gets its own page: the judgement viewer (nkp/pages.py), easy to share
+    const page = bar.dataset.key.startsWith("c:") ? `<a class="btn small" href="/c/${bar.dataset.key.slice(2)}" target="_blank" rel="noopener" title="The whole judgement on a page of its own (annotated), to read, print or share">Read full judgement ↗</a>` : "";
+    bar.innerHTML = `<div class="citerow"><button class="btn small cite-copy" title="Copy: ${esc(bar.dataset.cite)}">Copy citation</button>${page}</div>`;
     const b = bar.querySelector(".cite-copy");
     b.onclick = async () => {
       try { await navigator.clipboard.writeText(bar.dataset.cite); b.textContent = "Copied ✓"; } catch (e) { b.textContent = "Copy failed"; }
@@ -4417,7 +4418,7 @@
     { el: "#keybox", title: "The key precedents", text: "The decisions your topic relies on most, ranked by how often they are cited. Click one to read its parties, ratio decidendi, judges, laws and citations." },
     { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it." },
     // the details panel on the right: if no case is open yet, the guide opens the first key precedent to show it
-    { el: "#panel", title: "A case's details", tab: "sum", text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement shows the whole text exactly as nkp.gov.np publishes it." },
+    { el: "#panel", title: "A case's details", tab: "sum", text: "Opening a case shows its parties, bench and judges, the principle it decided (ratio decidendi), the laws it cites and where, and which judgements it cites and is cited by. Read full judgement opens the whole text, exactly as nkp.gov.np publishes it, on a page of its own." },
     { el: "#gravbox", title: "Group by · समूह", text: "Searches start as one map. Group by gathers the cases by judge, act, section, institution, principle or year, so patterns stand out; tick one or more. Clear puts them back." },
     { el: "#morebtn", title: "Your place is kept", text: "The address bar holds your search and the case you have open, so a refresh, a bookmark or Back brings you to the same place. This ⋯ menu has the Manual, and plays this guide again." },
   ];

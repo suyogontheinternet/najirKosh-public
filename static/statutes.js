@@ -128,6 +128,7 @@ window.najirKoshStatutes = (core) => {
 
   return {
     wirePanel: wireStatutes,
+    loadBox: loadStatute,   // the judgement viewer (static/viewer.js) fills its own box
     tourSteps: [
       { el: "#panel", tab: "laws", spot: "#detail .tabpane[data-pane=\"laws\"]", title: "The law itself, beside the judgement", text: "In a case, the Laws tab lists every act and section it cites. Click a section to see where and how the judgement uses it, together with the section's official text from the Law Commission (shown exactly as published, page by page)." },
     ],

@@ -11,9 +11,11 @@
   const DEV = /[ऀ-ॿ]/;
 
   // the box opens from the श button in the masthead, the D key, or a selected word
-  const fz = document.getElementById("fz-btn");
-  if (fz) fz.insertAdjacentHTML("beforebegin",
-    `<button id="dict-open" class="iconbtn dictbtn" title="Legal dictionary: कानूनी शब्दकोश, Nepal Law Commission (D). Or select a word and press the शब्दकोश chip" aria-label="Legal dictionary">श</button>`);
+  // (on the map, beside the masthead buttons; on a judgement page, in its #dict-slot)
+  const fz = document.getElementById("fz-btn"), slot = document.getElementById("dict-slot");
+  const openBtn = `<button id="dict-open" class="iconbtn dictbtn" title="Legal dictionary: कानूनी शब्दकोश, Nepal Law Commission (D). Or select a word and press the शब्दकोश chip" aria-label="Legal dictionary">श</button>`;
+  if (fz) fz.insertAdjacentHTML("beforebegin", openBtn);
+  else if (slot) slot.innerHTML = openBtn;
   document.body.insertAdjacentHTML("beforeend",
     `<button id="dict-chip" class="dict-chip hidden" type="button" title="Look up the selected words in the Law Commission's legal dictionary">शब्दकोश</button>
      <div id="dict-pop" class="dict-pop hidden" role="dialog" aria-label="Legal dictionary">
@@ -70,7 +72,7 @@
     else { pop.style.left = Math.max(8, innerWidth - pop.offsetWidth - 24) + "px"; pop.style.top = "64px"; }
   }
   function close() { pop.classList.add("hidden"); comp.classList.add("hidden"); }
-  $("dict-open").addEventListener("click", () => {
+  if ($("dict-open")) $("dict-open").addEventListener("click", () => {
     if (!pop.classList.contains("hidden")) { close(); return; }
     open(null); input.focus(); input.select();
     if (LOCKED) { body.innerHTML = lockedNote(""); return; }
@@ -80,7 +82,7 @@
   document.addEventListener("keydown", function onDictKey(e) {
     if (e.key === "Escape" && !pop.classList.contains("hidden")) { e.stopImmediatePropagation(); close(); return; }
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "d" || e.key === "D") { e.preventDefault(); $("dict-open").click(); }
+    if ((e.key === "d" || e.key === "D") && $("dict-open")) { e.preventDefault(); $("dict-open").click(); }
   }, true);
   document.addEventListener("mousedown", (e) => {
     if (!pop.classList.contains("hidden") && !(e.target.closest && e.target.closest("#dict-pop, #dict-open, #dict-chip"))) close();
