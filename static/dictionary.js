@@ -21,7 +21,7 @@
      <div id="dict-pop" class="dict-pop hidden" role="dialog" aria-label="Legal dictionary">
        <div class="dict-head"><span class="dict-title">कानूनी शब्दकोश <span class="dict-sub">Nepal Law Commission</span></span>
          <button id="dict-close" class="linkbtn" aria-label="Close dictionary" title="Close (Esc)">×</button></div>
-       <div class="dict-search"><input id="dict-q" type="search" placeholder="Type a word: अंश, हदम्याद, family…" autocomplete="off" aria-label="Word to look up">
+       <div class="dict-search"><input id="dict-q" type="search" placeholder="Type a word: अंश, हदम्याद, adalat, family…" autocomplete="off" aria-label="Word to look up">
          <div id="dict-complete" class="dict-complete hidden"></div></div>
        <div id="dict-body" class="dict-body" aria-live="polite"></div>
      </div>`);
@@ -97,13 +97,20 @@
       const my = ++compSeq;
       const list = await fetch("/api/dictionary/complete?q=" + encodeURIComponent(q)).then((r) => r.json()).catch(() => []);
       if (my !== compSeq) return;
-      comp.innerHTML = list.map((x) => `<button type="button" data-id="${x.id}">${esc(x.head)}</button>`).join("");
+      // headwords found from romanized letters (adalat -> अदालत) come last, under a "sounds like" label
+      let labelled = false;
+      comp.innerHTML = list.map((x) => {
+        if (!x.roman) return `<button type="button" data-id="${x.id}" data-head="${esc(x.head)}" lang="ne">${esc(x.head)}</button>`;
+        const lab = labelled ? "" : `<div class="dict-comp-label">Sounds like “${esc(q)}”: suggestions</div>`;
+        labelled = true;
+        return lab + `<button type="button" data-id="${x.id}" data-head="${esc(x.head)}"><span lang="ne">${esc(x.head)}</span> <span class="dict-rom">${esc(x.roman)}</span></button>`;
+      }).join("");
       comp.classList.toggle("hidden", !list.length);
     }, 150);
   });
   comp.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-id]");
-    if (b) { comp.classList.add("hidden"); input.value = b.textContent; showEntry(b.dataset.id); }
+    if (b) { comp.classList.add("hidden"); input.value = b.dataset.head; showEntry(b.dataset.id); }
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); comp.classList.add("hidden"); look(input.value); }
@@ -166,6 +173,12 @@
     const src = r.source || {};
     let h = "";
     if (r.status === "none") {
+      if (r.roman && r.roman.length) {
+        // romanized Nepali: the dictionary is in Devanagari, so offer headwords that sound like it, never as the answer
+        h += `<p class="dict-none">“${esc(q)}” is not an entry as typed. The dictionary is in Nepali script.</p>
+              <p class="dict-note">Suggestions: headwords that sound like “${esc(q)}”. Pick one to see its entry.</p>
+              <div class="dict-sugg">${r.roman.map((s) => `<button type="button" class="chip" data-id="${s.id}" data-head="${esc(s.head)}"><span lang="ne">${esc(s.head)}</span> <span class="dict-rom">${esc(s.roman)}</span></button>`).join("")}</div>`;
+      } else
       h += `<p class="dict-none">“${esc(q)}” is not in the Law Commission dictionary.</p>`;
       if (r.suggestions && r.suggestions.length)
         h += `<p class="dict-note">Possibly a different spelling of one of these. They are <b>not</b> a match for your word:</p>
@@ -179,7 +192,7 @@
       h += m.entries.map((e) => entryHtml(e, src)).join("");
     }
     body.innerHTML = h;
-    body.querySelectorAll(".dict-sugg [data-id]").forEach((b) => b.addEventListener("click", () => { input.value = b.textContent; showEntry(b.dataset.id); }));
+    body.querySelectorAll(".dict-sugg [data-id]").forEach((b) => b.addEventListener("click", () => { input.value = b.dataset.head || b.textContent; showEntry(b.dataset.id); }));
     body.scrollTop = 0;
   }
 })();

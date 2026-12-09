@@ -19,8 +19,13 @@ PREETI_LETTER = {"s": "क", "v": "ख", "u": "ग", "3": "घ", "": ""}
 PREETI_RE = re.compile(r"^([!@#$%^&*()]{1,3})([svu3]?)\s*=(?![!@#$%^&*()])")
 PREETI_ALONE = re.compile(r"^([!@#$%^&*()]{1,3})([svu3]?)$")   # the "=" left out: only taken as the next number
 PREETI_YEAR = re.compile(r"(?<![!@#$%^&*()])[@!][!@#$%^&*()]{3}(?![!@#$%^&*()])")
-PREETI_DATE = re.compile(r"([@!][!@#$%^&*()]{3})\s*[.]\s*([!@#$%^&*()]{1,2})\s*[.]\s*([!@#$%^&*()]{1,2})")
-SEC_RE = re.compile(r"^([0-9०-९]{1,3})([क-ह]?)\s*\.(?![0-9०-९])")
+# "@)^#÷!)÷!": Preeti's "÷" is the "/" between the parts of a date (2026-12-08: was "." only, so a 12-row list of
+# amendments dated that way was read as sections 1-12, the अन्तरिम संविधान's "धारा 12" among them)
+PREETI_DATE = re.compile(r"([@!][!@#$%^&*()]{3})\s*[.÷/]\s*([!@#$%^&*()]{1,2})\s*[.÷/]\s*([!@#$%^&*()]{1,2})")
+# not a cross-reference that a wrapped line happens to start with: "१०घ.को उपदफा (२) बमोजिम…" (2026-12-08)
+XREF = r"(?!\s*(?:को|का|की|मा|ले|बमोजिम|बमोशजम|बमोस्जम|बमोत्तजम|अनुसार|सम्म|देखि|वा|र|तथा)(?![ऀ-ॿ]))"
+XREF_RX = re.compile(XREF.replace("(?!", "(?=", 1))   # a cross-reference ("२५. मा ...", "७. बमोजिम"), not a heading
+SEC_RE = re.compile(r"^([0-9०-९]{1,3})([क-ह]?)\s*(?:\.|(?<=[0-9क-ह])=)(?![0-9०-९])")   # "1=": ASCII digits with Preeti's full stop
 SEC_ALONE = re.compile(r"^([0-9०-९]{1,3})([क-ह]?)\s*\.?$")   # the number on a line of its own
 LEAD_SYM = re.compile(r"^[^\wऀ-ॿ(!@#$%^&*)]+")
 # In the garbled text layer ख (and झ) both come out as the vowel sign "ि": "२६ि." is दफा २६ख. Which letter it is
@@ -28,7 +33,8 @@ LEAD_SYM = re.compile(r"^[^\wऀ-ॿ(!@#$%^&*)]+")
 SEC_AMBIG = re.compile(r"^([0-9०-९]{1,3})ि\s*\.(?![0-9०-९])")
 LETTERS = "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह"
 SEC_LOOSE = re.compile(r"^([0-9०-९]{1,3})([क-ह]?)\s+[ऀ-ॣ॰-ॿ]")   # the full stop left out by mistake
-DATE_RE = re.compile(r"([०-९]{4})\s*[।/.-]\s*([०-९]{1,2})\s*[।/.-]\s*([०-९]{1,2})")
+# Devanagari digits, some typed as ASCII ("२०५०।0७।0३", the 0 an ASCII zero): 2026-12-08, Devanagari-only missed those
+DATE_RE = re.compile(r"([०-९0-9]{4})\s*[।/.-]\s*([०-९0-9]{1,2})\s*[।/.-]\s*([०-९0-9]{1,2})")
 YEAR_RE = re.compile(r"[०-९]{4}")
 HEADER_Y = 50     # the "www.lawcommission.gov.np" line
 MAIN_SIZE = 10.8  # footnotes are set at about 10pt, the text at 12
@@ -127,14 +133,17 @@ def amend_dates(first_page_text):
         found = [tuple(x.translate(PREETI) for x in t) for t in PREETI_DATE.findall(first_page_text)]
     for y, m, d in found:
         try:
-            out.append("%04d-%02d-%02d" % (int(y.translate(DEV)), int(m.translate(DEV)), int(d.translate(DEV))))
+            x = "%04d-%02d-%02d" % (int(y.translate(DEV)), int(m.translate(DEV)), int(d.translate(DEV)))
         except ValueError:
-            pass
+            continue
+        if not out or out[-1] != x:   # a bold line is printed several times over: one date, not four
+            out.append(x)
     return out
 
 
 def find_sections(doc, jumps=True):
     starts, last = [], 0
+    in_sched = False
     ambiguous = set()   # indexes of starts read from "Nि." (ख or झ, see SEC_AMBIG)
     main = main_size(doc)
     page_marks = []   # per page: list of (y, glyph, year) for marks in the main text
@@ -156,7 +165,9 @@ def find_sections(doc, jumps=True):
         # the list of amending acts on the first pages: numbered rows with a date at the right
         date_ys = [r[1] for r in lines if r[0] > page.rect.width * 0.5 and (DATE_RE.search(r[3]) or PREETI_DATE.search(r[3]))] if pn <= 3 else []
         for x, y, size, t, marks in body:
-            if x > left + 18:
+            if starts and x > left + 60 and len(t) <= 40 and SCHED_RX.match(LEAD_SYM.sub("", t).strip()):
+                in_sched = True   # the schedules come after the last section: their numbered lists aren't sections
+            if in_sched or x > left + 18:
                 continue
             if any(abs(y - dy) < 9 for dy in date_ys):
                 continue
@@ -206,6 +217,8 @@ def find_sections(doc, jumps=True):
                 continue   # a big jump only for a full heading ("५२. समितिको गठनः"): the sections between were repealed
             if starts and num < last:
                 continue
+            if m and m.re is SEC_RE and XREF_RX.match(t, m.end()) and starts                     and not (num == last + 1 and not letter) and not (num == last and letter):
+                continue   # out of order and followed by "मा/को/बमोजिम": a line-wrapped cross-reference
             label = digits + letter
             if starts and starts[-1][0] == label:
                 continue
@@ -265,12 +278,39 @@ def find_mahal(doc):
     return starts, page_marks
 
 
+# a schedule's heading: "अनुसूची", "अनुसूची–१" (garbled "अिुसूची"), Preeti "cg'';"rL"
+SCHED_RX = re.compile(r"^(?:अ\S{0,2}ुसू\S{0,2}|cg';\"rL)\s*[–\-—]*\s*[0-9०-९!@#$%^&*()]{0,3}\s*$")
+
+
+def heads(doc):
+    """[(page, y)] of chapter headings ("परिच्छेद–९", "भाग ३") and schedule headings ("अनुसूची–१"): a section
+    ends at the next of these even when the next section comes later (2026-12-08: निजामती सेवा ऐन दफा ५८ ran on
+    into परिच्छेद–९'s heading and title, the next section being the first of that chapter)."""
+    from .match import CHAP_RX
+    out = []
+    main = main_size(doc)
+    for pn, page in enumerate(doc):
+        lines = page_lines(page)
+        top = footnote_top(lines, page.rect.height, main)
+        body = [r for r in lines if r[1] > HEADER_Y and (top is None or r[1] < top) and r[2] >= main and r[3]]
+        if not body:
+            continue
+        left = sorted(r[0] for r in body)[max(0, len(body) // 10)]
+        for x, y, size, t, marks in body:
+            t = LEAD_SYM.sub("", t).strip()
+            if x > left + 60 and len(t) <= 40 and (CHAP_RX.match(t) or SCHED_RX.match(t)):
+                out.append((pn, y))
+    return sorted(set(out))
+
+
 def index_doc(con, doc_id, path, kind=None, structure=None):
     doc = fitz.open(path)
     if structure == "mahal":
         starts, page_marks = find_mahal(doc)
+        hs = []
     else:   # with and without big jumps over repealed sections; the reading that finds more wins
         starts, page_marks = max(find_sections(doc, True), find_sections(doc, False), key=lambda x: len(x[0]))
+        hs = heads(doc)
     con.execute("DELETE FROM sections WHERE doc_id=?", (doc_id,))
     n_pages = doc.page_count
     for i, (label, pn, y, note) in enumerate(starts):
@@ -278,6 +318,9 @@ def index_doc(con, doc_id, path, kind=None, structure=None):
             pe, ye = starts[i + 1][1], starts[i + 1][2]
         else:
             pe, ye = min(n_pages - 1, pn + 2), doc[min(n_pages - 1, pn + 2)].rect.height
+        cut = next((h for h in hs if (pn, y + 3) < h < (pe, ye)), None)
+        if cut:
+            pe, ye = cut
         marks = []
         for p in range(pn, pe + 1):
             for my, g, yr, ordinal in page_marks[p]:

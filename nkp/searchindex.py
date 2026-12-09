@@ -131,13 +131,27 @@ def candidates(alt):
     words = [w for w in SPLIT.split(alt) if w]
     if not words:
         return set(), False
-    ids = None
+    phrase = len(words) > 1 or SPLIT.search(alt) is not None
+    ids, covered = None, set()
+    if len(words) > 1:
+        # a word followed by a number ("दफा 10", "धारा 5", "नं 4"): almost every judgement has both words
+        # somewhere, so without this ~9,000 texts were read to check the phrase (3-7 s on the first search).
+        # Both words of such a pair are then known to be there and need no scan of the word list.
+        for a, b in zip(words, words[1:]):
+            if b[0].isdigit():
+                got = _pair_ids(a, b)
+                if got is not None:
+                    ids = got if ids is None else ids & got
+                    covered.update((a, b))
+                    if not ids:
+                        return set(), phrase
     for w in sorted(words, key=len, reverse=True):
+        if w in covered:
+            continue
         s = _ids_for_word(w)
         ids = s if ids is None else ids & s
         if not ids:
             break
-    phrase = len(words) > 1 or SPLIT.search(alt) is not None
     return ids or set(), phrase
 
 
@@ -168,7 +182,8 @@ def verify(con, ids, phrase):
     got = _verified.get(k)
     if got and ids <= got[0]:
         return got[1] & ids
-    res = {cid for cid, blob in blobs(con, ids) if phrase in blob}
+    pb = phrase.encode("utf-8")      # checked on the raw bytes: decoding every candidate's text cost about a third
+    res = {cid for cid, blob in blobs(con, ids, raw=True) if pb in blob}
     if len(_verified) > 200:
         _verified.clear()
     _verified[k] = (ids, res)
@@ -201,6 +216,7 @@ def build_blobs():
         _build_blobs(key)
     finally:
         _blobs["building"] = False
+    build_pairs()       # (after a data update: the pairs follow the new copy)
 
 
 def _read_only():
@@ -242,8 +258,90 @@ def _build_blobs(key):
     _blobs.update({"key": key, "path": path})
 
 
-def blobs(con, ids):
-    """(case id, search text) for the given cases: from the compact copy when it is ready, else the database."""
+# ---------------------------------------------------------------- word-number pairs
+# {number token: {the word before it: case ids}} for every place a word is directly followed by a token that starts
+# with a digit ("दफा 10(1)" gives दफा -> 10). Lets a phrase like "दफा 10" be narrowed to the cases where those two
+# really stand side by side before any text is read. A superset, never a miss: in "उपदफा 100" the words end and
+# start with the typed ones, and that is what is looked up. Built in the background from the compact copy
+# (~40 s once per database version), saved to data/cache/pairs-<version>-<db time>.pkl; until it is ready the
+# search works as before, only slower.
+PAIRS_VERSION = "p1"
+_pairs = {"key": None, "map": None, "building": False}
+
+
+def _pairs_path(key):
+    return os.path.join(os.path.dirname(db.DB_PATH), "cache", "pairs-%s-%d.pkl" % (PAIRS_VERSION, int(key)))
+
+
+def build_pairs():
+    key = _key()
+    with _lock:
+        if key is None or _pairs["key"] == key or _pairs["building"]:
+            return
+        _pairs["building"] = True
+    try:
+        path = _pairs_path(key)
+        try:
+            with open(path, "rb") as f:
+                m = pickle.load(f)
+        except Exception:
+            m = None
+        if m is None:
+            if _blobs["key"] != key:
+                return          # needs the compact copy (reading the main database for this would take minutes)
+            m = {}
+            src = sqlite3.connect(_blobs["path"])
+            try:
+                for cid, z in src.execute("SELECT id, z FROM b"):
+                    toks = SPLIT.split(zlib.decompress(z).decode("utf-8"))
+                    seen = {(a, b) for a, b in zip(toks, toks[1:]) if a and b and b[0].isdigit()}
+                    for a, b in seen:
+                        d = m.get(b)
+                        if d is None:
+                            m[b] = d = {}
+                        arr = d.get(a)
+                        if arr is None:
+                            d[a] = arr = array("I")
+                        arr.append(cid)
+            finally:
+                src.close()
+            if _key() != key:
+                return
+            try:
+                tmp = path + ".tmp"
+                with open(tmp, "wb") as f:
+                    pickle.dump(m, f, protocol=pickle.HIGHEST_PROTOCOL)
+                os.replace(tmp, path)
+                for old in glob.glob(os.path.join(os.path.dirname(path), "pairs-*.pkl")):
+                    if old != path:
+                        try:
+                            os.remove(old)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        _pairs.update({"key": key, "map": m})
+    finally:
+        _pairs["building"] = False
+
+
+def _pair_ids(a, b):
+    """Cases where a word ending in a is directly followed by a token starting with b; None if not known yet."""
+    m = _pairs["map"]
+    if m is None or _pairs["key"] != _key():
+        return None
+    out = set()
+    for num, d in m.items():
+        if num.startswith(b):
+            for w, arr in d.items():
+                if w.endswith(a):
+                    out.update(arr)
+    return out
+
+
+def blobs(con, ids, raw=False):
+    """(case id, search text) for the given cases: from the compact copy when it is ready, else the database.
+    raw=True gives the text as UTF-8 bytes."""
     ids = list(ids)
     use = _blobs["path"] if _blobs["key"] is not None and _blobs["key"] == _key() else None
     if use is None and not _blobs["building"]:
@@ -258,10 +356,25 @@ def blobs(con, ids):
             marks = ",".join("?" * len(part))
             if src is not None:
                 for cid, z in src.execute("SELECT id, z FROM b WHERE id IN (%s)" % marks, part):
-                    yield cid, zlib.decompress(z).decode("utf-8")
+                    t = zlib.decompress(z)
+                    yield cid, (t if raw else t.decode("utf-8"))
             else:
                 for r in con.execute("SELECT id, search_blob FROM cases WHERE id IN (%s)" % marks, part):
-                    yield r[0], r[1] or ""
+                    t = r[1] or ""
+                    yield r[0], (t.encode("utf-8") if raw else t)
     finally:
         if src is not None:
             src.close()
+
+
+_order = {"key": None, "map": None}
+
+
+def pub_order(con):
+    """{case id: pub_order}, kept per database version. pub_order sits after the judgement text in the main
+    table, so reading it for every case on each search took 0.1 s warm but up to ~1.7 s when the PC's file cache
+    was cold."""
+    key = _key()
+    if _order["key"] != key or _order["map"] is None:
+        _order.update({"key": key, "map": {r[0]: r[1] for r in con.execute("SELECT id, pub_order FROM cases")}})
+    return _order["map"]

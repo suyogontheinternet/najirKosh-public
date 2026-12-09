@@ -48,7 +48,7 @@ window.najirKoshStatutes = (core) => {
     const inf = c && c.const_inf && c.const_inf[prov.split(" — ")[0]];
     // a case's section page (dated by the decision), a section's own page, or an act's प्रस्तावना
     const url = act != null ? `/api/statute/preamble?act=${encodeURIComponent(act)}`
-      : `/api/statute?${cid ? `case=${cid}&` : ""}prov=${encodeURIComponent(prov)}${inf ? "&const=" + inf : ""}`;
+      : `/api/statute?${cid ? `case=${cid}&` : ""}prov=${encodeURIComponent(prov)}${inf ? "&const=" + inf : ""}${box.dataset.guess ? "&guess=" + encodeURIComponent(box.dataset.guess) : ""}`;
     // an act's box has two parts, its प्रस्तावना and the प्रारम्भिक chapter after it, filled from one answer
     const fill = (html, r) => {
       const pre = box.querySelector('[data-part="pre"]'), pl = box.querySelector('[data-part="prelim"]');

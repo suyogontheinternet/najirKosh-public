@@ -233,6 +233,12 @@ def index_all(con, again=False):
             con.execute("UPDATE docs SET error=?, indexed_at=? WHERE id=?", ("index: %s" % e, now(), d["id"]))
         con.commit()
     log("indexing done")
+    if todo:   # misreadings to look at (nkp/statutes/qa.py); the list is rewritten in full by "python -m nkp.statutes.qa"
+        from . import qa
+        found = qa.check_docs(con, [d["id"] for d in todo])
+        serious = [(i, x) for i, xs in found.items() for x in xs if x[0] in qa.SERIOUS]
+        log("section checks: %d serious finding(s) in the files just indexed%s" % (
+            len(serious), "; run python -m nkp.statutes.qa for the list" if serious else ""))
 
 
 def running():

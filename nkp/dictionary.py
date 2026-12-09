@@ -6,6 +6,8 @@ An entry's text is returned exactly as stored, never reworded. How a word was ma
   phrase   a headword found inside a longer selection
   stemmed  found only after removing endings such as -को, -ले, -मा: uncertain, the app says so
   none     not in the dictionary; near spellings may be listed as "possibly", without a definition
+Romanized Nepali (adalat, nirnay) is never treated as an answer: roman_suggest() lists the headwords that sound like it
+(the same phonetic key as search, nkp/roman.py), as names only, for the person to pick.
 """
 import json
 import os
@@ -14,6 +16,7 @@ import sqlite3
 import threading
 import unicodedata
 
+from nkp import roman
 from nkp.db import ROOT
 
 DB = os.path.join(ROOT, "data", "dictionary.sqlite3")
@@ -63,9 +66,19 @@ def _index():
             for eid, head in con.execute("SELECT id, head FROM entries ORDER BY id"):
                 heads.append((key(head), head, eid))
             source = json.loads(con.execute("SELECT v FROM meta WHERE k='source'").fetchone()[0])
+            # romanized keys of each headword and its slash spellings: (key without spaces, key, trigrams, entry, roman)
+            rom, seen = [], set()
+            first = {eid: h.split("/")[0] for _, h, eid in heads}
+            for k, eid, kind in con.execute("SELECT key, entry_id, kind FROM keys WHERE kind='head'"):
+                rk = roman.key(k)
+                if not rk or (rk, eid) in seen:
+                    continue
+                seen.add((rk, eid))
+                rn = rk.replace(" ", "")
+                rom.append((rn, rk, roman.trigrams(rn), eid, roman.display(first.get(eid, k))))
             con.close()
             _ix = {"mtime": os.path.getmtime(DB), "keys": keys, "loose": loose_ix, "heads": heads, "source": source,
-                   "maxwords": max(len(k.split()) for k in keys)}
+                   "maxwords": max(len(k.split()) for k in keys), "roman": rom}
         return _ix
 
 
@@ -99,6 +112,43 @@ def strip_endings(word):
                 nxt = (w[:-len(s)], [s] + gone)
                 out.append(nxt)
                 todo.append(nxt)
+    return out
+
+
+def roman_suggest(q, limit=10):
+    """Headwords that sound like a romanized query ("adalat" -> अदालत), best first: same sound, then headwords starting
+    with it, then close spellings. Names only; the caller shows them as suggestions, never as the meaning."""
+    if not roman.has_latin(q) or re.search("[ऀ-ॿ]", q):
+        return []
+    qk = roman.phon(q)
+    qn = qk.replace(" ", "")
+    if len(qn) < 2:
+        return []
+    ix = _index()
+    heads = {eid: h for _, h, eid in ix["heads"]}
+    qt = roman.trigrams(qn)
+    hits = []
+    for rn, rk, tg, eid, disp in ix["roman"]:
+        if rn == qn:
+            score = 3.0
+        elif rn.startswith(qn) and (len(qn) >= 3 or len(re.sub("[^a-z]", "", q.lower())) >= 4):
+            score = 2.0 - min(0.9, (len(rn) - len(qn)) / 20)
+        else:
+            if abs(len(rn) - len(qn)) > 3:
+                continue
+            score = len(qt & tg) / max(1, len(qt | tg))
+            if score < 0.45:
+                continue
+        hits.append((-score, len(heads[eid]), eid, disp))
+    hits.sort()
+    out, seen = [], set()
+    for _, _, eid, disp in hits:
+        if eid in seen:
+            continue
+        seen.add(eid)
+        out.append({"id": eid, "head": heads[eid], "roman": disp})
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -142,6 +192,11 @@ def lookup(q):
         res["status"] = "phrase" if any(m["how"] == "phrase" for m in res["matches"]) else "stemmed"
         return res
 
+    # romanized Nepali: headwords that sound like it, as names only
+    if roman.has_latin(k):
+        res["roman"] = roman_suggest(k)
+        return res
+
     # not found: near spellings, as names only
     sugg = []
     tries = [k] + [s for s, _ in strip_endings(k)]
@@ -168,13 +223,20 @@ def complete(prefix, limit=12):
                 out += [(None, i) for i in ids]
     heads = {eid: h for _, h, eid in ix["heads"]}
     seen, res = set(), []
+    # typed in Latin letters: English terms first (at most half the list), then Nepali headwords that sound like it
+    eng_limit = limit // 2 if re.match("[a-z]", p) else limit
     for h, eid in out:
         if eid in seen:
             continue
         seen.add(eid)
         res.append({"id": eid, "head": heads[eid]})
-        if len(res) >= limit:
+        if len(res) >= eng_limit:
             break
+    if re.match("[a-z]", p):
+        for r in roman_suggest(p, limit):
+            if r["id"] not in seen and len(res) < limit:
+                seen.add(r["id"])
+                res.append(r)
     return res
 
 

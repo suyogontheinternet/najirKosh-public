@@ -161,17 +161,109 @@ LEAD_JUNK = re.compile(r"^(?:(?:रहेक[ोाी]|घर\s*भ[ैइई]|
 ADDRESSY = re.compile(r"म\.\s*न\.\s*पा|का\.\s*जि|जि\.|जिल्ला|वडा|गा\.?\s*वि\.?\s*स|गाउँ\s*विकास|नगरपालिका|गाउँपालिका|न\.\s*पा|अञ्चल|स्थित|हाल|साबिक|प्रदेश|टोल|मार्ग|घर\s*भई")
 
 
+# 2026-12-08 (Suyog: a party is only ever a natural or a legal person). A workplace, a post or rank, an address or a
+# "…को तर्फबाट" clause before a person's name is a description, not the party: "सर्वोच्च अदालतमा कार्यरत रेखा
+# विशेषज्ञ (रा.प.द्वि.प्रा) केशवबहादुर थापा क्षेत्री" is केशवबहादुर थापा क्षेत्री. These were missed because the
+# office named in the description was taken as the party (the `inst` shortcut ran first).
+WORK_OR_REP = re.compile(r"(?:^|\s|मा)कार्यरत्?\s+|(?:को|का|की)\s*तर्फ[बव]ाट\s+")
+POST_WORDS = re.compile(
+    r"\([^)]*\)|(?<!\S)(?:ऐ\s*\.\s*(?:को|का|की)?|(?:अख्तियार|अधिकार)\s*प्राप्त\S*|\S*(?:अधिकृत|सुब्बा|खरिदार|विशेषज्ञ|निर्देशक|"
+    r"अध्यक्ष|सञ्चालक|संचालक|प्र[बव]न्धक|प्र[बव]न्ध|सचिव|प्रमुख|सदस्य|कर्मचारी|शिक्षक|प्राध्यापक|इ[न्ञ]्?जिनियर|निरीक्षक|"
+    r"प्रहरी|हवल्दार|जवान|सिपाही|चिकित्सक|डाक्टर|लेखापाल|प्रशासक|सहायक|अधिकारी|रजिस्ट्रार|श्रेणी|प्रोप्राइटर|प्रतिनिधि|"
+    r"कार्यकारी|मुख्य|वरिष्ठ|कनिष्ठ|तह|पदमा|पद|अधिवक्ता|व्यवस्थापक|म्यानेजिं?ङ्?ग?|मेनेजिं?ङ्?ग?|म्यानेजर|मेनेजर|मैनेजर|"
+    r"डाइरेक्टर|डाईरेक्टर|डाइरेक्टर|एक्जेक्यु?टिभ|प्रधानपञ्च|होल्डर|नियुक्त)(?=\s|$|,))")
+
+
+def person_after(s):
+    """The person named after a workplace ("…मा कार्यरत") or representation ("…को तर्फबाट") clause, without
+    their post; None when what is left isn't plainly a person's name (then the older rules decide)."""
+    ms = list(WORK_OR_REP.finditer(s))
+    if not ms:
+        return None
+    t = re.sub(r"\s*समेत\s*$", "", s[ms[-1].end():]).strip(" ,।")
+    last = None
+    for m in POST_WORDS.finditer(t):
+        last = m
+    if last:
+        t = t[last.end():].strip(" ,।")
+    t = re.sub(r"^(?:श्री|श्रीमती|सुश्री)\s+", "", t)
+    t = re.sub(r"\s+(?:एवं|एवम्|तथा|र|साथै)$", "", t)
+    t = re.sub(r"^(?:(?!डा\.)[ऀ-ॿ]{1,4}\.\s?){2,}\s*", "", t)   # a rank written short: "ना.सु.", "प्र.ना.नि." (not "डा.")
+    w = t.split()
+    if not 2 <= len(w) <= 5 or re.search(r"\d|[,।:ः()]", t) or ADDRESSY.search(t) or _org_unit(t)             or re.fullmatch(r"(?:को|का|की|मा|ले|बाट)", w[-1]) or re.search(r"(?:को|बाट)$", w[-1]):   # not "कार्की", "शर्मा", "काफ्ले"
+        return None
+    return t
+
+
+# "<office>को तर्फबाट <post> <person>": the party is shown as "<office>को तर्फबाट <person>" (Suyog 2026-12-08), where
+# the office is the LAST one named before the clause (an address, "…मा कार्यरत", "…कार्यालय रहेको" before it is
+# description) and the person is the name alone ("अधिकारप्राप्त ऐ. का सञ्चालक तथा आफ्नो हकमासमेत" dropped).
+# "आफ्नो तर्फबाट" (on their own behalf) is not such a clause.
+BEHALF_RX = re.compile(r"(?<!आफ्न)(?<!आफ्नै)(?<!आफ्नो )(को|का|की)\s*तर्फ[बव]ाट(?=\s)")
+OWN_BEHALF = re.compile(r"(?:(?:तथा|र|एवं|एवम्|साथै)\s*)?आफ्न[ोै]\s*(?:हकमा|तर्फ[बव]ाट)\s*(?:पनि\s*)?(?:समेत\s*)?|"
+                        r"(?:अख्तियार|अधिकार)\s*प्राप्त\s*(?:भई|भै|गरी)?\s*|(?<!\S)(?:भई|भै|एवं|एवम्|तथा|र)(?=\s)")
+OFFICE_LEAD = re.compile(r"^.*(?:(?:अव)?स्थित|रहेक[ोाी]|भएक[ोाी]|[बव]स्ने|(?<!\S)भई|(?<!\S)भै|कार्यरत्?|हकमा\s*(?:समेत)?|"
+                         r"(?:हरू|हरु)(?:को|का|की)\s+(?:आधिकारिक\s+)?(?:ट्रेड\s*युनियन|संस्था|संगठन)?)(?=\s)")
+
+
+def office_before(t):
+    """The last office or organisation named in t (the text before "को तर्फबाट"), or None when unclear."""
+    t = OFFICE_LEAD.sub("", t).strip(" ,।")
+    segs = [x.strip() for x in t.split(",")]
+    while len(segs) > 1 and (ADDRESSY.search(segs[0]) or segs[0].split()[-1:] and segs[0].split()[-1] in DISTRICTS):
+        segs.pop(0)   # "काठमाडौं जिल्ला, <office>" (a comma inside a name, "महिला, कानून र विकास मञ्च", stays)
+    t = ", ".join(segs)
+    t = re.sub(r"^(?:श्री\s+|मुख्य\s+कार्यालय\s+)", "", t).strip(" ,।")
+    w = t.split()
+    if not w or len(w) > 9 or re.search(r"\d|वडा|वार्ड|टोल|मार्ग|[बव]स्ने|घर\s*भई|(?<!\S)हाल(?!\S)|साबिक", t) or re.match(r"(?:ऐ\s*\.|सो\s|उक्त\s|निज|ऐ\s)", t):
+        return None
+    return t
+
+
+def behalf_parts(s):
+    """(office, को/का/की, person) for "<office>को तर्फबाट <post> <person>", or None. office is None when unclear."""
+    ms = list(BEHALF_RX.finditer(s))
+    if not ms:
+        return None
+    m = ms[-1]
+    after = s[m.end():]
+    after = re.sub(r"^.*[बव](?:स्|स)ने(?=\s)", "", after)        # "… ऐ.ऐ. बस्ने <person>"
+    after = re.sub(r"\s*(?:समेत\s*)?(?:विरुद्ध|विरूद्ध|विरुद्व)\s*$", "", after)   # "… विरुद्ध" ran on from the next line
+    rest = OWN_BEHALF.sub(" ", after).strip(" ,।")
+    who = person_after("को तर्फबाट " + rest)
+    if not who:
+        # no one named, only the post ("कर कार्यालय नेपालगंजकोतर्फवाट प्रमुख कर अधिकृत"): the post stands for the person
+        post = re.sub(r"^(?:ऐ\s*\.\s*(?:ऐ\s*\.?)?\s*(?:को|का|की)?\s*)", "", rest).strip(" ,।")
+        if not post or len(post.split()) > 4 or len(POST_WORDS.sub("", post).split()) > 1 or not POST_WORDS.search(post) or re.search(r"\d", post):
+            return None
+        office = office_before(s[:m.start()])
+        return (office, m.group(1), post) if office else None
+    return office_before(s[:m.start()]), m.group(1), who
+
+
 def short_party(name, inst=None):
     """The party's own name, without addresses or family descriptions.
     '…बस्ने वर्ष 21 को राजेन्द्रबहादुर शाही' -> 'राजेन्द्रबहादुर शाही'; '…को जाहेरीले नेपाल सरकार' -> 'नेपाल सरकार';
     an organisation party -> its name (from the institution extractor when it found one)."""
     s = norm(name or "").replace("समेत", " समेत")
     s = re.sub(r"।(?=\S)", ".", s)                         # "प्रा।लि", "नं।31" written with a danda
+    s = re.sub(r"\s*(?:विरुद्ध|विरूद्ध|विरुद्व)\s*$", "", s)   # the next line's "विरुद्ध" ran on
     plus = " समेत" if re.search(r"समेत\s*$", s) else ""
+    from nkp import partycheck as _pc
+    g = _pc.gov_by(norm(name or ""))
+    if g:   # Suyog 2026-12-08: "<requester>को प्रतिवेदनले नेपाल सरकार", with whose report it is
+        return g
     if re.search(r"नेपाल\s*सरकार\s*$", s):
         return "नेपाल सरकार"
     if re.search(r"श्री\s*5\s*को\s*सरकार\s*$", s):      # the old name of the government: श्री is part of it
         return "श्री 5 को सरकार"
+    b = behalf_parts(s)
+    if b:   # Suyog 2026-12-08: "<office>को तर्फबाट <person>", the last office named before the clause and the person
+        office, conn, who = b
+        return (f"{office}{conn} तर्फबाट {who}" if office else who) + plus
+    who = person_after(s)
+    if who:   # "<office>मा कार्यरत <post> <person>"
+        return who + plus
     if inst:
         return inst + plus
     if s.startswith("नेपाल सरकार,"):          # "नेपाल सरकार, गृह मन्त्रालय…" -> the ministry
@@ -258,6 +350,11 @@ def _place_only(u):
             or (len(w) == 2 and w[-1] in DISTRICTS))     # "पुल्चोक ललितपुर": a locality and its district
 
 
+def _partycheck_behalf(name):
+    from nkp import partycheck
+    return partycheck.BEHALF.fullmatch(name or "")
+
+
 def written_parties(pg, pd):
     """Party names and descriptions in the page's own words. A heading that can't be matched shows the whole
     description as written instead of the app's shortened form."""
@@ -278,6 +375,13 @@ def written_parties(pg, pd):
                 if all(_place_only(u) or (len(u.split()) <= 2 and not _org_unit(u) and not re.search(r"\d|स्थित|[बव]स्ने|भई|को$|का$", u))
                        for u in units):
                     name = base + " समेत"
+        b = _partycheck_behalf(p["name"]) if name is None else None
+        if b:   # "<office>को तर्फबाट <person>" (Suyog 2026-12-08): each part as the page writes it
+            person = re.sub(r"\s+समेत$", "", b.group(3))
+            o = pg.exact(b.group(1), head=True) or pg.exact(b.group(1))
+            w = pg.exact(person, head=True) or pg.exact(person)
+            if o and w:
+                name = f"{o}{b.group(2)} तर्फबाट {w}" + (" समेत" if person != b.group(3) else "")
         if name is None:
             name = raw if raw is not None else p["name"]
             if raw is None:
@@ -409,7 +513,7 @@ def site_footer():
     links = [a("/about", "बारेमा", "About"), a("/manual", "सहायता", "Manual"), a("/nkp", "ने.का.प. अङ्कहरू", "NKP issues")]
     if HOSTED:
         contact = HOSTED.config.CONTACT
-        links += ([a("/terms", "सर्तहरू", "Terms")] if HOSTED.config.TERMS_ON else []) + [a("/privacy", "गोपनीयता", "Privacy"), a("/refunds", "फिर्ता", "Refunds"),
+        links += ([a("/terms", "सर्तहरू", "Terms")] if HOSTED.config.TERMS_ON else []) + [a("/privacy", "गोपनीयता", "Privacy")] + ([a("/refunds", "फिर्ता", "Refunds")] if HOSTED.config.REFUNDS_ON else []) + [
                   a("mailto:" + contact, "सम्पर्क", "Contact", ' title="%s"' % contact)]
     links.append(a("https://nkp.gov.np/", "स्रोत: nkp.gov.np ↗", "Source: nkp.gov.np ↗", ' target="_blank" rel="noopener"'))
     return ('<footer class="site-foot"><div class="wrap">%s<span class="note"><span lang="ne">अनुसन्धानको साधन, कानूनी सल्लाह होइन</span>'
@@ -536,10 +640,50 @@ def cases():
     from flask import Response
     from nkp import payload
     st = payload.ensure(helpers())
-    resp = Response(st["cases_gz"], mimetype="application/json")
-    resp.headers["Content-Encoding"] = "gzip"
+    gz = st["cases_gz"]
+    # an ETag lets a returning browser (phones above all) keep its copy: "no-cache" still asks every time, and a
+    # 304 answer costs nothing, instead of the ~4 MB again
+    if _CASES_ETAG[0] is not gz:
+        import hashlib
+        _CASES_ETAG[:] = [gz, '"c-' + hashlib.md5(gz).hexdigest()[:20] + '"']
+    tag = _CASES_ETAG[1]
+    if tag in (request.headers.get("If-None-Match") or ""):
+        resp = Response(status=304)
+    else:
+        resp = Response(gz, mimetype="application/json")
+        resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["ETag"] = tag
     resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Vary"] = "Accept-Encoding"
     return resp
+
+
+_CASES_ETAG = [None, None]
+_QUICK = [None, None, None]   # [the cases list, {id: row}, Counter of how often each नि.नं. is cited]
+
+
+@app.route("/api/quick")
+def quick_rows():
+    """A few rows of the lean index for a phone's first results, shown while the whole index (~4 MB) is still on its
+    way. ?ids=1,2,3 (a search's matches, at most 400); with &top=N the N most-cited of them (then the search's own
+    order), else the first 30 as given."""
+    from collections import Counter
+    from nkp import payload
+    try:
+        ids = [int(x) for x in (request.args.get("ids") or "").split(",") if x.strip()][:400]
+        top = min(int(request.args.get("top") or 0), 30)
+    except ValueError:
+        abort(400)
+    cases = payload.cases_list(helpers())
+    if _QUICK[0] is not cases:
+        cites = Counter(k["decision_no"] for c in cases for k in c["cited"] if k.get("decision_no"))
+        _QUICK[:] = [cases, {c["id"]: c for c in cases}, cites]
+    by, cites = _QUICK[1], _QUICK[2]
+    rows = [by[i] for i in ids if i in by]
+    if top:
+        order = {c["id"]: n for n, c in enumerate(rows)}
+        rows = sorted(rows, key=lambda c: (-cites.get(c["decision_no"], 0), order[c["id"]]))[:top]
+    return jsonify(rows[:30])
 
 
 @app.route("/api/bootstrap")
@@ -729,10 +873,14 @@ def terms(q, drop=(), notes=None, spell=None):
     except ValueError:
         parts = q.split()
     out, conv = [], []
+    from nkp import english
+    latin_words = [norm(p).lower() for p in parts if roman.has_latin(p)]
     for p in parts:
         p = norm(p).lower()
         if not p:
             continue
+        if len(parts) > 1 and english.is_stop(p) and len(latin_words) > 1:
+            continue        # "of" in "rule of law" is not a word to find in Nepali judgements
         alts = [p]
         for en, ne in SYN.items():
             if p == en or (len(p) > 3 and en.startswith(p)):
@@ -740,7 +888,7 @@ def terms(q, drop=(), notes=None, spell=None):
         if roman.has_latin(p) and not p.isdigit():
             en_alts = [norm(x).lower() for x in payload.english_terms(p)]
             alts += en_alts
-            if not en_alts and len(alts) == 1:
+            if not en_alts and len(alts) == 1 and not english.is_english(p):
                 # romanized Nepali ("jagga"): search its one best Devanagari word instead (and the word as typed
                 # only where judgements write it); an English word with a translation is not read as Nepali
                 # sounds too ("bail" is not "विल" or "भाइलाल")
@@ -756,8 +904,20 @@ def terms(q, drop=(), notes=None, spell=None):
     ql = q.lower().strip()
     if len(parts) > 1 and roman.has_latin(q):
         # a multi-word English term ("natural justice") or a romanized name or phrase ("muluki aparadh samhita")
-        ne = payload.english_terms(ql) if ql in payload.english_map() else []
-        if not ne:
+        found = english.lookup(ql) if english.ready() else []
+        if found and not any(it["sure"] for it in found):
+            # only a guess for the whole phrase: also put it together from its words (heinous crime: जघन्य अपराध too)
+            found += english.phrase(ql, exists=_phrase_exists)
+        ne = [it["t"] for it in found]
+        if not ne and ql in payload.english_map():
+            ne = payload.english_terms(ql)
+        if not ne and english.ready():
+            # not in the table as a whole: put it together from its words ("heinous crime" -> जघन्य अपराध), keeping
+            # only phrases the judgements use
+            ne = [it["t"] for it in english.phrase(ql, exists=_phrase_exists)]
+        if ne:
+            conv = []       # an English topic: no word of it is romanized Nepali ("rule of law" is not "rule of लाभ")
+        if not ne and not all(english.is_english(w) for w in ql.split()):
             qn = len(roman.phon(q).replace(" ", ""))
             # only a name that is about the whole query, not one that merely contains it ("jagga bikri" is not
             # "जग्गा बिक्री वितरण छानविन आयोग"): those words are searched one by one instead
@@ -768,11 +928,41 @@ def terms(q, drop=(), notes=None, spell=None):
             if ne and ql not in drop and norm(ne[0]).lower() not in drop:
                 conv = [{"from": ql, "to": norm(ne[0]).lower(), "others": [], "phrase": True}]
         if ne:
-            out = [[ql] + [a for a in (norm(x).lower() for x in ne) if a not in drop]]
+            out = [list(dict.fromkeys([ql] + [a for a in (norm(x).lower() for x in ne) if a not in drop]))]
     if notes is not None:
         notes.extend(conv)
     if spell is not None:
         out = [add_spellings(alts, drop, spell) for alts in out]
+    return out
+
+
+def _phrase_exists(p):
+    """True if some judgement has this Devanagari phrase (word index, then the texts of the few candidates)."""
+    from nkp import searchindex
+    if not searchindex.ready():
+        return True
+    ids, _ = searchindex.candidates(p)
+    return bool(ids) and bool(searchindex.verify(db.connect(), ids, p))
+
+
+def english_info(ts):
+    """For the page: where each Nepali word searched for an English topic came from, and whether it is sure:
+    {nepali: {"en": the English, "src": label, "sure": bool}}."""
+    from nkp import english
+    if not english.ready():
+        return {}
+    out = {}
+    for alts in ts:
+        en = alts[0]
+        if not roman.has_latin(en):
+            continue
+        its = english.lookup(en)
+        if " " in en and not any(it["sure"] for it in its):
+            its = its + english.phrase(en)
+        for it in its:
+            t = norm(it["t"]).lower()
+            if t in alts and t not in out:
+                out[t] = {"en": en, "src": english.label(it), "sure": it["sure"]}
     return out
 
 
@@ -828,6 +1018,8 @@ def search():
     if spell and data.get("terms"):
         used = {a for alts in data["terms"] for a in alts}
         data["spellings"] = {v: n for v, n in spell.items() if v in used}
+    if data.get("terms") and roman.has_latin(q):
+        data["english"] = english_info(data["terms"])     # where each Nepali word for an English topic came from
     if data.get("terms") is not None and "number" not in data:
         data["unmatched"] = unmatched(terms(q)) if roman.has_latin(q) else []   # (words you removed don't count)
         data["dropped"] = sorted(drop)
@@ -970,14 +1162,17 @@ def search_core(q, drop, names=(), spell=None):
     from nkp import searchindex
     if searchindex.wait():
         # word index in memory: candidates first, then only their texts are read for ranking and snippets
-        if '"' not in q and len(ts) > 1:
+        # (not for English words that were given their Nepali: "dowry death" written in English in one judgement
+        # must not stop the search for दाइजो and मृत्यु in the others)
+        english_words = roman.has_latin(q) and not conv and any(len(alts) > 1 for alts in ts)
+        if '"' not in q and len(ts) > 1 and not english_words:
             cand, _ = searchindex.candidates(phrase)
             if cand and searchindex.verify(con, cand, phrase):
                 ts = [[phrase]]
                 if spell is not None and not names:
                     ts = [add_spellings(ts[0], drop, spell)]
         ids = list(searchindex.search(ts, con))
-        order = {r[0]: r[1] for r in con.execute("SELECT id, pub_order FROM cases")}
+        order = searchindex.pub_order(con)
         ids.sort(key=lambda i: -(order.get(i) or 0))
         res, first = [], ts[0] if ts else []
         look = ids[:1500]
@@ -991,7 +1186,7 @@ def search_core(q, drop, names=(), spell=None):
         rest = [i for i in ids[1500:]]
         return jsonify({"ids": [x["id"] for x in res] + rest, "results": res[:300], "terms": ts, "converted": conv})
     # unquoted multi-word query: prefer the exact phrase when it occurs anywhere
-    if '"' not in q and len(ts) > 1 and con.execute(
+    if '"' not in q and len(ts) > 1 and not (roman.has_latin(q) and not conv and any(len(a) > 1 for a in ts)) and con.execute(
             "SELECT 1 FROM cases WHERE instr(search_blob, ?) > 0 LIMIT 1", (phrase,)).fetchone():
         ts = [[phrase]]
     sql, args = "SELECT id, search_blob FROM cases WHERE 1=1", []

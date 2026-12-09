@@ -241,6 +241,50 @@
   // of waiting ~2 s for the index first
   const PREFETCH = qs.has("q") && location.hash.length <= 1 && !/^\s*$/.test(qs.get("q")) ? { q: qs.get("q").trim(), p: null } : null;
   if (PREFETCH) PREFETCH.p = fetch("/api/search?q=" + encodeURIComponent(PREFETCH.q)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  // phones only: a quick answer while the whole index (~4 MB) is still on its way. Grey placeholder rows at once,
+  // then the search's first matches (a few rows from /api/quick); the usual ranked list replaces them once the
+  // index is in. A row tapped meanwhile opens as soon as it can. (Desktop never gets any of this.)
+  const PHONE0 = matchMedia("(max-width: 760px), (max-height: 500px) and (max-width: 1000px)").matches;
+  let quickPending = null;
+  const quickOn = () => !fullReady && $("keylist").dataset.quick === "1";
+  if (PHONE0 && ARRIVING) {
+    $("keylist").dataset.quick = "1";
+    $("keytitle").textContent = "Loading…";
+    $("keylist").innerHTML = Array.from({ length: 6 }, () => `<li class="skel" aria-hidden="true"><i></i><i></i><i></i></li>`).join("");
+    if (PREFETCH) PREFETCH.p.then(async (r) => {
+      if (!r || !r.ids || !r.ids.length || !quickOn()) return;
+      // the matches most often cited by other judgements first (the full list then ranks them as usual)
+      const pool = (r.results && r.results.length ? r.results.map((x) => x.id) : r.ids).slice(0, 300);
+      const rows = await fetch("/api/quick?top=10&ids=" + pool.join(",")).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      if (!rows || !rows.length || !quickOn()) return;
+      const one = r.number && rows.length === 1 ? rows[0] : null;
+      $("keytitle").textContent = one ? `नि.नं. ${NE(one.decision_no)}` : `Leading matches for “${trunc(PREFETCH.q, 40)}”`;
+      $("keylist").innerHTML = rows.map((c) => `
+        <li class="quick${one ? " one" : ""}" data-key="${c.id}" tabindex="0">
+          <div class="kt">${nn(c.decision_no)} ${esc(one ? c.subject : trunc(c.subject, 60))}</div>
+          <div class="kr">${nkpRef(c)}${c.decision_date_bs ? ` · ${NE(c.decision_date_bs.slice(0, 4))}` : ""}</div>
+          ${c.party_line ? `<div class="kparty">${esc(c.party_line)}</div>` : ""}
+          ${c.key_principle ? `<div class="kp${one ? " open" : ""}">${esc(c.key_principle)}</div>` : ""}
+          ${one && c.decision_no ? `<a class="btn small qread" href="/case/${c.decision_no}">Read the full judgement ↗</a>` : ""}
+        </li>`).join("") +
+        `<li class="qnote" aria-live="polite">${one ? "Opening the case with its judges, laws and citations…" : "Ranking them by how often they are cited…"}</li>`;
+      for (const li of $("keylist").querySelectorAll("li.quick")) {
+        li.onclick = (e) => {
+          if (e.target.closest("a")) return;
+          quickPending = +li.dataset.key;
+          li.classList.add("opening");
+          $("keylist").querySelector(".qnote").textContent = "Opening it as soon as the case index is in…";
+        };
+        li.onkeydown = (e) => { if (e.key === "Enter") li.click(); };
+      }
+    });
+  }
+  function quickOpen() {   // the index is in: no placeholder may stay behind, and a quick row tapped meanwhile opens now
+    if (PHONE0 && $("keylist").querySelector(".skel, .quick, .qnote")) refresh();
+    delete $("keylist").dataset.quick;
+    const id = quickPending; quickPending = null;
+    if (id && byId.has(id) && !(selected && selected === id)) focusCase(id);
+  }
   // 2) the lean index of every case, for search, filters, gravity and entity pages
   // (the index is large: let the page paint its first frame before working through it)
   const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -250,14 +294,14 @@
     buildControls();
     if (qs.has("view")) { $("topn").value = qs.get("view"); mode = qs.get("view") === "all" ? "all" : "top"; }
     resolveFull();
-    if (location.hash.length > 1) Promise.resolve(restoreHash()).finally(arrived);   // a bookmarked or refreshed page: back to that place
+    if (location.hash.length > 1) Promise.resolve(restoreHash()).finally(() => { arrived(); quickOpen(); });   // a bookmarked or refreshed page: back to that place
     else if (qs.has("q")) { $("q").value = qs.get("q"); // a search that drew nothing (no results, or no answer) still leaves the usual start map, not an empty one
-      doSearch().then(() => { if (ARRIVING && !Graph.graphData().nodes.length) refresh(); }).finally(arrived); }
+      doSearch().then(() => { if (ARRIVING && !Graph.graphData().nodes.length) refresh(); }).finally(() => { arrived(); quickOpen(); }); }
     else if (qs.has("pick") && qs.get("v")) {         // a suggestion picked on the welcome page: the same as a click here
       const u = new URL(location.href); u.searchParams.delete("pick"); u.searchParams.delete("v");
       window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
-      refresh(); Promise.resolve(pickChip(qs.get("pick"), qs.get("v"))).finally(arrived);
-    } else { refresh(); arrived(); }
+      refresh(); Promise.resolve(pickChip(qs.get("pick"), qs.get("v"))).finally(() => { arrived(); quickOpen(); });
+    } else { refresh(); arrived(); quickOpen(); }
   }).catch(arrived);
 
   function setCases(data) {
@@ -649,7 +693,12 @@
     const n = r.ids.length, cv = r.converted;
     // a romanized word searched as its Devanagari word: that word is named in the note below, not as an "also" chip
     const cvTo = new Set(cv ? [cv.to, ...cv.words.map((w) => w.to)] : []);
-    const extra = (r.terms || []).filter((t) => t.length > 1).flatMap((t) => t.slice(1)).filter((a) => !cvTo.has(a));
+    const all = (r.terms || []).filter((t) => t.length > 1).flatMap((t) => t.slice(1)).filter((a) => !cvTo.has(a));
+    // an English topic searched in Nepali ("heinous crime" -> जघन्य अपराध): those words get their own line, each
+    // saying where the pairing came from; a pairing that could be wrong is marked uncertain
+    const en = r.english || {};
+    const enWords = all.filter((a) => en[a]);
+    const extra = all.filter((a) => !en[a]);
     let html = `${NE(n)} judgement(s) ${onlyP ? "state a principle with" : "mention"} “${esc(cv ? cv.to : (r.query || q))}”` +
       (r.judges && r.judges.length ? ` · ${r.judges.slice(0, 3).map((j) => `${NE(j.n)} heard by ${esc(j.v)}`).join(", ")}${r.judges.length > 3 ? ` and ${NE(r.judges.length - 3)} more judges` : ""} (on the bench)` : "") +
       (r.party_ids && r.party_ids.length ? ` · ${NE(r.party_ids.length)} with it as a party name` : "");
@@ -658,6 +707,12 @@
       const oth = cv.words.filter((w) => w.others && w.others.length);
       html += `<div class="searchtip conv">Searched <b>${esc(cv.to)}</b> for “${esc(cv.from)}” (romanized Nepali)${onlyP ? ", only in the headnotes / ratio" : ""}.` +
         (oth.length ? ` Or did you mean: ${oth.map((w) => w.others.map((o) => `<button class="linkbtn" data-retry="${esc(cv.to.split(w.to).join(o))}" title="Search this instead">${esc(o)}</button>`).join(", ")).join(", ")}` : "") + `</div>`;
+    }
+    if (enWords.length) {
+      const unsure = enWords.some((a) => !en[a].sure);
+      const chip = (a) => `<span class="xterm${en[a].sure ? "" : " unsure"}" data-drop="${esc(a)}" title="For “${esc(en[a].en)}”: ${esc(en[a].src)}. Remove it from the search">${esc(NE(a))}${en[a].sure ? "" : `<sup>?</sup>`} <b>×</b></span>`;
+      html += `<div class="alsos ensearch"><span>Searched in Nepali:</span>${enWords.map(chip).join("")}` +
+        (unsure ? `<span class="enkey"><sup>?</sup> uncertain: may not be the same idea</span>` : "") + `</div>`;
     }
     if (extra.length || searchDrop.set.size) {
       // several spellings fold into one line ("also searched 3 other spellings ▾"); one is shown as it is
@@ -1666,7 +1721,7 @@
     .nodeVal((n) => radius(n) ** 2)
     .nodeCanvasObject(drawNode)
     .nodePointerAreaPaint((n, color, ctx) => { if (isCollapsed(n)) return; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, radius(n) + 2, 0, 2 * Math.PI); ctx.fill(); })
-    .onNodeHover((n) => { hoverNode = n || null; el.style.cursor = n ? "pointer" : null; setHighlight(n || selNode()); setConn(n); scheduleTip(n); })
+    .onNodeHover((n) => { if (n && smallInCluster(n) && clusterAt(n.x, n.y)) n = null; hoverNode = n || null; el.style.cursor = n ? "pointer" : null; setHighlight(n || selNode()); setConn(n); scheduleTip(n); })
     // node clicks are detected by our own pointerdown/pointerup below, not force-graph's onNodeClick: that one uses
     // the node hovered on the last animation frame (stale right after the camera moved, e.g. after a search pick)
     // and drops any click whose pointer moved even 1 px, so the first click often did nothing
@@ -1697,9 +1752,30 @@
     }
     return best;
   }
+  // Zoomed out, a cluster's cases are dots too small to read: a tap (or double-tap) there means the cluster, not
+  // whichever dot happened to be under the finger. A case still wins when it is big enough on screen to tell apart,
+  // when its name is showing (selected, a labelled key precedent) or once zoomed in far enough for case names.
+  const READ_PX = 9, READ_Z = 2.6;
+  function smallInCluster(n) {
+    if (!n || mode === "focus" || !CL.list.length || CL.k > 0.5) return false;
+    if (n.kind !== "case" && n.kind !== "ext") return false;
+    if (n.id === selected || n.centre || (n.key && n.prec && n.prec.rank < 6)) return false;
+    const z = Graph.zoom();
+    return z < READ_Z && (n._r || radius(n)) * z < READ_PX;
+  }
+  // the cluster under a screen point: its printed name first, then its outline (or its bubble when folded)
+  function clusterAtScreen(clientX, clientY) {
+    if (!CL.list.length) return null;
+    const r = el.getBoundingClientRect(), pt = Graph.screen2GraphCoords(clientX - r.left, clientY - r.top);
+    const lb = labelBoxes.find((x) => pt.x >= x.x0 && pt.x <= x.x1 && pt.y >= x.y0 && pt.y <= x.y1);
+    return (lb && CL.list.find((c) => c.key === lb.c.v || c.key === lb.c.f + "|" + lb.c.v)) || clusterAt(pt.x, pt.y);
+  }
   el.addEventListener("pointerdown", (e) => {
     camStop();   // the user takes over the camera: a glide still running would slide the pressed node away
-    press = e.button === 0 && e.isPrimary !== false ? { x: e.clientX, y: e.clientY, t: Date.now(), n: nodeAtScreen(e.clientX, e.clientY) } : null;
+    if (!(e.button === 0 && e.isPrimary !== false)) { press = null; return; }
+    let n = nodeAtScreen(e.clientX, e.clientY), cl = null;
+    if (!n || smallInCluster(n)) { cl = clusterAtScreen(e.clientX, e.clientY); if (cl) n = null; }
+    press = { x: e.clientX, y: e.clientY, t: Date.now(), n, cl };
   }, true);
   el.addEventListener("wheel", () => { camStop(); userPannedAt = Date.now(); }, { passive: true, capture: true });
   // a real pan, zoom or node drag (not just a click): the camera is the user's now, so nothing reframes the view
@@ -1709,8 +1785,9 @@
   }, { passive: true, capture: true });
   el.addEventListener("pointerup", (e) => {
     const p = press; press = null;
-    if (!p || !p.n || e.button !== 0) return;
+    if (!p || (!p.n && !p.cl) || e.button !== 0) return;
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6 || Date.now() - p.t > 700) return;   // a pan or a node drag
+    if (!p.n) { clusterTapped(p.cl); return; }
     // the node pressed is the one meant, even if the layout nudged it a little before the button came up
     nodeClickAt = Date.now();
     nodeClicked(p.n);
@@ -1947,27 +2024,20 @@
     t.style.left = Math.max(8, x) + "px"; t.style.top = y + "px";
   }
   document.addEventListener("mousemove", (e) => { mouse = { x: e.clientX, y: e.clientY }; placeTip(); });
-  // clicking a cluster hull (or a collapsed bubble) when no node is under the pointer
-  el.addEventListener("click", (e) => {
-    if (hoverNode || !CL.list.length || Date.now() - nodeClickAt < 400) return;
-    const r = el.getBoundingClientRect(), pt = Graph.screen2GraphCoords(e.clientX - r.left, e.clientY - r.top);
-    // a cluster's printed name is the easiest target: clicking it opens that cluster
-    const lb = labelBoxes.find((x) => pt.x >= x.x0 && pt.x <= x.x1 && pt.y >= x.y0 && pt.y <= x.y1);
-    const byLabel = lb && CL.list.find((c) => c.key === lb.c.v || c.key === lb.c.f + "|" + lb.c.v);
-    const cl = byLabel || clusterAt(pt.x, pt.y);
-    // wait a moment: a second click makes it a double-click (focus), and opening the panel first would move the graph
+  // a tap on a cluster (its outline, its name or its folded bubble), seen by the pointerup above so it works the
+  // same with a mouse and a finger: one tap opens it (waits a moment: opening the panel first would move the graph),
+  // a second tap within 400 ms focuses on it (a folded bubble just unfolds)
+  let hullClickTimer = null, lastClTap = { cl: null, t: 0 };
+  function clusterTapped(cl) {
+    const now = Date.now();
     clearTimeout(hullClickTimer);
-    if (cl) hullClickTimer = setTimeout(() => { if (CL.k > 0.5) expandCluster(cl); else { CL.pin = cl; CL.pinT = Date.now(); openCluster(cl); } }, 260);
-  });
-  let hullClickTimer = null;
-  el.addEventListener("dblclick", (e) => {
-    if (hoverNode || !CL.list.length || CL.k > 0.5 || Date.now() - nodeClickAt < 400) return;
-    clearTimeout(hullClickTimer);
-    const r = el.getBoundingClientRect(), pt = Graph.screen2GraphCoords(e.clientX - r.left, e.clientY - r.top);
-    const lb = labelBoxes.find((x) => pt.x >= x.x0 && pt.x <= x.x1 && pt.y >= x.y0 && pt.y <= x.y1);
-    const cl = (lb && CL.list.find((c) => c.key === lb.c.v || c.key === lb.c.f + "|" + lb.c.v)) || clusterAt(pt.x, pt.y);
-    if (cl) { e.preventDefault(); focusCluster(cl); }
-  });
+    // on a phone the cluster page covers the whole screen, so wait out a slower second tap before opening it
+    const phone = document.body.classList.contains("phone");
+    if (lastClTap.cl === cl && now - lastClTap.t < (phone ? 450 : 400) && CL.k <= 0.5) { lastClTap = { cl: null, t: 0 }; focusCluster(cl); return; }
+    lastClTap = { cl, t: now };
+    hullClickTimer = setTimeout(() => { if (CL.k > 0.5) expandCluster(cl); else { CL.pin = cl; CL.pinT = Date.now(); openCluster(cl); } }, phone ? 420 : 260);
+  }
+  el.addEventListener("dblclick", (e) => { if (lastClTap.cl || Date.now() - lastClTap.t < 500) e.preventDefault(); });
   // hovering a gravity cluster label (when no node is under the pointer)
   el.addEventListener("mousemove", (e) => {
     if (hoverNode) return;
@@ -2267,7 +2337,7 @@
       (tp ? L("meta", `Most-cited precedent: ${nn(tp.dn)} (cited ${NE(tp.n)}×)`) : "") +
       precs.map((x) => L("cite", `${nn(x.dn)} ${x.c ? esc(trunc(x.c.subject, 30)) : ""}`)).join("") +
       L("laws", laws.map(esc).join(" · ")) + L("meta", judges.length ? "Judges: " + judges.map(esc).join(", ") : "") +
-      L("hint", CL.k > 0.5 ? "Click: expand this cluster" : "Click: open the cluster · double-click: focus on it");
+      L("hint", CL.k > 0.5 ? "Click: expand this cluster" : "Click: open the cluster · double-click: focus on it" + (Graph.zoom() < READ_Z ? " · zoom in to pick one case" : ""));
   }
   function openCluster(cl) {
     const cs = cl.members.map((m) => m.c).sort((a, b) => b.pub_order - a.pub_order);
@@ -2349,6 +2419,8 @@
   }
   window.NKPClusters = () => ({ count: CL.list.length, labels: CL.list.slice(0, 8).map((c) => `${c.label} (${c.members.length})`) });
   window.NKPClusterK = () => +CL.k.toFixed(2);
+  // debug hook for tests: each cluster's members on screen, and whether a tap there goes to the cluster
+  window.NKPClusterPts = () => { const r = el.getBoundingClientRect(); return CL.list.slice(0, 6).map((cl) => ({ label: cl.label, n: cl.members.length, pts: cl.members.filter((m) => m.x != null && clusterAt(m.x, m.y) === cl).slice(0, 5).map((m) => { const q = Graph.graph2ScreenCoords(m.x, m.y); return { x: q.x + r.left, y: q.y + r.top, id: m.id, small: smallInCluster(m) }; }) })); };
   function updateCollapseBtn() {
     const b = $("g-collapse"); if (!b) return;
     b.textContent = CL.k > 0.5 || CL.state === "on" ? "Expand all clusters" : "Collapse all clusters";
@@ -3604,6 +3676,39 @@
   $("moptsbtn").onclick = () => setMOpts(!document.body.classList.contains("mopts"));
   phoneMQ.addEventListener ? phoneMQ.addEventListener("change", applyPhone) : phoneMQ.addListener(applyPhone);
   applyPhone();
+  // a phone sent here for the map (the judgement page's "Open in the map": #focus=case:N&mview=map) starts on it
+  if (isPhone() && new URLSearchParams(location.hash.slice(1)).get("mview") === "map") setMView("map");
+  // phones, Map view: a case opened from the map splits the screen, the map above and the case below (side by side
+  // on a phone held sideways), so the reader keeps their place on the map. Opened from the List it still covers the
+  // screen. ⤢ gives the case the whole screen, ⤡ splits again.
+  function syncMSplit() {
+    const open = !$("panel").classList.contains("hidden");
+    if (!open && document.body.classList.contains("mfull")) document.body.classList.remove("mfull");
+    const on = isPhone() && document.body.dataset.mview === "map" && open && !document.body.classList.contains("mfull");
+    $("mexpand").textContent = document.body.classList.contains("mfull") ? "⤡" : "⤢";
+    $("mexpand").title = document.body.classList.contains("mfull") ? "Show the map again, above the case" : "Show the case on the whole screen";
+    if (on === document.body.classList.contains("msplit")) return;
+    document.body.classList.toggle("msplit", on);
+    if (on) setMOpts(false);
+    setTimeout(() => {   // the map's area changed: fit it, and keep the opened node in the middle of what's left
+      Graph.width(el.clientWidth).height(el.clientHeight);
+      if (!on) return;
+      const t0 = Date.now();
+      splitCentre(450);
+      setTimeout(() => { if (userPannedAt < t0 && document.body.classList.contains("msplit")) splitCentre(300); }, 800);   // once the map has settled
+    }, 60);
+  }
+  // the opened node in the middle of the map's open part: below the bar of crumbs at its top
+  function splitCentre(ms) {
+    const n = selNode(); if (!n || n.x == null) return;
+    const k = Math.max(Graph.zoom(), 1.4), vb = $("viewbar"), H = el.clientHeight;
+    const top = vb && vb.offsetParent ? vb.getBoundingClientRect().bottom - el.getBoundingClientRect().top : 0;
+    const want = Math.min(H - 30, (Math.max(0, top) + H) / 2);
+    camTo(n.x, n.y + (H / 2 - want) / k, k, ms);
+  }
+  $("mexpand").onclick = () => { document.body.classList.toggle("mfull"); syncMSplit(); };
+  new MutationObserver(syncMSplit).observe($("panel"), { attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(syncMSplit).observe(document.body, { attributes: true, attributeFilter: ["data-mview", "class"] });
   // the guided tour on a phone: show the view that holds the step's element first
   function phoneTourView(s) {
     if (!isPhone()) return;
@@ -4117,7 +4222,8 @@
         } else {
           const idl = `ftl-${cid}-${sp.k}`;
           if (!lawFirst.has(sp.name)) lawFirst.set(sp.name, idl);
-          out += `<span id="${idl}" class="ft-law ${sp.kind}" data-law="${sp.kind === "act" ? "act" : "prov"}" data-v="${esc(sp.name)}" title="${esc(NE(sp.name))}">${txt}</span>`;
+          const g = sp.guess ? ` data-guess="${esc(sp.guess)}"` : "";   // NajirKosh's reading, not the text's words (nkp/seclink.py)
+          out += `<span id="${idl}" class="ft-law ${sp.kind}${sp.guess ? " guess" : ""}" data-law="${sp.kind === "act" ? "act" : "prov"}" data-v="${esc(sp.name)}"${g} title="${esc(NE(sp.name))}${sp.guess ? " (uncertain: NajirKosh's reading, please confirm)" : ""}">${txt}</span>`;
         }
         pos = sp.end;
       }
@@ -4452,6 +4558,7 @@
   }
   function startTour() {
     if ($("tour")) return;
+    if ($("mtour")) $("mtour").remove();
     // a feature this page doesn't have (e.g. no dictionary on this plan) gets no step
     for (let i = TOUR.length - 1; i >= 0; i--) if (!document.querySelector(TOUR[i].el)) TOUR.splice(i, 1);
     document.body.insertAdjacentHTML("beforeend", `<div id="tour"><div class="tour-spot"></div>
@@ -4513,5 +4620,17 @@
     if (topicActive() && mode !== "focus" && !G.picked.size) groupTip();   // the tip waited for the tour to finish
   }
   $("tourbtn").onclick = () => { closeMore(); if (!sidebarShown()) toggleSidebar(); startTour(); };
-  if (!localStorage.getItem(TOUR_KEY) && !fromHome) setTimeout(() => { if (!localStorage.getItem(TOUR_KEY)) { if (!sidebarShown()) toggleSidebar(); startTour(); } }, 1200);
+  // a phone arriving with a search or a saved place came to look something up: no tour over the answer, only a small
+  // offer of it at the bottom (× hides it for good, like finishing the tour)
+  function phoneTourOffer() {
+    if ($("mtour")) return;
+    document.body.insertAdjacentHTML("beforeend", `<div id="mtour" role="note"><button class="linkbtn" id="mtour-go">New here? Take the 1-minute guide</button><button id="mtour-x" aria-label="Hide this">×</button></div>`);
+    $("mtour-go").onclick = () => { $("mtour").remove(); startTour(); };
+    $("mtour-x").onclick = () => { $("mtour").remove(); localStorage.setItem(TOUR_KEY, "done"); };
+  }
+  if (!localStorage.getItem(TOUR_KEY) && !fromHome) setTimeout(() => {
+    if (localStorage.getItem(TOUR_KEY)) return;
+    if (PHONE0 && ARRIVING) { phoneTourOffer(); return; }
+    if (!sidebarShown()) toggleSidebar(); startTour();
+  }, 1200);
 })();

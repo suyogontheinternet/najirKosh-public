@@ -168,6 +168,7 @@ def _cache_key():
     root = os.path.dirname(HERE)
     parts = [VERSION, str(_db_mtime()), _content(__file__), _content(os.path.join(root, "app.py"))]
     parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "home.css", "donate.css")]
+    parts += [_content(os.path.join(HERE, n)) for n in ("textmarks.py", "seclink.py", "partycheck.py")]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(site_url())
@@ -295,8 +296,11 @@ if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setPro
   </nav>
 </div></header>
 <main class="wrap vw">
+<form class="vw-search" action="/search" method="get" role="search"><input type="search" name="q" enterkeyhint="search" autocomplete="off"
+  placeholder="नि.नं., पक्ष, विषय वा दफा… / Search" aria-label="Search judgements"><button type="submit" aria-label="Search">⌕</button></form>
 {crumb_html}
 {body}
+<a class="vw-totop" id="totop" href="#" hidden aria-label="Back to top">↑</a>
 </main>
 {CTX['footer']()}
 {CTX['donate']()}
@@ -360,8 +364,11 @@ def _annotated(c):
                 lid = "l-%d" % sp["k"]
                 first_law.setdefault(sp["name"], lid)
                 kind = "act" if sp.get("kind") == "act" else "sec"
-                out.append('<span id="%s" class="ft-law %s" data-law="%s" data-v="%s" tabindex="0" role="button" title="%s">%s</span>'
-                           % (lid, kind, "act" if kind == "act" else "prov", E(sp["name"]), E(ne(sp["name"])), txt))
+                g = sp.get("guess")   # NajirKosh's reading, not what the text writes (nkp/seclink.py): said so
+                title = ne(sp["name"]) + (" (uncertain: NajirKosh's reading, please confirm)" if g else "")
+                out.append('<span id="%s" class="ft-law %s%s" data-law="%s" data-v="%s"%s tabindex="0" role="button" title="%s">%s</span>'
+                           % (lid, kind, " guess" if g else "", "act" if kind == "act" else "prov", E(sp["name"]),
+                              ' data-guess="%s"' % E(g) if g else "", E(title), txt))
             pos = sp["end"]
         out.append(E(line[pos:]))
         return "".join(out)
@@ -396,6 +403,15 @@ def _uncertain(text):
     return ' <span class="unc" title="%s">uncertain</span>' % E(text)
 
 
+def _parties_html(line):
+    """The heading's party line with "वि." spelled out as विरुद्ध, a little smaller than the names.
+    Only the page heading: the copied citation keeps the usual "वि."."""
+    a, sep, b = line.partition(" वि. ")
+    if not sep:
+        return E(line)
+    return '%s <span class="vs">विरुद्ध</span> %s' % (E(a), E(b))
+
+
 def render_case(c, row_to_case=None):
     """The whole judgement viewer page for one full case record (app.row_to_case(..., full=True))."""
     ix = index()
@@ -406,17 +422,8 @@ def render_case(c, row_to_case=None):
     flags = c.get("flags") or {}
     text_html, first_cite, first_law, heads = _annotated(c)
 
-    # headnote principles, exactly as printed
+    # headnote principles: not shown on this page (2026-12-08); still used for the page description below
     prins = c.get("principles") or []
-    prin_html = ""
-    if prins:
-        items = []
-        for p in prins:
-            note = ' <span class="unc" title="These words could not be matched to the page\'s own text">not matched to the page</span>' if p.get("unmatched") else ""
-            paras = ' <span class="paras">प्रकरण %s</span>' % E(ne(p["paras"])) if p.get("paras") else ""
-            items.append("<li>%s%s%s</li>" % (E(p.get("text") or ""), paras, note))
-        prin_html = ('<section class="vw-heads" aria-labelledby="h-heads"><h2 id="h-heads"><span lang="ne">नजिर सिद्धान्त</span> '
-                     '<span class="en" lang="en">Headnote principles</span></h2><ol>%s</ol></section>' % "".join(items))
 
     # facts
     date = ""
@@ -505,7 +512,7 @@ def render_case(c, row_to_case=None):
   <p class="eyebrow"><span lang="ne">सर्वोच्च अदालत, नेपाल</span> · <span lang="en">Supreme Court of Nepal</span></p>
   <h1>{E(subject)}</h1>
   <p class="vw-cite">{E(ref)} <span class="en" lang="en">(NKP {E(str(c.get('nkp_year') or ''))}{', Issue ' + E(str(c['nkp_issue'])) if c.get('nkp_issue') else ''}, Decision No. {E(str(dn if dn is not None else ''))})</span></p>
-  {'<p class="vw-parties">%s</p>' % E(c['party_line']) if c.get('party_line') else ''}
+  {'<p class="vw-parties">%s</p>' % _parties_html(c['party_line']) if c.get('party_line') else ''}
   <div class="vw-actions">
     <a class="btn primary" href="{E(c['url'])}" target="_blank" rel="noopener"><span lang="ne">nkp.gov.np मा हेर्नुहोस्</span> <span lang="en" class="en">View on nkp.gov.np</span> ↗</a>
     <a class="btn" href="/search#case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
@@ -513,7 +520,6 @@ def render_case(c, row_to_case=None):
   </div>
 </header>
 <dl class="vw-facts">{facts}</dl>
-{prin_html}
 <div class="vw-grid">
 <section class="vw-text" aria-labelledby="h-text">
   <div class="vw-texthead">

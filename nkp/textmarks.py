@@ -5,7 +5,7 @@ Computed at request time from the stored text; the database is not changed.
 import re
 
 from . import citecontext
-from .extract import CITE_RX, CITE_LOOSE_RX, PROV_RX, MAHAL_RX
+from .extract import CITE_RX, CITE_LOOSE_RX, PROV_RX, MAHAL_RX, prov_num
 
 
 def citation_spans(lines):
@@ -80,17 +80,23 @@ def law_spans(lines, acts, provisions, const_spans=None):
         for m in PROV_RX.finditer(line):
             if any(m.start() < ue and m.end() > us for us, ue in used):
                 continue
-            kind, num = m.group(1), re.sub(r"\s+", "", m.group(2))
+            kind, num = m.group(1), prov_num(m)
             act = linker.link(starts[i] + m.start(), starts[i] + m.end(), kind)
             if not act:
                 out.append({"line": i, "start": m.start(), "end": m.end(), "kind": "sec",
                             "name": "%s %s" % (kind, num), "unclear": True})
                 continue
+            guess = linker.guess
+            if guess and guess.startswith("word:"):
+                kind = "नियम"      # a नियमावली's "दफा": its नियम (seclink.Linker.link)
             name = "%s — %s %s" % (act, kind, num)
             if name not in provset:
                 base = "%s — %s %s" % (act, kind, num.split("(")[0])
                 name = base if base in provset else name
-            out.append({"line": i, "start": m.start(), "end": m.end(), "kind": "sec", "name": name})
+            sp = {"line": i, "start": m.start(), "end": m.end(), "kind": "sec", "name": name}
+            if guess:
+                sp["guess"] = guess
+            out.append(sp)
         for m in MAHAL_RX.finditer(line):
             if any(m.start() < ue and m.end() > us for us, ue in used):
                 continue

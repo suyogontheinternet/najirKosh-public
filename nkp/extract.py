@@ -401,9 +401,27 @@ BENCH_START_RX = re.compile(r"^\s*(?:शुरु|शुरू|सुरु|स�
 BENCH_COURT_RX = re.compile(r"^\s*(?:शुरु|शुरू|सुरु|सुरू)\S*\s*(?:अदालत|तह)\S*\s*[:ःः][\s:ःः–-]*$")   # "शुरु अदालतः–"
 BENCH_JUDGE_RX = re.compile(r"^\s*मा\s*\.\s*(?:जि\s*\.\s*)?न्या\s*\.?\s*श्री")   # "मा.जि.न्या. श्री X पुनरावेदन अदालत पाटन :– …"
 SC_BENCH_RX = re.compile(r"^\s*सर्वोच्च\s*अदालत\S*\s*,?\s*(?:संयुक्त|पूर्ण|विशेष|एकल|डिभिजन|वृहत्|बृहत्)?\s*(?:इजलास|इजलाश|बेञ्च|बेन्च)\S*\s*(?:[:ः]|मा\s|$)")
-PROV_RX = re.compile(r"(दफा|धारा|नियम|अनुसूची)\s*-?\s*(\d+[क-ह]?(?:\s*\(\s*[\d" + DEV + r"]{1,3}\s*\))?)")
+# 2026-12-08: not the "नियम २" inside "नियम ९१ को उपनियम २" (that is नियम 91(2), group 3); "७७ख.(२)" with the
+# full stop before the bracket is 77ख(2)
+PROV_RX = re.compile(r"(?<!उप)(?<!उप )(दफा|धारा|नियम|अनुसूची)\s*-?\s*(\d+[क-ह]?(?:\.?\s*\(\s*[\d" + DEV + r"]{1,3}\s*\))?)"
+                     r"(?:\s*(?:को|का)\s*उप\s*(?:दफा|धारा|नियम)\s*\(?\s*(\d{1,3})(?!\d)(?:\s*\))?)?")
+
+
+# "…ऐन, 2049 को अनुसूची", "नेपालको संविधानको अनुसूची": the law's name right before a schedule
+SCHED_AFTER_LAW_RX = re.compile(r"(?:ऐन|संहिता|नियमावली|विनियमावली|संविधान|नियमहरू|नियमहरु)\s*,?\s*(?:\(?\d{2,4}\)?)?\s*(?:को|का|की)?\s*$")
+
+
+def prov_num(m):
+    """The section number of a PROV_RX match as the app writes it: "91(2)", "77ख(2)"."""
+    num = re.sub(r"[\s.]", "", m.group(2))
+    if m.group(3) and "(" not in num:
+        num += "(%s)" % m.group(3)
+    return num
 MAHAL_RX = re.compile(r"([" + DEV + r"]+(?:\s[" + DEV + r"]+)?)\s*(?:को|सम्बन्धी)\s*महलको\s*(\d+[क-ह]?(?:\s*\(\d\))?)\s*(?:नं|नम्बर)")
-ACT_GENERIC_RX = re.compile(r"((?:[" + DEV + r"()]+\s){0,6}[" + DEV + r"()]*(?:ऐन|संहिता|नियमावली))\s*,?\s*(\d{4})")
+# a colon between two letters is the visarga typed as ":" ("अन्त:शुल्क नियमावली"); without it the name was cut to
+# "शुल्क नियमावली", a law that doesn't exist (2026-12-08, नि.नं. 10423)
+_NAME_CH = r"(?:[" + DEV + r"()]|(?<=[" + DEV + r"]):(?=[" + DEV + r"]))"
+ACT_GENERIC_RX = re.compile(r"((?:" + _NAME_CH + r"+\s){0,6}" + _NAME_CH + r"*(?:ऐन|संहिता|नियमावली))\s*,?\s*(\d{4})")
 
 
 def name_from_party(s):
@@ -496,9 +514,13 @@ def extract_provisions(text, finder, decided=None, notes=None):
 
     found = []
     for m in PROV_RX.finditer(text):
-        kind, num = m.group(1), re.sub(r"\s+", "", m.group(2))
+        kind, num = m.group(1), prov_num(m)
         pre = text[max(0, m.start() - 25):m.start()]
-        if re.search(r"(?:ऐ\.|सोही|उक्त|सो)\s*(?:ऐनको|संहिताको|नियमावलीको)\s*$", pre) and last_act:
+        if kind == "अनुसूची":
+            # only right after the law's own name ("…नियमावली, 2050 को अनुसूची 2"): "तलवमानको अनुसूची 2" is a
+            # government decision's schedule, and "उक्त ऐनको अनुसूची" only a probable reading (2026-12-08)
+            act = act_at(m.start(), kind) if SCHED_AFTER_LAW_RX.search(text[max(0, m.start() - 40):m.start()]) else None
+        elif re.search(r"(?:ऐ\.|सोही|उक्त|सो)\s*(?:ऐनको|संहिताको|नियमावलीको)\s*$", pre) and last_act:
             act = last_act
         else:
             act = act_at(m.start(), kind)
@@ -777,8 +799,9 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
     return out
 
 
+# ":" is the visarga ः typed as a colon ("अन्त:शुल्क" = "अन्तःशुल्क"), 2026-12-08
 CANON_MAP = str.maketrans({"व": "ब", "ी": "ि", "ू": "ु", "ष": "स", "श": "स", "ँ": "ं", "(": None, ")": None,
-                           " ": None, ",": None, "्": None, "‍": None})
+                           " ": None, ",": None, "्": None, "‍": None, ":": "ः"})
 
 
 def canon(name):

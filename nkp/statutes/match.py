@@ -21,6 +21,7 @@ CURRENT_CONSTITUTION = "नेपालको संविधान, 2072"
 
 def norm(s):
     s = (s or "").translate(DEV)
+    s = re.sub(r"(?<=[ऀ-ॿ]):(?=[ऀ-ॿ])", "ः", s)   # the visarga typed as a colon: "अन्त:शुल्क" = "अन्तःशुल्क"
     return re.sub(r"[\s,()\[\]\-–—.।:‌‍'\"‘’“”]", "", s)
 
 
@@ -228,8 +229,27 @@ def probable_constitution(decided_ad, sec):
                        "filed under an earlier constitution may cite that one." % (C.NAME[k], decided_ad))
 
 
-def resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None):
-    """general: for the section's own page, not one judgement: no decision date to compare the text with."""
+GUESS = {"ref": "The judgement writes only \"उक्त / सोही …को अनुसूची\" here; NajirKosh reads it as a schedule of the law named "
+                 "before it. This is a reading, not the judgement's words: please confirm in the judgement.",
+         "word:दफा": "The judgement writes \"दफा\" right after the name of this नियमावली, which is numbered in नियम; NajirKosh "
+                     "shows the नियम of that number. Please confirm in the judgement.",
+         "word:धारा": "The judgement writes \"धारा\" right after the name of this नियमावली, which is numbered in नियम; NajirKosh "
+                      "shows the नियम of that number. Please confirm in the judgement."}
+
+
+def resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None, guess=None):
+    """general: for the section's own page, not one judgement: no decision date to compare the text with.
+    guess: the judgement-reader's code when the section's law or kind is NajirKosh's reading (GUESS)."""
+    res = _resolve(con, prov, decided_bs, const_flag, with_crops, general, decided_ad)
+    if guess:
+        why = GUESS.get(guess, "Which law this belongs to is NajirKosh's reading, not the judgement's words: please confirm in the judgement.")
+        if res.get("status") == "found":
+            res["flags"] = [why] + list(res.get("flags") or [])
+            res["certain"] = False
+    return res
+
+
+def _resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None):
     act, sep, sec = prov.partition(" — ")
     if not sep:
         return unavailable("no section number is given")

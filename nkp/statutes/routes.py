@@ -22,7 +22,8 @@ def register(bp):
             decided_ad = r[1] if r else None
         con = store.connect()
         try:
-            res = match.resolve(con, prov, decided, request.args.get("const"), general=not cid, decided_ad=decided_ad)
+            res = match.resolve(con, prov, decided, request.args.get("const"), general=not cid, decided_ad=decided_ad,
+                                guess=request.args.get("guess"))
         finally:
             con.close()
         res["decided_bs"] = decided

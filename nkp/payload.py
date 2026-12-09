@@ -302,6 +302,7 @@ def finish_in_background(helpers):
             roman.build_index(_state.get("key"), cases_list(helpers))
             party_index(helpers)        # ~5 s; otherwise the first keystroke would wait for it
             searchindex.build_blobs()   # compact search texts for ranking (~1 min, once per database version)
+            searchindex.build_pairs()   # word-number pairs ("दफा 10"): ~1 s from disk, ~40 s once per database version
             people.build(helpers)       # people named in the texts (from disk; ~1.5 min once per database version)
             ratio.all_ratios()          # warm (loads from its own disk cache when present)
             _state["warm"] = True       # everything searches use is built: /api/warm (the deploy's speed check waits)
@@ -323,6 +324,7 @@ def finish_in_background(helpers):
         roman.build_index(key, cases)
         party_index(helpers)
         searchindex.build_blobs()
+        searchindex.build_pairs()
         people.build(helpers)
         _state["warm"] = True
     threading.Thread(target=work, daemon=True).start()
@@ -393,6 +395,10 @@ def english_map():
 
 def english_terms(q):
     """Nepali phrases for an English query (whole query first, then single words)."""
+    from . import english       # the full table (word list + judgements' brackets + Law Commission dictionary)
+    its = english.lookup(q)
+    if its:
+        return [it["t"] for it in its]
     en, ql = english_map(), q.lower().strip()
     if ql in en:
         return en[ql]

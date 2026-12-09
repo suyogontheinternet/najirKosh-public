@@ -7,6 +7,24 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const here = () => encodeURIComponent(location.pathname + location.search + location.hash);
 
+  // phones: back to the top of a long judgement (the button shows once well down the page; CSS hides it on wider screens)
+  const top = $("totop");
+  if (top) {
+    let raf = 0;
+    const show = () => { raf = 0; top.hidden = window.scrollY < 1400; };
+    window.addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(show); }, { passive: true });
+    top.onclick = (e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
+  }
+
+  // phones: "Open in the map" shows the map itself, centred on this case, not the case's page again
+  // (wider screens keep the map with the case open beside it)
+  if (matchMedia("(max-width: 760px), (max-height: 500px) and (max-width: 1000px)").matches) {
+    for (const a of document.querySelectorAll('.vw-actions a[href^="/search#case="]')) {
+      const id = a.getAttribute("href").match(/case=(\d+)/);
+      if (id) a.href = `/search#focus=case:${id[1]}&mview=map`;
+    }
+  }
+
   // paper or ink
   const tt = $("themetoggle");
   if (tt) tt.onclick = () => {
@@ -187,7 +205,7 @@
       ? `<div class="statute st-act" data-act="${esc(name)}">
           <details class="st-pre" open><summary>प्रस्तावना <span class="st-label">preamble · official text</span></summary><div class="st-body" data-part="pre"></div></details>
           <details class="st-pre"><summary>प्रारम्भिक <span class="st-label">preliminary chapter · official text</span></summary><div class="st-body" data-part="prelim"></div></details></div>`
-      : `<section class="statute" data-prov="${esc(name)}" data-cid="${esc(caseId)}"></section>`;
+      : `<section class="statute" data-prov="${esc(name)}" data-cid="${esc(caseId)}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section>`;
     sheet.innerHTML = `<div class="ls-top"><p class="lp-name">${esc(shown)}</p><button class="lp-close" aria-label="Close">×</button></div>
       <div class="lp-row"><a class="btn small" href="${mapCites}">Where this judgement cites it</a>
       <a class="btn small" href="/search?q=${encodeURIComponent(name)}">Other judgements citing it</a></div>
