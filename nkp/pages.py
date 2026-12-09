@@ -412,6 +412,17 @@ def _parties_html(line):
     return '%s <span class="vs">विरुद्ध</span> %s' % (E(a), E(b))
 
 
+# printed and saved-as-PDF judgements: a faint diagonal najirkosh.com on every page (viewer.css .vw-wm, print only).
+# A picture (static/watermark.png), not text, so copying or searching the PDF finds only the judgement's own words.
+
+
+def pdf_name(c):
+    """The file name "Download as PDF" suggests (the page title while printing): NKP-2075-10027, ASCII for every phone."""
+    bits = ["NKP"] + ([str(c["nkp_year"])] if c.get("nkp_year") else [])
+    bits.append(str(c["decision_no"]) if c.get("decision_no") is not None else "case-%d" % c["id"])
+    return "-".join(bits)
+
+
 def render_case(c, row_to_case=None):
     """The whole judgement viewer page for one full case record (app.row_to_case(..., full=True))."""
     ix = index()
@@ -517,7 +528,10 @@ def render_case(c, row_to_case=None):
     <a class="btn primary" href="{E(c['url'])}" target="_blank" rel="noopener"><span lang="ne">nkp.gov.np मा हेर्नुहोस्</span> <span lang="en" class="en">View on nkp.gov.np</span> ↗</a>
     <a class="btn" href="/search#case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
     <button class="btn" type="button" id="copycite" data-cite="{E(cite_text)}" hidden><span lang="en">Copy citation</span></button>
+    <button class="btn" type="button" id="pdfbtn" data-file="{E(pdf_name(c))}" hidden title="Opens your browser's print window: choose &quot;Save as PDF&quot;"><span lang="ne">PDF डाउनलोड</span> <span lang="en" class="en">Download as PDF</span></button>
   </div>
+  <img class="vw-wm" alt="" aria-hidden="true" src="/static/watermark.png?v={_asset_v('watermark.png')}">
+  <p class="vw-printsrc" lang="en">Text as published by the Supreme Court of Nepal on nkp.gov.np: {E(c['url'])}<br>NajirKosh: {E(site_url() + path)}</p>
 </header>
 <dl class="vw-facts">{facts}</dl>
 <div class="vw-grid">
@@ -532,7 +546,7 @@ def render_case(c, row_to_case=None):
     <div class="fulltext">{text_html}</div>
   </div>
   {nv}
-  <p class="vw-source" lang="en">Text as published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">nkp.gov.np</a>. Annotations are NajirKosh's own aids, not the court's words.</p>
+  <p class="vw-source" lang="en">Text as published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">nkp.gov.np</a>.<span class="vw-annnote"> Annotations are NajirKosh's own aids, not the court's words.</span></p>
 </section>
 <aside class="vw-side">{aside}</aside>
 </div>

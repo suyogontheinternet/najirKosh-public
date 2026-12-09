@@ -101,6 +101,7 @@ Every judgement also has a page of its own, the **judgement viewer**, at an addr
 - **Annotations** are on at first: cited judgements are links, acts and sections are marked, headnote passages and party lines are shaded, and passages later cases quote carry a "quoted by" tag. The **Annotations** switch above the text turns them off for plain reading, and **A− / A+** change the text size. Both choices are remembered. Select a word and press **शब्दकोश** for its meaning in the legal dictionary.
 - Click a marked act or section and its official text opens in a panel beside the judgement (at the bottom on a phone), with links to where this judgement cites it in the map and to the other judgements citing it. On najirkosh.com the official text needs a free account.
 - **View on nkp.gov.np** opens the original, and **Open in the map** opens the same case in the map.
+- **Download as PDF** opens your browser's print window: choose **Save as PDF**. The PDF has the heading, the facts, the nkp.gov.np source link and the judgement's plain text exactly as nkp.gov.np publishes it, black on white, with no annotations, and a faint najirkosh.com across each page. The file is named after the case, for example `NKP-2075-10027.pdf`. On najirkosh.com it needs a free account. The same layout is used when you print the page.
 - **NKP issues**, at the bottom of every page, lists every Nepal Kanoon Patrika year and issue with its judgements.
 
 ## See how an act or section was cited

@@ -114,6 +114,41 @@
     };
   }
 
+  // Download as PDF: the browser's own "Save as PDF" (it sets Devanagari exactly as on screen, and the text stays
+  // searchable and copyable); viewer.css's print styles leave only the heading, the facts, the source and the plain
+  // text. On the website a signed-out reader is asked to make a free account first.
+  const pdf = $("pdfbtn");
+  if (pdf && typeof window.print === "function") {
+    pdf.hidden = false;
+    pdf.onclick = async (e) => {
+      e.stopPropagation();
+      await ready;
+      if (ME.hosted && !ME.user) { pdfPrompt(); return; }
+      closePop();
+      const title = document.title;
+      document.title = pdf.dataset.file || title;          // the suggested file name
+      const back = () => { document.title = title; window.removeEventListener("afterprint", back); };
+      window.addEventListener("afterprint", back);
+      try { await document.fonts.ready; } catch (err) { /* print anyway */ }
+      window.print();
+      setTimeout(back, 1500);   // phones that fire no afterprint
+    };
+  }
+  function pdfPrompt() {
+    closePop();
+    pop = document.createElement("div");
+    pop.className = "law-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Download as PDF");
+    pop.innerHTML = `<button class="lp-close" aria-label="Close">×</button><p class="lp-name">Download as PDF</p>
+      <p>Save any judgement as a PDF, exactly as published on nkp.gov.np, with its source. Free with a NajirKosh account.</p>
+      <div class="lp-row"><a class="btn small primary" href="/signup?next=${here()}">Create a free account</a><a class="btn small" href="/login?next=${here()}">Sign in</a></div>`;
+    document.body.appendChild(pop);
+    const r = pdf.getBoundingClientRect();
+    pop.style.left = Math.max(12, Math.min(r.left + scrollX, scrollX + innerWidth - pop.offsetWidth - 12)) + "px";
+    pop.style.top = (r.bottom + scrollY + 8) + "px";
+    pop.querySelector(".lp-close").onclick = closePop;
+    pop.querySelector(".lp-close").focus({ preventScroll: true });
+  }
+
   // who is reading, and what they may open
   let ME = { statutes: false, dictionary: false, locked: false, user: null };
   const ready = fetch("/api/viewer/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((m) => {

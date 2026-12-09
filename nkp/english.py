@@ -14,7 +14,7 @@ from .db import ROOT
 PATH = os.path.join(ROOT, "data", "lawcommission", "en_terms.json")
 _state = {"mtime": None, "terms": {}, "vocab": set(), "stop": set()}
 SRC_LABEL = {"list": "word list", "court": "as the judgements write it", "dict": "Law Commission dictionary",
-             "fix": "added by hand", "form": "another form of the word", "spelling": "spelled differently in the source", "built": "put together word by word"}
+             "fix": "added by hand", "related": "a related term, added by hand", "form": "another form of the word", "spelling": "spelled differently in the source", "built": "put together word by word"}
 DEFAULT_STOP = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "by", "with", "at", "as", "is", "be", "from"}
 
 
