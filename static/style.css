@@ -219,6 +219,10 @@ input[type=range] { padding: 0; border: 0; background: transparent; accent-color
 /* ---------- reading panel ---------- */
 #panel { width: 500px; min-width: 500px; height: 100vh; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--rule-strong); padding: 22px 34px 40px; position: relative; z-index: 2; }
 #panel.hidden { display: none; }
+/* the details panel closing: it slides off to the right like a drawer (app.js drawerOut), then is hidden */
+#panel.closing, #panel.closing.hidden { display: block !important; position: fixed; z-index: 30; pointer-events: none; box-shadow: -8px 0 22px rgba(0, 0, 0, .10);
+  transition: transform .2s cubic-bezier(.4, 0, .9, .6); }
+#panel.closing.out { transform: translateX(105%); }
 #close { position: absolute; right: 14px; top: 12px; background: none; color: var(--ink-2); border: 0; font-size: 22px; }
 #detail { max-width: 68ch; }
 #detail h2 { font-family: var(--display); font-weight: 800; font-size: 28px; margin: 6px 0 6px; line-height: 1.15; letter-spacing: -.005em; }

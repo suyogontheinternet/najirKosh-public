@@ -2134,6 +2134,12 @@
     if ($("panel").classList.contains("hidden") || isPhone() || document.body.classList.contains("fs")) return;
     $("close").click();
   }
+  // a pan that ends with the pointer off the map (over the panel or the sidebar) still counts
+  window.addEventListener("pointerup", (e) => {
+    if (!press || el.contains(e.target)) return;
+    const p = press; press = null;
+    if (e.button === 0 && !p.dragged && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) pannedAway();
+  }, true);
   el.addEventListener("pointerup", (e) => {
     const p = press; press = null;
     if (p && !p.n && !p.cl && e.button === 0 && !p.dragged && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) { pannedAway(); return; }
@@ -4082,6 +4088,7 @@
     restoreKeybox();
     $("detail").innerHTML = "";
     $("detail").appendChild($("keybox"));
+    drawerEnd();
     $("panel").classList.remove("hidden");
     panelStack.length = 0; select(null);
   }
@@ -4296,6 +4303,7 @@
     const c0 = camState(), sn = recentClicked() || selNode();
     $("detail").innerHTML = back + html;
     if ($("panel").classList.contains("hidden")) panelOpenedAt = Date.now();
+    drawerEnd();   // reopened while the last one was still sliding away
     $("panel").classList.remove("hidden");
     renderCrumbs();
     $("panel").scrollTop = 0;
@@ -4691,9 +4699,31 @@
       <div class="meta">${sub ? esc(sub) + " · " : ""}${cases.length} downloaded judgement(s)</div>${body}`);
   }
 
+  // desktop: the closing panel slides off to the right like a drawer. It leaves the layout at once (fixed where it
+  // was), so the map widens behind it and the camera hold / refit below work as before; it is hidden at the end.
+  let drawerT = 0;
+  function drawerEnd() {
+    clearTimeout(drawerT);
+    const P = $("panel");
+    if (!P.classList.contains("closing")) return;
+    P.classList.remove("closing", "out");
+    for (const k of ["top", "left", "width", "minWidth", "height"]) P.style[k] = "";
+  }
+  function drawerOut() {
+    const P = $("panel");
+    drawerEnd();
+    if (reduceMotion || isPhone() || P.classList.contains("hidden")) return;
+    const r = P.getBoundingClientRect();
+    if (r.width < 50) return;
+    Object.assign(P.style, { top: r.top + "px", left: r.left + "px", width: r.width + "px", minWidth: r.width + "px", height: r.height + "px" });
+    P.classList.add("closing");
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (P.classList.contains("closing")) P.classList.add("out"); }));
+    drawerT = setTimeout(drawerEnd, 330);
+  }
   $("close").onclick = () => {
     if (document.body.classList.contains("fs")) { showKeyInPanel(); return; }   // split view: back to the key list
-    const c0 = camState();
+    const c0 = camState();   // before the drawer slides: that takes the panel out of the layout and widens the map
+    drawerOut();
     $("panel").classList.add("hidden"); panelPage = null; clearTrail(); showClusterKeys(null); select(null); panelStack.length = 0;
     // the graph widens again: everything stays where it was on screen; then, if the reader hasn't panned or zoomed
     // since this view was framed, one smooth glide frames it for the wider area. Nothing moves if the width didn't
