@@ -4,7 +4,7 @@
   background: var(--ink); color: var(--paper); border: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .dict-chip:hover { background: var(--red); }
 
-.dict-pop { position: fixed; z-index: 61; width: min(440px, calc(100vw - 16px)); max-height: min(70vh, 560px); display: flex; flex-direction: column;
+.dict-pop { position: fixed; z-index: 61; width: min(440px, calc(100vw - 16px)); max-height: min(70vh, 560px, calc(100vh - 16px)); display: flex; flex-direction: column;
   background: var(--surface); color: var(--ink); border: 1px solid var(--rule-strong); box-shadow: 0 8px 28px rgba(0, 0, 0, .22); }
 .dict-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px 6px; border-bottom: 1px solid var(--rule); }
 .dict-title { font-family: var(--serif); font-size: 15px; font-weight: 600; }
@@ -16,7 +16,7 @@
   background: var(--surface); border: 1px solid var(--rule-strong); box-shadow: 0 6px 16px rgba(0, 0, 0, .15); }
 .dict-complete button { display: block; width: 100%; text-align: left; padding: 5px 9px; border: 0; background: none; color: var(--ink); font-size: 14px; cursor: pointer; }
 .dict-complete button:hover, .dict-complete button:focus { background: var(--paper); outline: none; }
-.dict-body { overflow: auto; padding: 2px 12px 12px; }
+.dict-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 12px 12px; }
 .dict-entry { border-top: 1px solid var(--rule); padding: 9px 0 4px; }
 .dict-entry:first-child, .dict-note + .dict-entry, .dict-uncertain + .dict-entry { border-top: 0; }
 .dict-entry p { margin: 0; font-family: var(--serif); font-size: 15px; line-height: 1.65; }

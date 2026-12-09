@@ -62,6 +62,7 @@ h.classList.add("arriving"); })();</script>
     <button id="go" title="Search">⌕</button>
   </div>
   <div id="qbar" class="qbar hidden" role="progressbar" aria-label="Searching"><span></span></div>
+  <div id="readas" class="readas hidden" aria-live="polite"></div>
   <div class="qchips">
     <button id="fbtn" class="chip drop" aria-expanded="false" aria-controls="filters" title="Filter by act, section, judge, case type, bench and more">Filters<b id="fcount"></b></button>
     <button id="yrchip" class="chip drop" aria-expanded="false" aria-controls="filters" title="Decision year (फैसला मिति, BS)">साल · Year<b id="yrchip-val"></b></button>
@@ -161,9 +162,11 @@ h.classList.add("arriving"); })();</script>
       <label title="How much a case's connections (through the picked factors) change its size and pull">Weight strength <span id="ws-val"></span><input id="g-weight" type="range" min="0" max="100" step="1" value="58" aria-label="Weight strength"></label>
       <label title="How strongly cases are drawn to the label of each shared value">Cluster pull <span id="cp-val"></span><input id="g-pull" type="range" min="0" max="100" step="1" value="58" aria-label="Cluster pull"></label>
       <label class="chk" title="Shapes turn slowly and the graph drifts gently; it pauses while you hover, drag or read"><input type="checkbox" id="g-motion"> Motion · subtle rotation</label>
+      <div class="gactions">
       <button id="g-explore" class="btn small" title="A table of the clusters: what sets each apart, cohesion, years, outcomes; split one by another factor">Cluster table</button>
       <button id="g-collapse" class="btn small" title="All-cases view: show each cluster as one bubble (it also happens by itself when you zoom out)">Collapse all clusters</button>
       <button id="g-clear" class="btn small">Clear grouping</button>
+      </div>
     </div>
   </div>
 
@@ -213,6 +216,6 @@ h.classList.add("arriving"); })();</script>
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
 <script defer src="/static/suggest.js"></script>
-<script defer src="/static/app.js?v=20261209c1"></script>
+<script defer src="/static/app.js?v=20261209d1"></script>
 </body>
 </html>

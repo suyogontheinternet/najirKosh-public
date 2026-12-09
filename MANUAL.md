@@ -42,17 +42,26 @@ This guide is written for law students and legal researchers. Each section answe
 
 While you type, **suggestion chips** appear: topics, judges, acts, cases and people named in the judgements (shown as **Person**). Picking a chip is more precise than free text. Titles such as न्यायाधीश or Justice before a judge's name are ignored.
 
-**Recent searches** on the map's start screen repeats one of your last eight searches in one click.
+**Recent searches** on the map's start screen repeats one of your last eight searches, with all of their parts, in one click.
 
 ## Narrow a topic: combine searches and filters
 
-**Example: rape cases involving a minor, decided by one judge.**
+**Type it all in one line.** `rape by justice sapana malla after 2075` is read as three parts: the topic rape, the judge सपना प्रधान मल्ल and the years from 2076. While you type, **Read as** under the box shows each part and how many judgements match, before you press Enter. Click a part to leave it out, or **search the words as typed instead** if it read your words wrongly. It understands judges' names (any spelling), years, acts and sections (`criminal code 219 murder`), benches (`full bench`, `पूर्ण इजलास`) and parties written `X v. Y`. The court's own outcome words (सदर, उल्टी …) are only offered as a dashed part with **?**; click one to use it.
 
-1. Search `jabarjasti karani`.
-2. Search `nabalik`. Instead of replacing the first search, it is added as a second dark **pill** under the search box. The list and graph now show cases that match **both**.
-3. Start typing a judge's name and pick the judge from the suggestions. That becomes a third pill.
+**Your search.** Every part of the search sits in one row under the box: topics, judge, act, section, years and the filters from the drawer, each labelled and each with **×** to remove it. Click a topic to put its words back in the box and change them; click a filter to change it in the drawer. **+ Add** opens the filters. The line under the row counts the judgements that match every part and how they ended (सदर, उल्टी, जारी …); click an outcome to keep only those. Hovering a part tells you how many judgements there would be without it.
 
-Switch **all** to **any** to see cases matching at least one pill. Click a pill to remove just that one, or **clear** to start over.
+**A second search.** When your search already has a topic and you type something new, four choices appear, each with its count:
+
+- **Enter: new topic.** The new words replace the topic; the judge, years and other filters stay. This is the usual case (murder instead of rape, same judge).
+- **+ and: narrow.** Cases that match both topics (rape cases that also mention a minor).
+- **+ or: widen.** Either topic: the new words join the topic as another way of saying it (बलात्कार or जबरजस्ती करणी).
+- **only: start over** with just the new words.
+
+**Nothing matches?** The map stays as it was, and the note says which part ruled everything out (for example, a judge who retired before the years you picked), with buttons such as **Drop Judge → 166** that show what each would give.
+
+**Words that find nothing.** When no judgement has every word you typed, NajirKosh searches again and says what it changed: a word spelled the way the judgements spell it (ब्लकमैलिङ is found as ब्ल्याकमेलिङ, `sarbhowansatta` as सार्वभौमसत्ता), filler words such as नजिर and सम्बन्धी left out, and then the one word that stops everything else from matching. **Search as typed** undoes it.
+
+**Start over.** **New search** above the row clears every part. **Undo** in the message that follows, or the browser's **Back**, brings the last search back: every search is a step in the browser's history. The **×** in the box empties the box first; pressed again with an empty box it is New search.
 
 **Ratio only.** Click **Ratio only** under the search box to match only the ratio decidendi (मुख्य सिद्धान्त) of each judgement, not its full text. This is useful when a word appears in many judgements but is the point of only a few.
 
@@ -158,11 +167,11 @@ Different spellings of the same judge's or act's name are merged into one automa
 **Example: what kinds of partition (अंशबण्डा) cases are there?**
 
 1. Search `अंशबण्डा`.
-2. Open **Group by** (top right of the graph) and tick **Principle · सिद्धान्त**. Cases sharing a principle or legal issue (such as निजी आर्जन or अंश चलन) gather around a label.
+2. Open **Group by** (top right of the graph) and tick **Principle/Issue · सिद्धान्त/मुद्दा**. Cases sharing a principle or legal issue (such as निजी आर्जन or अंश चलन) gather around a label.
 3. Click a cluster to open its summary: its size, years, outcomes, the features that set it apart, its most-cited precedent and its judges.
 4. **Split by…** regroups just that cluster by another factor, for example by **Judge**. A breadcrumb lets you step back up.
 
-The factors, in order: **Category · विषय**, **Principle · सिद्धान्त**, Case type · किसिम, Procedure · कार्यविधि, Bench · इजलास, Outcome · फैसला, Judge · न्यायाधीश, Act · ऐन, Section · दफा, Institution · संस्था and Decision year · साल. You can tick more than one. A line under them says how many groups formed.
+The factors, in order: **Category · विषय**, **Principle/Issue · सिद्धान्त/मुद्दा**, Case type · किसिम, Bench · इजलास, Outcome · फैसला, Judge · न्यायाधीश, Act · ऐन, Section · दफा, Institution · संस्था and Decision year · साल. You can tick more than one. A line under them says how many groups formed.
 
 From a cluster's summary you can also:
 

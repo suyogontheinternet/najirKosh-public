@@ -109,7 +109,49 @@ footer { margin-top: 22px; border-top: 1px solid var(--rule); padding-top: 10px;
 .chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .chip.on small { color: var(--paper); }
 .topic { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.topic .chip::after { content: "  ×"; opacity: .7; }
+/* Your search: every part of the search in one row (topics and filters), each with ×; the count under it */
+.topic { display: block; }
+.yshead { display: flex; align-items: baseline; gap: 12px; }
+.yshead .label { margin: 4px 0 0; }
+.ysnew { font: 600 10.5px var(--grotesk); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); padding: 0; text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.ysrow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.yschip { display: inline-flex; align-items: baseline; gap: 6px; max-width: 100%; }
+.yschip i, .rapart i, .ysdrop i { font-style: normal; font: 600 9.5px var(--grotesk); letter-spacing: .1em; text-transform: uppercase; opacity: .7; }
+.yschip .x { font-weight: 400; opacity: .7; padding: 0 2px 0 4px; cursor: pointer; }
+.yschip .x:hover, .yschip .x:focus-visible { opacity: 1; color: var(--red); }
+.ysadd { border-style: dashed; color: var(--ink-2); }
+.yscount { margin-top: 8px; font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+.yscount b { color: var(--ink); }
+.yscount .linkbtn.inline { font-size: 12.5px; padding: 0; }
+/* the browser's own clear button in the box (the app has its own ×) */
+#q::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+/* Read as: under the box while typing */
+.readas { margin-top: 8px; padding: 8px 10px 9px; border: 1px solid var(--rule); background: var(--surface); }
+.readas .label { margin: 0 0 6px; }
+.rarow { display: flex; flex-wrap: wrap; gap: 6px; }
+.rapart { display: inline-flex; align-items: baseline; gap: 6px; text-decoration: line-through; color: var(--ink-3); }
+.rapart.on { text-decoration: none; color: var(--ink); background: transparent; border-color: var(--ink); }
+.rapart.unsure { border-style: dashed; }
+.rapart sup { color: var(--ink-3); }
+.rafoot { margin-top: 7px; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+.rafoot b { color: var(--ink); }
+.readas .k { font: 10.5px var(--mono); border: 1px solid var(--rule-strong); padding: 0 4px; white-space: nowrap; }
+.rafoot .none { color: var(--red); }
+.rajoins { margin-top: 8px; border: 1px solid var(--rule); background: var(--paper); }
+.rajoin { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; padding: 7px 9px; border: 0; border-top: 1px solid var(--rule); background: transparent; color: var(--ink-2); font: 12.5px var(--sans); line-height: 1.45; cursor: pointer; }
+.rajoin:first-child { border-top: 0; color: var(--ink); }
+.rajoin:hover, .rajoin:focus-visible { background: var(--surface); color: var(--ink); }
+.rajoin .k { min-width: 44px; text-align: center; flex: none; }
+.rajoin .t { flex: 1; }
+.rajoin .n { font: 11px var(--mono); color: var(--ink); }
+.rajoin.none .n { color: var(--red); }
+.rajoin b { color: var(--ink); }
+#searchinfo .readline { font-family: var(--sans); font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+#searchinfo .readline b { font: 600 9.5px var(--grotesk); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+#searchinfo .readline .linkbtn { font-size: 11.5px; }
+.nores .drops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.ysdrop { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12.5px; }
+.ysdrop small { font-family: var(--mono); }
 .suggest { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .suggest .chip i { font-style: normal; font-family: var(--grotesk); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); margin-right: 5px; }
 #searchinfo { font-family: var(--mono); font-size: 11px; }
@@ -151,11 +193,18 @@ footer { margin-top: 22px; border-top: 1px solid var(--rule); padding-top: 10px;
 .gravhead::after { content: "  +"; color: var(--ink-3); }
 .open > .gravhead::after { content: "  −"; }
 #gravcount { color: var(--red); font-family: var(--mono); letter-spacing: 0; }
-.gfactors { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 4px; }
-.gfactors label { display: inline-flex; margin: 0; cursor: pointer; }
+/* Group by factors: an even two-column grid of tiles, English over Nepali (2026-12-09) */
+.gfactors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 8px; }
+.gfactors label { display: flex; margin: 0; cursor: pointer; min-width: 0; }
 .gfactors input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.gfactors span { padding: 2px 8px; border: 1px solid var(--rule-strong); color: var(--ink); font-size: 12px; user-select: none; font-family: var(--sans); letter-spacing: 0; }
+.gfactors span { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 6px 10px 5px;
+  border: 1px solid var(--rule); background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--ink);
+  user-select: none; letter-spacing: 0; line-height: 1.25; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
+.gfactors span b { font-family: var(--grotesk); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gfactors span small { font-family: var(--sans); font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gfactors label:hover span { border-color: var(--rule-strong); }
 .gfactors input:checked + span { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.gfactors input:checked + span small { color: color-mix(in srgb, var(--paper) 72%, transparent); }
 .gfactors input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 1px; }
 input[type=range] { padding: 0; border: 0; background: transparent; accent-color: var(--ink); }
 #legendbox { bottom: 14px; left: 14px; max-width: 470px; padding: 0; }
@@ -379,6 +428,8 @@ body.fs #detail #keybox .sectitle { margin-top: 4px; }
 
 /* ---- cluster explorer */
 #gravbody .btn.small { margin: 6px 4px 0 0; }
+#gravbody .gactions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+#gravbody .gactions .btn.small { margin: 0; padding-left: 4px; padding-right: 4px; white-space: normal; line-height: 1.2; text-align: center; }
 .crumbs { font-size: 12px; color: var(--ink-2); margin: -4px 0 10px; line-height: 1.9; }
 .crumbs .crumb { padding: 0; text-transform: none; letter-spacing: 0; font-size: 12px; font-family: var(--sans); }
 .crumbs small, .crumb small { color: var(--ink-3); font-family: var(--mono); font-size: 10px; }
@@ -468,6 +519,7 @@ body.fs #viewbar { max-width: calc(100% - 230px); }
 .searchtip { margin-top: 7px; padding: 7px 9px; border-left: 2px solid var(--red); background: var(--surface); font-family: var(--sans); font-size: 12px; line-height: 1.55; color: var(--ink-2); }
 .searchtip b { color: var(--ink); }
 .searchtip.conv { border-left-color: var(--ink-3); }
+.searchtip.rescued { margin: 0 0 7px; border-left-color: var(--ink-3); }
 .searchtip .linkbtn { display: inline; }
 /* the law texts' hint under a search: the official text of the act searched for, a word's meaning in the dictionary */
 .searchtip.lawhint { border-left-color: var(--olive); }
@@ -873,3 +925,8 @@ body.phone.msplit #viewbar .crumbs { margin: 0; padding-bottom: 0; border-bottom
 .xterm.unsure { border-style: dashed; }
 .xterm sup, .enkey sup { color: var(--ink-3); font-size: 9px; margin-left: 1px; }
 .enkey { font-family: var(--sans); font-size: 11px; color: var(--ink-3); }
+
+/* Your search on phones: one row that scrolls sideways */
+body.phone .ysrow { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+body.phone .ysrow .chip { flex: none; }
+body.phone .rajoin { padding: 10px 9px; }

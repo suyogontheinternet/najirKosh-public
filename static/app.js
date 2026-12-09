@@ -163,7 +163,7 @@
   const GFACTORS = [
     // Category and Principle first; grouping by citations was dropped (2026-12-07): the red arrows already show them
     ["cat", "Category · विषय", (c) => c.categories],
-    ["prin", "Principle · सिद्धान्त", prinIssues],
+    ["prin", "Principle/Issue · सिद्धान्त/मुद्दा", prinIssues],
     ["type", "Case type · किसिम", kindOf],
     ["bench", "Bench · इजलास", (c) => c.bench_type || c.bench_en],
     ["out", "Outcome · फैसला", (c) => c.site_outcome],
@@ -352,7 +352,7 @@
     };
     $("topn-range").onchange = applyTopn;
     $("topn-all").onchange = () => { $("topn").value = $("topn-all").checked ? "all" : $("topn-range").value; $("topn").onchange(); };
-    $("reset").onclick = () => { closeMore(); clearTopic(); };
+    $("reset").onclick = () => { closeMore(); newSearch(); };
     // starters
     renderStarters(counts((c) => c.categories).slice(0, 14), counts((c) => c.acts).filter(([v]) => !GENERIC_ACTS.some((g) => v.startsWith(g))).slice(0, 8));
     $("moretopics").onclick = () => {
@@ -370,7 +370,7 @@
     };
     // gravity overlay
     $("g-factors").innerHTML = GFACTORS.map(([k, label]) =>
-      `<label><input type="checkbox" value="${k}" ${G.picked.has(k) ? "checked" : ""}><span>${esc(label)}</span></label>`).join("");
+      `<label title="${esc(label)}"><input type="checkbox" value="${k}" ${G.picked.has(k) ? "checked" : ""}><span><b>${esc(label.split(" · ")[0])}</b><small lang="ne">${esc(label.split(" · ")[1] || "")}</small></span></label>`).join("");
     for (const box of $("g-factors").querySelectorAll("input")) box.onchange = () => {
       // inside a focused cluster, one factor at a time: ticking one unticks the others (and the choice isn't saved,
       // so leaving the cluster brings back the factors you had)
@@ -484,7 +484,7 @@
     const m = s.match(/(दफा|धारा|नियम)\s*([0-9]+[क-ह]?(?:\s*\([^)]*\))?)/);
     if (!m) return null;
     const kind = m[1], num = m[2].replace(/\s+/g, "");
-    const actWords = s.slice(0, m.index).replace(/[,।]/g, " ").split(/\s+/).filter((w) => w.length > 2 && w !== "को");
+    const actWords = s.slice(0, m.index).replace(/[,।]/g, " ").split(/\s+/).filter((w) => (w.length > 2 || w === "ऐन") && w !== "को");   // (ऐन kept: "मुलुकी ऐन" is not every मुलुकी code)
     let prov = null;      // the first matching provision, as the cases show it (for the official-text hint)
     const hits = CASES.filter((c) => c.provisions.some((p) => {
       const [act, sec] = ASCII(p).split(" — ");
@@ -616,80 +616,309 @@
     $("searchinfo").textContent = citeAll.has(dn) ? `नि.नं. ${NE(dn)} is cited but not downloaded yet` : `नि.नं. ${NE(dn)} is not in the database yet${EXT.fetchButton ? " — you can fetch it from NKP" : ""}`;
     openExt(dn);
   }
-  async function doSearch() {
-    if (!fullReady) { $("searchinfo").textContent = "loading the case index…"; busy(1); await FULL; busy(-1); }
-    let q = $("q").value.trim();
-    $("suggest").innerHTML = "";
-    if (!q) { goTop(); return; }        // an empty box keeps the topics already stacked (remove them with ×)
-    const yr = parseYears(q);
-    if (yr) {
-      // the year part becomes the decision-year filter; any words left are searched as usual
-      setYearFilter(yr.from, yr.to);
-      q = yr.rest; $("q").value = q;
-      if (!q) {
-        const n = CASES.filter(matches).length;
-        $("searchinfo").innerHTML = `${NE(n)} judgement(s) ${esc(yearFilterLabel().replace(/^Decided/, "decided"))}${STACK.length ? " within your topics" : ""} · drag the slider or remove the chip to change it` +
-          (yr.bare ? ` · <button class="linkbtn inline" id="yr-asdn">open नि.नं. ${NE(yr.from)} instead</button>` : "");
-        if (yr.bare) $("yr-asdn").onclick = () => { setYearFilter(null, null); refresh(); openNumber(yr.from); };
-        goTop(); return;
+  // ------------------------------------------------------------------ one search = a set of parts
+  // The topics typed (STACK pills) and the filters (the drawer's values, the years) are the parts of one search,
+  // shown together in the "Your search" row (renderTopicChips). A new search is first worked out as a state
+  // (the parts now + what the box adds), counted, and only then put in place: a search that would leave nothing
+  // never empties the map, and says which part to drop.
+  const FV_KEYS = () => [...Object.keys(FILTERS), "prov", "from", "to"];
+  const fvEl = (k) => (k === "prov" ? $("f-prov") : k === "from" ? $("f-from") : k === "to" ? $("f-to") : $(FILTERS[k].el));
+  function stateNow() { syncStack(); return { pills: STACK.slice(), fv: Object.fromEntries(FV_KEYS().map((k) => [k, fvEl(k).value])) }; }
+  const cloneState = (s) => ({ pills: s.pills.slice(), fv: { ...s.fv } });
+  const emptyState = () => ({ pills: [], fv: Object.fromEntries(FV_KEYS().map((k) => [k, ""])) });
+  function setState(s) {
+    STACK = s.pills.slice();
+    for (const k of FV_KEYS()) { if (FILTERS[k] && s.fv[k]) setSelect(fvEl(k), s.fv[k]); else fvEl(k).value = s.fv[k] || ""; }
+    combineStack();
+  }
+  function idsOf(pills) {
+    let ids = null;
+    for (const p of pills) ids = ids ? new Set([...ids].filter((i) => p.ids.has(i))) : new Set(p.ids);
+    return ids;
+  }
+  function matchWith(c, ids, fv) {
+    if (ids && !ids.has(c.id)) return false;
+    for (const [k, f] of Object.entries(FILTERS)) { const v = fv[k]; if (v && ![].concat(f.get(c) || []).includes(v)) return false; }
+    const pv = (fv.prov || "").trim();
+    if (pv && !c.provisions.some((p) => p.includes(pv))) return false;
+    const from = (fv.from || "").trim(), to = (fv.to || "").trim(), d = (from || to) ? decDate(c) : "";
+    if (from && (!d || d < padBS(from))) return false;
+    if (to && (!d || d > padBS(to, true))) return false;
+    return true;
+  }
+  function countState(s) { const ids = idsOf(s.pills); let n = 0; for (const c of CASES) if (matchWith(c, ids, s.fv)) n++; return n; }
+  const isTopic = (p) => p.kind === "x" || (p.kind === "q" && (p.role || "topic") === "topic");
+  const PILL_KIND = { topic: "Topic", issue: "ने.का.प.", section: "Section", party: "Parties" };
+  // the parts of a state, each with a kind ("Judge"), a label and how to take it away
+  function partsOf(s) {
+    const out = [];
+    for (const p of s.pills) {
+      out.push({ key: "p:" + p.key, pill: p, kind: p.kind === "f" ? FILTERS[p.k].label : p.kind === "x" ? "Set" : p.alts ? "Topics" : PILL_KIND[p.role || "topic"],
+        label: p.kind === "f" ? p.v.split(" / ")[0] : p.label, drop: (t) => { t.pills = t.pills.filter((x) => x !== p); } });
+    }
+    for (const [k, f] of Object.entries(FILTERS)) if (s.fv[k]) out.push({ key: k, kind: f.label, label: s.fv[k].split(" / ")[0], drop: (t) => { t.fv[k] = ""; } });
+    if (s.fv.prov) out.push({ key: "prov", kind: "Section", label: s.fv.prov, drop: (t) => { t.fv.prov = ""; } });
+    if (s.fv.from || s.fv.to) {
+      const l = yrLabel(ASCII(s.fv.from || "").trim(), ASCII(s.fv.to || "").trim());
+      out.push({ key: "date", kind: l.startsWith("Date") ? "Date" : "Decided", label: l.replace(/^(?:Decided|Date:)\s*/, ""), drop: (t) => { t.fv.from = t.fv.to = ""; } });
+    }
+    return out;
+  }
+  const without = (s, part) => { const t = cloneState(s); part.drop(t); return t; };
+  // a topic joins the search: "new" replaces the topics (judge, years and other filters stay), "and" narrows,
+  // "or" joins the last topic as another way of saying it, "same" refreshes the same words in place
+  function addPill(s, p, how) {
+    p.key = p.kind === "q" ? `q:${p.role || "topic"}:${p.q}` : `${p.kind}:${p.k || ""}:${p.v || ""}`;
+    if (how === "or" && isTopic(p)) {
+      const i = s.pills.map((x) => x.kind === "q" && isTopic(x)).lastIndexOf(true);
+      const last = s.pills[i];
+      if (last) {
+        const one = (x) => ({ q: x.q, label: x.label, ids: x.ids, terms: x.terms || [], asTyped: x.asTyped });
+        const alts = (last.alts || [one(last)]).filter((a) => a.q !== p.q).concat(one(p));
+        s.pills = s.pills.slice();
+        s.pills[i] = { ...last, alts, label: alts.map((a) => a.label).join(" or "), ids: new Set(alts.flatMap((a) => [...a.ids])), terms: [...new Set(alts.flatMap((a) => a.terms))] };
+        return s;
       }
     }
-    const pn = parseNum(q);
+    if (how === "same") {
+      const i = s.pills.findIndex((x) => x.key === p.key);
+      if (i >= 0) { s.pills = s.pills.slice(); s.pills[i] = p; return s; }
+    }
+    if (how === "new" && isTopic(p)) s.pills = s.pills.filter((x) => !isTopic(x));
+    if (p.role && p.role !== "topic") s.pills = s.pills.filter((x) => x.kind !== "q" || (x.role || "topic") !== p.role);   // one section, one issue, one pair of parties
+    s.pills = s.pills.filter((x) => x.key !== p.key).concat(p);
+    return s;
+  }
+  // a judge, act, bench … read from the box: the filter, or (when it already holds another value) a second part
+  function addFilter(s, k, v) {
+    if (!s.fv[k] || s.fv[k] === v) { s.fv[k] = v; return; }
+    if (s.pills.some((p) => p.kind === "f" && p.k === k && p.v === v)) return;
+    const f = FILTERS[k];
+    const ids = new Set(CASES.filter((c) => [].concat(f.get(c) || []).includes(v)).map((c) => c.id));
+    addPill(s, { kind: "f", k, v, label: `${f.label}: ${trunc(v.split(" / ")[0], 30)}`, ids, terms: [] }, "and");
+  }
+
+  // ---- "Read as": the parts of one typed line. Years, acts, sections, benches and outcomes are read here;
+  // judges and "X v. Y" parties by /api/parse (it has the name lists). What is left is the topic.
+  const parseCache = new Map();
+  const BENCH_WORDS = [
+    [/\b(?:extended|larger)\s+full\s+bench\b|वृहद\s*पूर्ण\s*इजलास/i, "वृहद पूर्ण इजलास"], [/\bfull\s+bench\b|पूर्ण\s*इजलास/i, "पूर्ण इजलास"],
+    [/\bspecial\s+bench\b|विशेष\s*इजलास/i, "विशेष इजलास"], [/\bjoint\s+bench\b|संयुक्त\s*इजलास/i, "संयुक्त इजलास"],
+    [/\bdivision\s+bench\b|डिभिजन\s*(?:बेञ्च|वेन्च|बेन्च|वेञ्च)/i, "डिभिजन"], [/\bsingle\s+bench\b|एकल\s*इजलास/i, "एकल इजलास"]];
+  const optValues = (id) => [...$(id).options].map((o) => o.value).filter(Boolean);
+  let _acts = null;
+  function actBases() {      // [base name, act] longest first: "मुलुकी अपराध संहिता" -> "मुलुकी अपराध संहिता, २०७४"
+    if (_acts && _acts.src === CASES) return _acts.v;
+    const m = new Map();
+    for (const v of optValues("f-act")) {
+      const b = ASCII(v).split(/,|\(/)[0].replace(/\s*\d{4}\s*$/, "").trim();
+      if (b.length >= 6 && /(?:ऐन|संहिता|संविधान|नियमावली)$/.test(b) && !m.has(b)) m.set(b, v);   // options come commonest first
+    }
+    _acts = { src: CASES, v: [...m].sort((a, b) => b[0].length - a[0].length) };
+    return _acts.v;
+  }
+  const cutText = (s, t) => { const i = s.indexOf(t); return i < 0 ? s : (s.slice(0, i) + " " + s.slice(i + t.length)).replace(/\s+/g, " ").trim(); };
+  async function readAs(raw) {
+    const key = raw + "\u0001" + CASES.length;
+    if (parseCache.has(key)) return parseCache.get(key);
+    const parts = [];
+    let s = ASCII(raw).replace(/\s+/g, " ").trim();
+    const yr = parseYears(s);
+    if (yr) { parts.push({ id: "date", k: "date", from: yr.from, to: yr.to, bare: yr.bare, kind: "Decided", label: yrLabel(yr.from, yr.to).replace(/^Decided\s*/, ""), sure: true }); s = yr.rest; }
+    // a section: the whole line ("मुलुकी अपराध संहिता 219"), or inside it ("rape दफा 219 of मुलुकी अपराध संहिता")
+    const pmAll = s && provisionMatch(s);
+    if (pmAll) { parts.push({ id: "section", k: "section", text: s, pm: pmAll, kind: "Section", label: ASCII(lawQuery(s)).replace(/\s+/g, " ").trim(), sure: true }); s = ""; }
+    else if (s) {
+      const s2 = ASCII(lawQuery(s)).replace(/\s+/g, " ").trim();
+      let sec = s2.match(/(दफा|धारा|नियम)\s*([0-9]+[क-ह]?(?:\s*\([^)]*\))?)/);
+      const act = actBases().find(([b]) => s2.includes(b));
+      if (!sec && act) {      // a bare number right after the law's name: "criminal code 219 murder"
+        const at = s2.indexOf(act[0]) + act[0].length, m = s2.slice(at).match(/^\s*,?\s*([0-9]{1,3}[क-ह]?(?:\s*\([^)]*\))?)(?=\s|$)/);
+        if (m) { sec = [m[0], /संविधान$/.test(act[0]) ? "धारा" : "दफा", m[1].replace(/\s+/g, "")]; sec.index = at; }
+      }
+      if (sec) {
+        let actText = act ? act[0] : "";
+        if (!actText) { const m = s2.slice(0, sec.index).match(/((?:\S+\s+){0,4}?\S*(?:ऐन|संहिता|संविधान|नियमावली))\s*,?\s*(?:को\s+)?$/); if (m) actText = m[1]; }
+        const pm = actText ? provisionMatch(`${actText} ${sec[1]} ${sec[2]}`) : null;
+        if (pm) { parts.push({ id: "section", k: "section", text: `${actText} ${sec[1]} ${sec[2]}`, pm, kind: "Section", label: `${actText} ${sec[1]} ${sec[2]}`, sure: true }); s = cutText(cutText(s2, sec[0].trim()), actText).replace(/(?:^|\s)(?:of|को|in)(?=\s|$)/gi, " ").trim(); }
+      } else if (act) {
+        parts.push({ id: "act", k: "act", v: act[1], kind: "Act", label: act[1], sure: true }); s = cutText(s2, act[0]);
+      }
+    }
+    for (const [re, name] of BENCH_WORDS) {
+      const m = s.match(re); if (!m) continue;
+      const v = optValues("f-bench").find((x) => x.startsWith(name));
+      if (v) { parts.push({ id: "bench", k: "bench", v, kind: "Bench", label: v.split(" / ")[0], sure: true }); s = cutText(s, m[0]); }
+      break;
+    }
+    // the site's own outcome words (सदर, उल्टी, खारेज …) only as a suggestion: they are also ordinary words
+    const words = s.split(" ");
+    if (words.length > 1) {
+      const outs = new Set(optValues("f-out"));
+      const w = words.find((x) => outs.has(x));
+      if (w) parts.push({ id: "out", k: "out", v: w, kind: "Outcome", label: w, sure: false });
+    }
+    // judges and parties need the name lists
+    if (s.length >= 4 && (s.split(" ").length >= 2 || LATIN.test(s))) {
+      const r = await fetch("/api/parse?q=" + encodeURIComponent(s)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      if (r) {
+        r.judges.forEach((j, i) => parts.push({ id: "judge" + i, k: "judge", v: j.v, kind: "Judge", label: j.v, sure: j.sure }));
+        if (r.parties.length) {
+          let ids = null;
+          for (const p of r.parties) ids = ids ? ids.filter((i) => p.ids.includes(i)) : p.ids.slice();
+          if (ids.length) parts.push({ id: "party", k: "party", text: r.parties.map((p) => p.v).join(" v. "), ids, kind: "Parties", label: r.parties.map((p) => p.v).join(" v. "), sure: true });
+          else r.rest = s;     // no case has both: search the words instead
+        }
+        if (r.judges.some((j) => !j.sure)) r.rest = s;      // an unsure name stays in the words until it is picked
+        s = r.rest;
+      }
+    }
+    if (parts.length) s = s.replace(/(?:^|\s)(?:by|of|in|the|cases?|judge?ments?|decided|justice|judge|न्यायाधीश|न्या\.?|ले|द्वारा|मुद्दा)(?=\s|$)/gi, " ").replace(/\s+/g, " ").trim();
+    const out = { raw, parts, rest: s.replace(/^[\s,;:]+|[\s,;:]+$/g, "") };
+    parseCache.set(key, out);
+    if (parseCache.size > 200) parseCache.delete(parseCache.keys().next().value);
+    return out;
+  }
+  const LATIN = /[a-z]/i;
+  // the parts in use: sure ones unless switched off, unsure ones only when switched on (a click in "Read as")
+  let readFlip = { raw: "", ids: new Set() };
+  function activeParts(parsed) {
+    const flip = readFlip.raw === parsed.raw ? readFlip.ids : new Set();
+    return parsed.parts.filter((p) => p.sure !== flip.has(p.id));
+  }
+  function applyParts(s, parts) {
+    for (const p of parts) {
+      if (p.k === "date") { s.fv.from = p.from ? String(p.from) : ""; s.fv.to = p.to ? String(p.to) : ""; }
+      else if (p.k === "section") addPill(s, { kind: "q", role: "section", q: p.text, label: p.label, ids: new Set(p.pm.ids), terms: [] }, "and");
+      else if (p.k === "party") addPill(s, { kind: "q", role: "party", q: p.text, label: p.label, ids: new Set(p.ids), terms: [] }, "and");
+      else addFilter(s, p.k, p.v);
+    }
+    return s;
+  }
+  // the topic's words, searched by the server (kept, so the preview's counts and Enter share one request)
+  const topicCache = new Map();
+  function topicFetch(q, onlyP, drop, exact) {
+    const url = "/api/search?q=" + encodeURIComponent(q) + (onlyP ? "&scope=principles" : "") + (drop ? "&drop=" + encodeURIComponent(drop) : "") + (exact ? "&exact=1" : "");
+    if (!topicCache.has(url)) {
+      let p;
+      if (PREFETCH && PREFETCH.p && PREFETCH.q === q && !onlyP && !drop) { p = PREFETCH.p; PREFETCH.p = null; }
+      else p = fetch(url).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      topicCache.set(url, p.then((r) => { if (!r) topicCache.delete(url); return r; }));
+      if (topicCache.size > 60) topicCache.delete(topicCache.keys().next().value);
+    }
+    return topicCache.get(url);
+  }
+
+  async function doSearch(opts = {}) {
+    if (!fullReady) { $("searchinfo").textContent = "loading the case index…"; busy(1); await FULL; busy(-1); }
+    let raw = $("q").value.trim(), asTyped = !!opts.asTyped;
+    $("suggest").innerHTML = ""; hideReadAs();
+    if (raw.startsWith("=")) { asTyped = true; raw = raw.slice(1).trim(); $("q").value = raw; }   // (an address's "as typed" topic)
+    if (!raw) { goTop(); return; }        // an empty box keeps the search as it is (New search clears it)
+    const how = opts.how || (restoring ? "and" : "new");
+    const pn = parseNum(raw);
     if (pn && pn.dn) { openNumber(pn.dn); return; }
+    const seq = ++searchSeq;
+    const before = stateNow();
+    let s = how === "only" ? emptyState() : cloneState(before), q = raw, parsed = null, parts = [], info = "";
     if (pn && pn.year) {
       const ids = CASES.filter((c) => c.nkp_year === pn.year && (!pn.issue || +c.nkp_issue === pn.issue)).map((c) => c.id);
       const lab = `ने.का.प. ${NE(pn.year)}${pn.issue ? ", अङ्क " + NE(pn.issue) : ""}`;
-      if (!tryPill({ kind: "q", q, label: lab, ids: new Set(ids), terms: [] })) { $("searchinfo").innerHTML = noResultsNote(esc(lab), ids.length > 0); return; }
-      $("searchinfo").textContent = `${ids.length} judgement(s) published in ${lab}`;
-      goTop(); return;
+      addPill(s, { kind: "q", role: "issue", q: raw, label: lab, ids: new Set(ids), terms: [] }, "and");
+      info = `${NE(ids.length)} judgement(s) published in ${esc(lab)}`; q = "";
+    } else if (!asTyped) {
+      busy(1);
+      try { parsed = await readAs(raw); } finally { busy(-1); }
+      if (seq !== searchSeq) return;
+      parts = activeParts(parsed);
+      applyParts(s, parts);
+      lastSearch = { before, raw, how };
+      q = parsed.rest;
     }
-    const pm = provisionMatch(q);
-    if (pm) {
-      if (!tryPill({ kind: "q", q, label: pm.label, ids: new Set(pm.ids), terms: [] })) { $("searchinfo").innerHTML = noResultsNote(esc(NE(pm.label)), pm.ids.length > 0); return; }
-      $("searchinfo").textContent = `${pm.ids.length} judgement(s) cite ${NE(pm.label)}`;
-      searched(q, null, pm.prov);
-      goTop(); return;
-    }
-    $("searchinfo").textContent = "searching…";
+    const prov = (parts.find((p) => p.k === "section") || {}).pm?.prov || null;
+    let r = null;
     const onlyP = $("q-principles").checked;
-    if (searchDrop.q !== q) searchDrop = { q, set: new Set() };
-    const drop = [...searchDrop.set].join("|");
-    const seq = ++searchSeq;
-    const slow = setTimeout(() => { if (seq === searchSeq) $("searchinfo").textContent = "still searching… the first search after the app starts takes up to half a minute while its word index loads"; }, 3500);
-    busy(1);
-    let r;
-    const url = "/api/search?q=" + encodeURIComponent(q) + (onlyP ? "&scope=principles" : "") + (drop ? "&drop=" + encodeURIComponent(drop) : "");
-    try {
-      if (PREFETCH && PREFETCH.p && PREFETCH.q === q && !onlyP && !drop) { r = await PREFETCH.p; PREFETCH.p = null; }
-      // the server can be briefly busy (another task writing the database): say so and try again a few times
-      for (let k = 0; !r && k < 4; k++) {
-        if (k) { $("searchinfo").textContent = "The app is busy for a moment, trying again…"; await new Promise((res) => setTimeout(res, 1500 * k)); }
-        if (seq !== searchSeq) return;
-        r = await fetch(url).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-      }
+    if (q) {
+      $("searchinfo").textContent = "searching…";
+      if (searchDrop.q !== q) searchDrop = { q, set: new Set() };
+      const drop = [...searchDrop.set].join("|");
+      const slow = setTimeout(() => { if (seq === searchSeq) $("searchinfo").textContent = "still searching… the first search after the app starts takes up to half a minute while its word index loads"; }, 3500);
+      busy(1);
+      try {
+        // the server can be briefly busy (another task writing the database): say so and try again a few times
+        for (let k = 0; !r && k < 4; k++) {
+          if (k) { $("searchinfo").textContent = "The app is busy for a moment, trying again…"; await new Promise((res) => setTimeout(res, 1500 * k)); }
+          if (seq !== searchSeq) return;
+          r = await topicFetch(q, onlyP, drop, asTyped);
+        }
+      } finally { busy(-1); clearTimeout(slow); }
+      if (seq !== searchSeq) return;
+      if (!r) { $("searchinfo").textContent = "The search didn't go through. Is the app still running? Try again."; return; }
+      addPill(s, { kind: "q", q, label: onlyP ? `${q} (principles)` : q, ids: new Set(r.ids), terms: (r.terms || []).flat(), exact: onlyP, asTyped }, how);
     }
-    finally { busy(-1); clearTimeout(slow); }
-    if (seq !== searchSeq) return;
-    if (!r) { $("searchinfo").textContent = "The search didn't go through. Is the app still running? Try again."; return; }
-    const shown = tryPill({ kind: "q", q, label: onlyP ? `${q} (principles)` : q, ids: new Set(r.ids), terms: (r.terms || []).flat(), exact: onlyP });
-    renderSearchInfo(q, r, onlyP);
-    if (!shown) {
-      // nothing to show: keep the current map, level and view, and only say so under the search box
-      if (r.ids.length) $("searchinfo").insertAdjacentHTML("beforeend", noResultsNote(`“${esc(q)}” here`, true));
-      else $("searchinfo").querySelector(".searchtip:last-child")?.insertAdjacentHTML("beforeend", " The map stays as it was.");
+    const n = countState(s);
+    if (r) renderSearchInfo(q, r, onlyP, prov);
+    else {
+      $("searchinfo").innerHTML = info || `${NE(n)} judgement(s)`;
+      if (!info) searched(raw, null, prov);
+    }
+    const ra = parts.length ? readAsLine(parts) : "";
+    if (ra) $("searchinfo").insertAdjacentHTML("afterbegin", ra);
+    wireReadAsLine();
+    if (!n) {
+      // nothing left: keep the map and the search as they were, and say which part to drop
+      if (r && !r.ids.length) $("searchinfo").querySelector(".searchtip:last-child")?.insertAdjacentHTML("beforeend", " The map stays as it was.");
+      else zeroNote(s);
       return;
     }
-    if (yearFilterLabel() && r.ids.length) {
-      const n = CASES.filter(matches).length;
-      $("searchinfo").insertAdjacentHTML("afterbegin", `<b>${NE(n)}</b> ${esc(yearFilterLabel().replace(/^Decided/, "decided"))} · `);
+    setState(s);
+    if (!r && !info) {
+      const yr = parts.find((p) => p.k === "date" && p.bare);
+      $("searchinfo").innerHTML = (ra || "") + `<b>${NE(n)}</b> judgement(s) · drag the slider or remove a part to change it` +
+        (yr ? ` · <button class="linkbtn inline" id="yr-asdn">open नि.नं. ${NE(yr.from)} instead</button>` : "");
+      wireReadAsLine();
+      if (yr) $("yr-asdn").onclick = () => { setYearFilter(null, null); refresh(); openNumber(yr.from); };
+      searched(raw, null, prov);
     }
-    if (r.ids.length) rememberSearch(q);
+    rememberSearch();
     goTop();
+  }
+  // "Read as: Judge सपना प्रधान मल्ल · Decided 2076 onward · search the words as typed" over the result line
+  function readAsLine(parts) {
+    return `<div class="readline">Read as ${parts.map((p) => `<b>${esc(p.kind)}</b> ${esc(NE(trunc(p.label, 36)))}`).join(" · ")} · <button class="linkbtn inline" data-astyped="1" title="Search every word as you typed it">search the words as typed</button></div>`;
+  }
+  function wireReadAsLine() {
+    for (const b of $("searchinfo").querySelectorAll("[data-astyped]")) b.onclick = () => {
+      // put back the search as it was before, then search the whole line as plain words
+      const l = lastSearch; if (!l) return;
+      setState(l.before); $("q").value = l.raw; doSearch({ asTyped: true, how: l.how });
+    };
+  }
+  let lastSearch = null;
+
+  // ---- nothing matches every part: name what ruled it all out, and offer to drop one part (with what it gives)
+  function zeroNote(s) {
+    const parts = partsOf(s);
+    const drops = parts.map((p) => ({ p, n: countState(without(s, p)) })).filter((d) => d.n > 0).sort((a, b) => b.n - a.n).slice(0, 4);
+    let cause = "";
+    const judge = s.fv.judge || (s.pills.find((p) => p.kind === "f" && p.k === "judge") || {}).v;
+    if (judge && (s.fv.from || s.fv.to)) {
+      const ys = CASES.filter((c) => (c.judges || []).includes(judge)).map(decYear).filter(Boolean);
+      if (ys.length) cause = ` ${esc(judge)}'s judgements in the data were decided ${NE(Math.min(...ys))}–${NE(Math.max(...ys))}.`;
+    }
+    $("searchinfo").querySelector(".nores")?.remove();
+    $("searchinfo").insertAdjacentHTML("beforeend", `<div class="searchtip nores"><b>No judgements match all ${NE(parts.length)} parts.</b>${cause} The map stays as it was.` +
+      (drops.length ? `<div class="drops">${drops.map((d, i) => `<button class="chip ysdrop" data-i="${i}" title="Search without this part"><i>Drop</i>${esc(d.p.kind)}${d.p.label ? " " + esc(NE(trunc(d.p.label, 24))) : ""} <small>→ ${NE(d.n)}</small></button>`).join("")}</div>` : "") + `</div>`);
+    for (const b of $("searchinfo").querySelectorAll(".ysdrop")) b.onclick = () => {
+      const t = without(s, drops[+b.dataset.i].p);
+      setState(t); $("searchinfo").querySelector(".nores")?.remove();
+      rememberSearch(); goTop();
+    };
   }
   // the result line, with each extra spelling we searched shown as a chip you can remove, and a hint when an
   // English word had no Nepali equivalent (it was searched only as typed, so it usually finds very little)
   let searchDrop = { q: "", set: new Set() }, searchSeq = 0;
-  function renderSearchInfo(q, r, onlyP) {
+  function renderSearchInfo(q, r, onlyP, prov) {
     const n = r.ids.length, cv = r.converted;
     // a romanized word searched as its Devanagari word: that word is named in the note below, not as an "also" chip
     const cvTo = new Set(cv ? [cv.to, ...cv.words.map((w) => w.to)] : []);
@@ -702,6 +931,14 @@
     let html = `${NE(n)} judgement(s) ${onlyP ? "state a principle with" : "mention"} “${esc(cv ? cv.to : (r.query || q))}”` +
       (r.judges && r.judges.length ? ` · ${r.judges.slice(0, 3).map((j) => `${NE(j.n)} heard by ${esc(j.v)}`).join(", ")}${r.judges.length > 3 ? ` and ${NE(r.judges.length - 3)} more judges` : ""} (on the bench)` : "") +
       (r.party_ids && r.party_ids.length ? ` · ${NE(r.party_ids.length)} with it as a party name` : "");
+    if (r.rescued) {
+      // nothing had every word as typed: the server searched it by sound, without filler words or with fewer words
+      const rs = r.rescued, bits = [];
+      if (rs.changes.length) bits.push(rs.changes.map((c) => `<b>${esc(c.to)}</b> for “${esc(c.from)}”`).join(", ") + " (the judgements' spelling)");
+      if (rs.left_out.length) bits.push(`left out ${rs.left_out.map((w) => `“${esc(w)}”`).join(", ")}`);
+      html = `<div class="searchtip rescued"><b>No judgement has “${esc(rs.from)}” as typed.</b> Showing ${bits.length ? bits.join("; ") : `“${esc(rs.q)}”`}. ` +
+        `<button class="linkbtn" data-exact="${esc(rs.from)}" title="Search the words exactly as you typed them">Search as typed</button></div>` + html;
+    }
     if (cv) {
       // "jagga" was searched as जग्गा: say so, and offer the other Nepali spellings it could have meant
       const oth = cv.words.filter((w) => w.others && w.others.length);
@@ -740,13 +977,15 @@
       html += `<div class="searchtip"><b>Nothing found.</b> Check the spelling, use fewer words${onlyP ? ", or untick “principles only”" : ""}. A suggestion chip above the list is often more precise.</div>`;
     }
     $("searchinfo").innerHTML = html;
-    searched(q, r);
-    for (const x of $("searchinfo").querySelectorAll("[data-drop]")) x.onclick = () => { searchDrop.set.add(x.dataset.drop); doSearch(); };
+    searched(q, r, prov);
+    for (const x of $("searchinfo").querySelectorAll("[data-drop]")) x.onclick = () => { searchDrop.set.add(x.dataset.drop); doSearch({ how: "same" }); };
     const tog = $("searchinfo").querySelector(".alsotog");
     if (tog) tog.onclick = () => { const l = tog.nextElementSibling; l.classList.toggle("hidden"); tog.textContent = tog.textContent.replace(/[▾▴]$/, l.classList.contains("hidden") ? "▾" : "▴"); };
     const u = $("searchinfo").querySelector("[data-undrop]");
-    if (u) u.onclick = () => { searchDrop.set.clear(); doSearch(); };
+    if (u) u.onclick = () => { searchDrop.set.clear(); doSearch({ how: "same" }); };
     for (const rt of $("searchinfo").querySelectorAll("[data-retry]")) rt.onclick = () => { $("q").value = rt.dataset.retry; doSearch(); };
+    const ex = $("searchinfo").querySelector("[data-exact]");
+    if (ex) ex.onclick = () => { $("q").value = ex.dataset.exact; doSearch({ how: "same", asTyped: true }); };
   }
   // after a search has filled the line under the box: the law texts (statutes.js, dictionary.js) may add a hint there,
   // such as the official text of the act searched for, or the word's meaning in the legal dictionary
@@ -756,10 +995,16 @@
   }
   // ---- recent searches (this browser only), shown on the start screen
   const RECENT_KEY = "nkp-recent";
-  function rememberSearch(q) {
+  // each entry is the whole search (every part, as the address writes it) with its label; older entries are words
+  const SEARCH_KEYS = () => new Set(["q", "or", "t", "scope", "drop", "prov", "from", "to", ...Object.keys(FILTERS)]);
+  const searchPart = (h) => { const ks = SEARCH_KEYS(); return new URLSearchParams([...new URLSearchParams(h)].filter(([k]) => ks.has(k))).toString(); };
+  function rememberSearch() {
+    if (restoring) return;
+    const h = searchPart(stateHash()), label = topicLabel().replace(/[“”]/g, "");
+    if (!h || !label) return;
     let list = [];
     try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch (e) { /* ignore */ }
-    list = [q].concat(list.filter((x) => x !== q)).slice(0, 8);
+    list = [{ h, label }].concat(list.filter((x) => (typeof x === "string" ? x !== label : x.h !== h))).slice(0, 8);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
     renderRecent();
   }
@@ -767,10 +1012,11 @@
     let list = [];
     try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); } catch (e) { /* ignore */ }
     $("recent").classList.toggle("hidden", !list.length);
-    $("recent-chips").innerHTML = list.map((q) => `<span class="chip" tabindex="0" data-q="${esc(q)}">${esc(trunc(q, 40))}</span>`).join("") +
+    $("recent-chips").innerHTML = list.map((x, i) => `<span class="chip" tabindex="0" data-i="${i}" title="${esc(typeof x === "string" ? x : x.label)}">${esc(trunc(NE(typeof x === "string" ? x : x.label), 40))}</span>`).join("") +
       (list.length ? `<button class="linkbtn" id="recent-clear" title="Forget these searches">clear</button>` : "");
-    for (const ch of $("recent-chips").querySelectorAll("[data-q]")) {
-      ch.onclick = () => { $("q").value = ch.dataset.q; doSearch(); };
+    for (const ch of $("recent-chips").querySelectorAll("[data-i]")) {
+      const x = list[+ch.dataset.i];
+      ch.onclick = () => { if (typeof x === "string") { $("q").value = x; doSearch({ how: "only" }); } else location.hash = x.h; };
       ch.onkeydown = (e) => { if (e.key === "Enter") ch.click(); };
     }
     const cl = $("recent-clear");
@@ -780,17 +1026,98 @@
   // ---- the thin bar under the search box while a search is running (a count, so overlapping searches share it)
   let busyN = 0;
   function busy(d) { busyN = Math.max(0, busyN + d); $("qbar").classList.toggle("hidden", !busyN); $("searching").classList.toggle("hidden", !busyN); document.body.classList.toggle("is-searching", !!busyN); }
-  // ---- × in the search box: empties the box and removes every stacked topic, filter and year range
+  // ---- × in the search box: empties the box when it has words in it; with an empty box it is New search
   function anyTopic() { return !!($("q").value.trim() || STACK.length || searchIds || Object.values(FILTERS).some((f) => $(f.el).value) ||
     $("f-prov").value || $("f-from").value || $("f-to").value); }
   function syncClear() { $("qclear").classList.toggle("hidden", !anyTopic()); }
+  const hasParts = () => !!(STACK.length || searchIds || Object.values(FILTERS).some((f) => $(f.el).value) || $("f-prov").value || $("f-from").value || $("f-to").value);
   $("qclear").onclick = () => {
+    if ($("q").value.trim() && hasParts()) { $("q").value = ""; $("suggest").innerHTML = ""; hideReadAs(); syncClear(); $("q").focus(); return; }
+    newSearch();
+  };
+  // New search: every part goes (topics, filters, years); Undo (or the browser's Back) brings them back
+  function newSearch() {
+    const had = hasParts();
     searchSeq++; busyN = 0; busy(0);              // a search still on its way is dropped
     searchDrop = { q: "", set: new Set() }; STACK = []; stackIds = null;
+    hideReadAs();
     clearTopic();
     syncClear(); $("q").focus();
-  };
+    if (had) toast("Search cleared", "Undo", () => window.history.back());
+  }
   $("q").addEventListener("input", syncClear);
+
+  // ---- "Read as" under the box while typing: how the line was understood, with counts; when the search already
+  // has a topic, the four ways the new words can join it (Enter = a new topic, the judge, years … stay)
+  let raTimer = null, raSeq = 0;
+  // with "Read as" showing the parts, the suggestion chips that read the whole line another way (as a year
+  // filter + words, or as romanized words) would only confuse: they go
+  function pruneSuggest() {
+    if ($("readas").classList.contains("hidden") || !+$("readas").dataset.parts) return;
+    for (const ch of [...$("suggest").querySelectorAll('[data-t="year"], [data-t="dev"]')]) ch.remove();
+  }
+  function hideReadAs() { clearTimeout(raTimer); raSeq++; $("readas").classList.add("hidden"); $("readas").innerHTML = ""; }
+  $("q").addEventListener("input", () => { clearTimeout(raTimer); raSeq++; raTimer = setTimeout(previewReadAs, 380); });
+  $("q").addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("readas").classList.contains("hidden")) { e.stopPropagation(); hideReadAs(); } });
+  document.addEventListener("pointerdown", (e) => { if (!e.target.closest("#readas, #q, .searchbox")) hideReadAs(); }, true);
+  async function previewReadAs() {
+    const seq = ++raSeq, raw = $("q").value.trim();
+    if (!fullReady || raw.length < 3 || raw.startsWith("=")) { hideReadAs(); return; }
+    const pn = parseNum(raw);
+    if (pn && (pn.dn || pn.year)) { hideReadAs(); return; }
+    const before = stateNow(), topics = before.pills.filter(isTopic);
+    const parsed = await readAs(raw);
+    if (seq !== raSeq) return;
+    if (readFlip.raw !== raw) readFlip = { raw, ids: new Set() };
+    const act = activeParts(parsed), rest = parsed.rest;
+    const sameTopic = topics.some((p) => p.q === rest || (p.alts || []).some((a) => a.q === rest));
+    const join = topics.length && rest && !sameTopic;
+    if (!parsed.parts.length && !join) { hideReadAs(); return; }
+    let ids = null;
+    if (rest) {
+      const r = await topicFetch(rest, $("q-principles").checked, "");
+      if (seq !== raSeq) return;
+      ids = r ? new Set(r.ids) : null;
+      if (!ids) { hideReadAs(); return; }
+    }
+    const count = (how) => {
+      const s = how === "only" ? emptyState() : cloneState(before);
+      applyParts(s, act);
+      if (rest) addPill(s, { kind: "q", q: rest, label: rest, ids, terms: [] }, how);
+      return countState(s);
+    };
+    const chips = parsed.parts.map((p) => {
+      const on = act.includes(p);
+      return `<button class="chip rapart${on ? " on" : ""}${p.sure ? "" : " unsure"}" data-id="${esc(p.id)}" title="${on ? "Click to leave this out" : "Click to use this"}"><i>${esc(p.kind)}</i>${esc(NE(trunc(p.label, 40)))}${p.sure ? "" : "<sup>?</sup>"}</button>`;
+    });
+    if (rest && parsed.parts.length) chips.push(`<span class="chip rapart on"><i>Topic</i>${esc(trunc(rest, 40))}</span>`);
+    const kept = partsOf(before).filter((p) => !(p.pill && isTopic(p.pill))).map((p) => p.kind);
+    const lastTopic = topics[topics.length - 1];
+    const row = (how, key, text) => { const n = count(how); return `<button class="rajoin${n ? "" : " none"}" data-how="${how}"><span class="k">${key}</span><span class="t">${text}</span><b class="n">${NE(n)}</b></button>`; };
+    let html = parsed.parts.length ? `<div class="label">Read as · यसरी बुझियो</div><div class="rarow">${chips.join("")}</div>` : "";
+    if (join) {
+      html += `<div class="rajoins">` +
+        row("new", "Enter", `<b>New topic: ${esc(trunc(rest, 30))}</b>${kept.length ? ` · keeps ${esc([...new Set(kept)].join(", "))}` : ""}`) +
+        row("and", "+ and", `Narrow: “${esc(trunc(lastTopic.label, 22))}” that also mention ${esc(trunc(rest, 22))}`) +
+        (lastTopic.kind === "q" ? row("or", "+ or", `Widen: ${esc(trunc(lastTopic.label, 22))} <i>or</i> ${esc(trunc(rest, 22))}`) : "") +
+        row("only", "only", `Start over with only this`) + `</div>`;
+    } else {
+      const n = count("new");
+      html += `<div class="rafoot"><b>${NE(n)}</b> judgement(s) · <span class="k">Enter</span> to search` +
+        (n ? "" : ` · <span class="none">nothing matches every part; click a part to leave it out</span>`) + `</div>`;
+    }
+    if (parsed.parts.length) html += `<div class="rafoot"><button class="linkbtn inline" data-astyped="1" title="Search every word as you typed it">search the words as typed instead</button></div>`;
+    const box = $("readas");
+    box.innerHTML = html; box.classList.remove("hidden"); box.dataset.parts = parsed.parts.length;
+    pruneSuggest();
+    for (const b of box.querySelectorAll("button.rapart")) b.onclick = () => {
+      const f = readFlip.ids; f.has(b.dataset.id) ? f.delete(b.dataset.id) : f.add(b.dataset.id);
+      previewReadAs(); $("q").focus();
+    };
+    for (const b of box.querySelectorAll("[data-how]")) b.onclick = () => doSearch({ how: b.dataset.how });
+    const t = box.querySelector("[data-astyped]");
+    if (t) t.onclick = () => doSearch({ asTyped: true });
+  }
   // ---- text size (Aa button in the masthead): scales the sidebar, case panel, graph overlays, tooltip and graph labels; remembered in this browser
   const FZ = [0.85, 0.92, 1, 1.08, 1.16, 1.25, 1.35, 1.5];
   const rootEl = document.documentElement;
@@ -863,9 +1190,9 @@
   $("kv-detailed").onclick = () => setKeyView("detailed");
   setKeyView(localStorage.getItem("nkp-keyview") || "detailed");
 
-  $("go").onclick = doSearch;
+  $("go").onclick = () => doSearch();
   $("q").addEventListener("input", suggest);
-  $("q-principles").onchange = () => { if ($("q").value.trim()) doSearch(); };
+  $("q-principles").onchange = () => { if ($("q").value.trim()) doSearch({ how: "same" }); };
   $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
 
   let ENTITIES = null, sugTimer = null, sugSeq = 0;
@@ -880,17 +1207,18 @@
       if (!r || seq !== sugSeq) return;     // a newer keystroke already asked
       $("suggest").innerHTML = NKSuggest.chipsHTML(r, raw, { yr: parseYears(raw), fetchButton: EXT.fetchButton });
       for (const ch of $("suggest").children) ch.onclick = () => pickChip(ch.dataset.t, ch.dataset.v);
+      pruneSuggest();
     }, 160);
   }
   // a suggestion picked here, or on the welcome page (it arrives as /search?pick=<type>&v=<value>)
   async function pickChip(t, v) {
     if (t === "partyall" || t === "year" || t === "dev") { $("q").value = v; doSearch(); return; }
-    $("q").value = ""; $("suggest").innerHTML = "";
+    $("q").value = ""; $("suggest").innerHTML = ""; hideReadAs();
     await FULL;
     if (t === "case") { focusCase(+v); return; }
     if (t === "ext") { openNumber(+v); return; }
     if (t === "issue") { const [y, i] = v.split("|"); $("q").value = `nkp ${y}${i ? " anka " + i : ""}`; doSearch(); return; }
-    // topics stack: each pick adds a pill to the ones already there (judges, acts, offices also open their page)
+    // a judge, act, office … joins Your search as a filter (judges, acts, offices also open their page)
     if (FILTERS[t]) { pushEntityPill(t, v); goTop(); }
     if (!["cat", "tag"].includes(t)) openEntity(t, v);
   }
@@ -930,84 +1258,101 @@
     if ($("f-from").value || $("f-to").value) parts.push(yearFilterLabel());
     return parts.join(" + ");
   }
-  // ---- stacked topics: every search (and every topic, judge, act or institution picked from the suggestions)
-  // adds a pill; the cases shown match all pills (or any, with the switch). searchIds / searchLabel / searchTerms
-  // are the combination, so the rest of the app reads them as before. Code that sets searchIds directly (cluster
-  // focus, a saved set, newly added) replaces the stack with that one set, picked up in syncStack().
-  let STACK = [], STACK_ANY = false, stackIds = null;
+  // ---- the topics of the search: every typed search adds or replaces a pill (see addPill: new topic, and, or);
+  // a topic, judge, act or institution picked from the suggestions fills its filter (or adds a pill when that filter
+  // already holds another value). The cases shown match every pill; an "or" pill matches any of its words.
+  // searchIds / searchLabel / searchTerms are the combination, so the rest of the app reads them as before. Code
+  // that sets searchIds directly (cluster focus, a saved set, newly added) replaces the stack with that one set,
+  // picked up in syncStack().
+  let STACK = [], stackIds = null;
   function combineStack() {
     if (!STACK.length) { searchIds = null; searchTerms = []; searchLabel = ""; stackIds = null; return; }
-    let ids = null;
-    for (const p of STACK) {
-      if (!ids) ids = new Set(p.ids);
-      else if (STACK_ANY) for (const i of p.ids) ids.add(i);
-      else ids = new Set([...ids].filter((i) => p.ids.has(i)));
-    }
-    searchIds = stackIds = ids;
-    searchLabel = STACK.map((p) => p.label).join(STACK_ANY ? " or " : " + ");
+    searchIds = stackIds = idsOf(STACK);
+    searchLabel = STACK.map((p) => p.label).join(" + ");
     searchTerms = [...new Set(STACK.flatMap((p) => p.terms || []))];
   }
   function pushPill(p) {
     syncStack();
-    const key = p.kind === "q" ? "q:" + p.q : `${p.kind}:${p.k || ""}:${p.v || ""}`;
-    p.key = key;
-    STACK = STACK.filter((x) => x.key !== key && x.kind !== "x").concat(p);   // same search again = refreshed, not doubled
+    STACK = addPill({ pills: STACK.filter((x) => x.kind !== "x"), fv: {} }, p, "and").pills;
     combineStack();
-  }
-  // adds the pill only if something would still be on the map; with nothing left it puts everything back
-  // and returns false, so a search that finds nothing never empties the graph
-  function tryPill(p) {
-    const keep = { STACK: STACK.slice(), stackIds, searchIds, searchTerms, searchLabel };
-    pushPill(p);
-    if (CASES.some(matches)) return true;
-    ({ STACK, stackIds, searchIds, searchTerms, searchLabel } = keep);
-    return false;
-  }
-  // the gentle note under the search box when a search finds nothing (the map is left as it was)
-  function noResultsNote(what, hadHits) {
-    const narrowed = hadHits ? " Some judgements match, but none of them fit your other topics or filters; remove one (×) to widen." : "";
-    return `<div class="searchtip nores"><b>No results for ${what}.</b>${narrowed} The map stays as it was.</div>`;
   }
   function syncStack() {
     if (searchIds === stackIds) return;
     STACK = searchIds ? [{ kind: "x", key: "x", label: searchLabel || "selection", ids: searchIds, terms: searchTerms }] : [];
     stackIds = searchIds;
   }
-  // a topic / judge / act / institution / tag picked from the suggestions, as a pill
+  // a topic / judge / act / institution / tag picked from the suggestions
   function pushEntityPill(k, v) {
-    const f = FILTERS[k];
-    if (!f) return;
-    const ids = new Set(CASES.filter((c) => [].concat(f.get(c) || []).includes(v)).map((c) => c.id));
-    pushPill({ kind: "f", k, v, label: `${f.label}: ${trunc(v.split(" / ")[0], 30)}`, ids, terms: [] });
+    if (!FILTERS[k]) return;
+    const s = stateNow();
+    addFilter(s, k, v);
+    setState(s);
   }
+  // ---- "Your search": one row with every part (topics and filters), each with ×; a click on a part changes it
+  // (a topic goes back into the box, a filter opens the drawer at it). The line under it counts the whole search.
   function renderTopicChips() {
     syncStack();
-    const chips = [];
-    STACK.forEach((p, i) => chips.push(`<span class="chip on" data-x="pill" data-i="${i}" title="Remove this topic">${p.kind === "q" ? "Search: " : ""}${esc(NE(trunc(p.label, 40)))}</span>`));
-    if (STACK.length > 1) {
-      chips.push(`<span class="stackmode" role="group" aria-label="How the topics combine">match <button class="linkbtn ${STACK_ANY ? "" : "on"}" data-x="all" title="Cases that match every topic">all</button> / <button class="linkbtn ${STACK_ANY ? "on" : ""}" data-x="any" title="Cases that match at least one topic">any</button> · <button class="linkbtn" data-x="clear">clear</button></span>`);
+    const s = stateNow(), parts = partsOf(s);
+    let html = "";
+    if (parts.length) {
+      const many = parts.length > 1;
+      const chips = parts.map((p, i) => {
+        const w = many ? countState(without(s, p)) : null;
+        const how = p.pill && isTopic(p.pill) && p.pill.kind === "q" ? "Click to edit these words" : !p.pill ? "Click to change it" : "";
+        return `<span class="chip on yschip" data-i="${i}" title="${how}${w != null ? `${how ? " · " : ""}without it: ${NE(w)} judgements` : ""}"><i>${esc(p.kind)}</i>${esc(NE(trunc(p.label, 40)))}<b class="x" data-x="${i}" role="button" tabindex="0" title="Remove" aria-label="Remove ${esc(p.kind)} ${esc(p.label)}">×</b></span>`;
+      });
+      const vis = CASES.filter(matches);
+      let outs = "";
+      if (!s.fv.out && vis.length > 1) {
+        const t = new Map();
+        for (const c of vis) if (c.site_outcome) t.set(c.site_outcome, (t.get(c.site_outcome) || 0) + 1);
+        const top = [...t].sort((a, b) => b[1] - a[1]);
+        if (top.length > 1) {
+          const other = top.slice(3).reduce((a, x) => a + x[1], 0);
+          outs = ` · Outcome: ${top.slice(0, 3).map(([v, n]) => `<button class="linkbtn inline" data-out="${esc(v)}" title="Only judgements with this outcome">${esc(v)} ${NE(n)}</button>`).join(" · ")}${other ? ` · other ${NE(other)}` : ""}`;
+        }
+      }
+      html = `<div class="yshead"><span class="label">Your search · तपाईंको खोजी</span><button class="linkbtn ysnew" title="Clear every part and start again (Undo brings it back)">New search</button></div>` +
+        `<div class="ysrow">${chips.join("")}<button class="chip ysadd" title="Add a judge, act, section, year, bench, outcome …">+ Add</button></div>` +
+        `<div class="yscount"><b>${NE(vis.length)}</b> judgement(s) ${many ? `match all ${NE(parts.length)} parts` : "match"}${outs}</div>`;
     }
-    for (const [k, f] of Object.entries(FILTERS)) if ($(f.el).value) chips.push(`<span class="chip on" data-x="${k}" title="Remove">${f.label}: ${esc(trunc($(f.el).value, 36))}</span>`);
-    if ($("f-prov").value) chips.push(`<span class="chip on" data-x="prov" title="Remove">Section: ${esc(trunc($("f-prov").value, 40))}</span>`);
-    if ($("f-from").value || $("f-to").value) chips.push(`<span class="chip on" data-x="date" title="Remove the year filter">${esc(yearFilterLabel())}</span>`);
-    $("topic").innerHTML = chips.join("");
+    $("topic").innerHTML = html;
     syncYearSlider();
     const nf = Object.values(FILTERS).filter((f) => $(f.el).value).length + ($("f-prov").value ? 1 : 0);
     $("fcount").textContent = nf ? ` · ${nf}` : "";
     $("fbtn").classList.toggle("on", nf > 0);
-    for (const ch of $("topic").querySelectorAll("[data-x]")) ch.onclick = () => {
-      const x = ch.dataset.x;
-      if (x === "pill") { STACK.splice(+ch.dataset.i, 1); combineStack(); if (!STACK.length) { $("q").value = ""; $("searchinfo").textContent = ""; } }
-      else if (x === "all" || x === "any") { STACK_ANY = x === "any"; combineStack(); }
-      else if (x === "clear") { STACK = []; combineStack(); $("q").value = ""; $("searchinfo").textContent = ""; }
-      else if (x === "prov") $("f-prov").value = "";
-      else if (x === "date") $("f-from").value = $("f-to").value = "";
-      else $(FILTERS[x].el).value = "";
-      goTop();
+    const box = $("topic");
+    for (const x of box.querySelectorAll(".x")) {
+      const go = (e) => {
+        e.stopPropagation();
+        const p = parts[+x.dataset.x];
+        const t = without(s, p);
+        if (p.pill && p.pill.q && $("q").value.trim() === p.pill.q) $("q").value = "";
+        setState(t);
+        if (!t.pills.length) $("searchinfo").textContent = "";
+        goTop();
+        toast(`Removed ${p.kind}`, "Undo", () => window.history.back());
+      };
+      x.onclick = go;
+      x.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") go(e); };
+    }
+    for (const ch of box.querySelectorAll(".yschip")) ch.onclick = () => {
+      const p = parts[+ch.dataset.i];
+      if (p.pill) {
+        if (p.pill.kind === "q") { $("q").value = p.pill.alts ? p.pill.alts[p.pill.alts.length - 1].q : p.pill.q; $("q").focus(); $("q").select(); }
+        return;
+      }
+      setFilters(true);
+      const el = p.key === "date" ? $("yr-lo") : fvEl(p.key);
+      if (p.key !== "prov" && p.key !== "date" && FILTERS[p.key] && FILTERS[p.key].el.match(/f-(cat|out|inst|prin|tag)/)) $("morefilters").open = true;
+      el.focus({ preventScroll: false });
     };
-    $("starters").classList.toggle("hidden", chips.length > 0);
+    const nw = box.querySelector(".ysnew"); if (nw) nw.onclick = newSearch;
+    const ad = box.querySelector(".ysadd"); if (ad) ad.onclick = () => setFilters(true);
+    for (const b of box.querySelectorAll("[data-out]")) b.onclick = () => { setSelect($("f-out"), b.dataset.out); goTop(); };
+    $("starters").classList.toggle("hidden", parts.length > 0);
     syncClear();
-    $("welcome").classList.toggle("hidden", chips.length > 0);
+    $("welcome").classList.toggle("hidden", parts.length > 0);
   }
 
   const MATCH_BONUS = 12;   // = 3 citations inside the topic
@@ -1783,10 +2128,18 @@
   el.addEventListener("pointermove", (e) => {
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) userPannedAt = Date.now();
   }, { passive: true, capture: true });
+  // desktop: dragging the background to look around closes the details panel (a node drag doesn't). Not in the
+  // fullscreen split or a phone's map-above-case split, where the case is meant to stay open beside the map.
+  function pannedAway() {
+    if ($("panel").classList.contains("hidden") || isPhone() || document.body.classList.contains("fs")) return;
+    $("close").click();
+  }
   el.addEventListener("pointerup", (e) => {
     const p = press; press = null;
+    if (p && !p.n && !p.cl && e.button === 0 && !p.dragged && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6) { pannedAway(); return; }
     if (!p || (!p.n && !p.cl) || e.button !== 0) return;
-    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6 || Date.now() - p.t > 700) return;   // a pan or a node drag
+    const moved = Math.hypot(e.clientX - p.x, e.clientY - p.y) > 6;
+    if (moved || Date.now() - p.t > 700) { if (moved && !p.dragged) pannedAway(); return; }   // a pan or a node drag
     if (!p.n) { clusterTapped(p.cl); return; }
     // the node pressed is the one meant, even if the layout nudged it a little before the button came up
     nodeClickAt = Date.now();
@@ -1863,7 +2216,7 @@
   Graph
     .onEngineStop(() => { if (pendingFit) { pendingFit = false; autoFit(); } });
   Graph.width(el.clientWidth).height(el.clientHeight);
-  Graph.onNodeDrag(() => { MOTION.dragging = true; }).onNodeDragEnd(() => { MOTION.dragging = false; });
+  Graph.onNodeDrag(() => { MOTION.dragging = true; if (press) press.dragged = true; }).onNodeDragEnd(() => { MOTION.dragging = false; });
   $("panel").addEventListener("mouseenter", () => { MOTION.overPanel = true; });
   $("panel").addEventListener("mouseleave", () => { MOTION.overPanel = false; });
   window.NKPGraph = Graph;
@@ -2492,7 +2845,7 @@
     };
     return cl.desc;
   }
-  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
+  const FIELD_LABEL = { cat: "Category", act: "Act", prov: "Section", judge: "Judge", prin: "Principle/Issue", type: "Case type", out: "Outcome", bench: "Bench", inst: "Institution", year: "Year", cite: "Citations" };
   const featChip = (x) => `<span class="clfeat" title="${esc(FIELD_LABEL[x.f] || x.f)}: ${esc(x.v)} — ${x.cnt} of the cluster's cases (${pct(x.p)}), ${x.lift.toFixed(1)}× as common as on screen"><i>${esc(FIELD_LABEL[x.f] || x.f)}</i>${esc(shortVal(x.f, x.v))} <small>${pct(x.p)} · ×${x.lift < 10 ? x.lift.toFixed(1) : Math.round(x.lift)}</small></span>`;
   // outcome colours are fixed by how common each outcome is on screen, so bars compare across clusters
   function outcomeColours() {
@@ -2602,7 +2955,7 @@
     for (const [k, x] of Object.entries(FILTERS)) $(x.el).value = h.f[k];
     $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
-    if (h.stack) { STACK = h.stack.slice(); STACK_ANY = h.stackAny; stackIds = h.stackIds; }
+    if (h.stack) { STACK = h.stack.slice(); stackIds = h.stackIds; }
     G.picked = new Set(d.picked); syncFactorBoxes();
     refresh(h);
     setTimeout(() => openExplorer(), 300);
@@ -2631,7 +2984,9 @@
   let fitSince = 0, userMovedAt = 0, userPannedAt = 0, panelOpenedAt = 0, keepCamOnce = false;
   // any press on the graph (a node too) means the user is working there: stop the remaining automatic refits, which
   // would otherwise slide nodes out from under the pointer for a few seconds after a search pick
-  for (const ev of ["wheel", "mousedown", "touchstart"]) el.addEventListener(ev, () => { userMovedAt = Date.now(); }, { passive: true });
+  // capture phase: force-graph's zoom handler stops these events on the canvas, so a listener waiting for them to
+  // bubble up never heard them, and the end-of-settling fit (~5 s after a new view) zoomed out under the reader
+  for (const ev of ["wheel", "pointerdown", "mousedown", "touchstart"]) el.addEventListener(ev, () => { userMovedAt = Date.now(); }, { passive: true, capture: true });
   // the most a fit may zoom in: one or two cases must not swell to fill the screen
   const MAX_FIT_ZOOM = 3.2;
   function fitTo(list, ms, pad, outOnly) {
@@ -2651,7 +3006,9 @@
   function viewTarget(list, pos = (n) => n) {
     list = list.filter((n) => !n.dim && pos(n) && pos(n).x != null);
     if (!list.length) return null;
-    const pad = 50, sel = mode === "focus" ? list : list.filter((n) => n.kind !== "case" || !n.small || list.length < 60);
+    // a narrow map (a phone) can't spare desktop-sized margins: less padding, and less room kept for side headings
+    const narrow = el.clientWidth < 560, side = narrow ? 95 : 140;
+    const pad = narrow ? 16 : 50, sel = mode === "focus" ? list : list.filter((n) => n.kind !== "case" || !n.small || list.length < 60);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const n of sel) {
       const p = pos(n), r = (n._r || radius(n)) + 14;
@@ -2660,7 +3017,7 @@
     // Focus view: the wedge headings and their "+N more" chips stay in the frame too
     if (mode === "focus") for (const w of WEDGES) {
       const c = Math.cos(w.ang), x = w.r * c, y = w.r * Math.sin(w.ang);
-      x0 = Math.min(x0, c < -0.35 ? x - 140 : x - 60); x1 = Math.max(x1, c > 0.35 ? x + 140 : x + 60);
+      x0 = Math.min(x0, c < -0.35 ? x - side : x - 60); x1 = Math.max(x1, c > 0.35 ? x + side : x + 60);
       y0 = Math.min(y0, y - 16); y1 = Math.max(y1, y + 40);
     }
     // Focus view: one fit that already has the focused node in the middle (the box is made symmetric around it),
@@ -2690,7 +3047,7 @@
     VIEWZ = t.z;
     camTo(t.x, t.y, t.z, ms);
   }
-  function autoFit(early) { if (userMovedAt > fitSince) return; recentre(false, early, true); }
+  function autoFit(early) { if (userMovedAt > fitSince || userPannedAt > fitSince) return; recentre(false, early, true); }
 
   // ---- view changes in one move. refresh() lets force-graph lay the new view out before drawing it (warm-up
   // ticks, time-boxed to ~150 ms so big views don't freeze), then for ~0.65 s: cases that stay slide from their old
@@ -3480,7 +3837,7 @@
     const ctr = Graph.centerAt();
     return {
       mode, focus, f, prov: $("f-prov").value, from: $("f-from").value, to: $("f-to").value, topn: $("topn").value,
-      q: $("q").value, searchIds, searchTerms, searchLabel, info: $("searchinfo").textContent, stack: STACK.slice(), stackAny: STACK_ANY, stackIds,
+      q: $("q").value, searchIds, searchTerms, searchLabel, info: $("searchinfo").textContent, stack: STACK.slice(), stackIds,
       pos: new Map(Graph.graphData().nodes.map((n) => [n.id, { x: n.x, y: n.y }])),
       zoom: Graph.zoom(), center: ctr ? { x: ctr.x, y: ctr.y } : null, clFocusPrev: clFocus,
       // the Group by factors and sliders as they were, so Back returns to exactly this view
@@ -3500,7 +3857,7 @@
     for (const [k, x] of Object.entries(FILTERS)) $(x.el).value = h.f[k];
     $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
-    if (h.stack) { STACK = h.stack.slice(); STACK_ANY = h.stackAny; stackIds = h.stackIds; }
+    if (h.stack) { STACK = h.stack.slice(); stackIds = h.stackIds; }
     // the Group by factors and sliders that view had (older snapshots: the factors from before a cluster)
     if (h.grav) { G.picked = new Set(h.grav.picked); G.weight = h.grav.weight; G.pull = h.grav.pull; syncFactorBoxes(); if (showSliders) showSliders(); saveGravity(); }
     else if (clFocus && clFocus.prevPicked) { G.picked = new Set(clFocus.prevPicked); syncFactorBoxes(); saveGravity(); }
@@ -3529,6 +3886,8 @@
   // browser Back steps this app added, newest last: "g" = a graph view (focus, cluster), "p" = a panel page (a section's page)
   const navKinds = [];
   window.addEventListener("popstate", () => {
+    // Back to an earlier search (or Undo): put that search back
+    if (fullReady && searchPart(location.hash.slice(1)) !== searchPart(stateHash())) { navKinds.length = 0; crumbTo = null; restoreHash(); return; }
     if (crumbTo != null) { const d = crumbTo; crumbTo = null; history.length = d + 1; goBack(); return; }
     if (navKinds.pop() === "p") { panelBackNow(); return; }
     if (history.length || mode === "focus") goBack();
@@ -4428,11 +4787,11 @@
     const p = new URLSearchParams();
     syncStack();
     // stacked topics, in order: q=<search> and t=<filter>:<value> (a cluster or other picked set isn't kept)
+    // (an "or" topic: q= its first words, or= each other; "=" before words searched as typed)
     for (const pl of STACK) {
-      if (pl.kind === "q") p.append("q", pl.q);
+      if (pl.kind === "q") (pl.alts || [pl]).forEach((a, i) => p.append(i ? "or" : "q", (a.asTyped ? "=" : "") + a.q));
       else if (pl.kind === "f") p.append("t", pl.k + ":" + pl.v);
     }
-    if (STACK.length > 1 && STACK_ANY) p.set("match", "any");
     const lastQ = [...STACK].reverse().find((pl) => pl.kind === "q");
     if (lastQ) {
       if ($("q-principles").checked) p.set("scope", "p");
@@ -4457,7 +4816,12 @@
     saveHash.t = setTimeout(() => {
       if (restoring) return;
       const h = stateHash(), url = location.pathname + location.search + (h ? "#" + h : "");
-      if (url !== location.pathname + location.search + location.hash) window.history.replaceState(window.history.state, "", url);
+      if (url === location.pathname + location.search + location.hash) return;
+      // a different search is a step of its own, so the browser's Back (and Undo) returns to the one before;
+      // anything else (the case open, the view) only updates the address
+      const was = searchPart(location.hash.slice(1));
+      if (was && was !== searchPart(h)) window.history.pushState({ nkpSearch: 1 }, "", url);
+      else window.history.replaceState(window.history.state, "", url);
     }, 150);
   }
   // an address typed or pasted into this tab: go there
@@ -4489,14 +4853,14 @@
       searchIds = null; searchTerms = []; searchLabel = ""; $("q").value = "";
       if (!p.get("case") && !p.get("ext") && !p.get("ent") && !p.get("page") && !$("panel").classList.contains("hidden")) $("close").click();
       $("q-principles").checked = p.get("scope") === "p";
-      STACK = []; STACK_ANY = p.get("match") === "any"; combineStack();
-      const qs = p.getAll("q").filter(Boolean);
+      STACK = []; combineStack();
+      const qs = p.getAll("q").filter(Boolean), anyMode = p.get("match") === "any";   // (older addresses: match=any)
       let searched = false;
-      for (const [k, v] of [...p].filter(([k, v]) => (k === "q" || k === "t") && v)) {   // in their saved order
-        if (k === "t") { const i = v.indexOf(":"); if (i > 0) pushEntityPill(v.slice(0, i), v.slice(i + 1)); continue; }
+      for (const [k, v] of [...p].filter(([k, v]) => (k === "q" || k === "or" || k === "t") && v)) {   // in their saved order
+        if (k === "t") { const i = v.indexOf(":"); if (i > 0) { const s = stateNow(); addPill(s, { kind: "f", k: v.slice(0, i), v: v.slice(i + 1), label: `${(FILTERS[v.slice(0, i)] || {}).label}: ${trunc(v.slice(i + 1).split(" / ")[0], 30)}`, ids: new Set(CASES.filter((c) => FILTERS[v.slice(0, i)] && [].concat(FILTERS[v.slice(0, i)].get(c) || []).includes(v.slice(i + 1))).map((c) => c.id)), terms: [] }, "and"); setState(s); } continue; }
         $("q").value = v;
-        if (p.get("drop") && v === qs[qs.length - 1]) searchDrop = { q: v.trim(), set: new Set(p.get("drop").split("|").filter(Boolean)) };
-        await doSearch(); searched = true;
+        if (p.get("drop") && v === qs[qs.length - 1]) searchDrop = { q: v.replace(/^=/, "").trim(), set: new Set(p.get("drop").split("|").filter(Boolean)) };
+        await doSearch({ how: k === "or" || (anyMode && searched) ? "or" : "and" }); searched = true;
       }
       if (!searched) $("searchinfo").textContent = "";
       refresh();                 // once more with every pill in place (a picked topic may come after the last search)
@@ -4520,7 +4884,7 @@
   // Shown once, the first time the app is opened in this browser; Skip (or Esc) ends it for good.
   // The "Guided tour" link at the bottom of the sidebar plays it again.
   const TOUR = [
-    { el: "#q", title: "Search any way you like", text: "Type a topic, a section, a judge or a decision number (नि.नं.). Nepali, romanized Nepali and English all work: जबरजस्ती करणी, jabarjasti karani and rape find the same cases. Suggestions appear as you type." },
+    { el: "#q", title: "Search any way you like", text: "Type a topic, a section, a judge, a year or a decision number (नि.नं.), or all in one line: “rape by justice sapana malla after 2075”. Nepali, romanized Nepali and English all work. Every part of your search shows under the box, each with × to remove it; a new search asks whether to replace the topic, narrow or widen." },
     { el: "#keybox", title: "The key precedents", text: "The decisions your topic relies on most, ranked by how often they are cited. Click one to read its parties, ratio decidendi, judges, laws and citations." },
     { el: "#graphwrap", title: "The map", text: "Each circle is a judgement and the red arrows are citations. Hover for a summary, click to open a case, double-click to see it with everything around it." },
     // the details panel on the right: if no case is open yet, the guide opens the first key precedent to show it

@@ -149,7 +149,7 @@
     $("t-upd").textContent = d.updated ? (lang === "ne" ? ne(d.updated) : d.updated) : "";
     $("t-upd-wrap").classList.toggle("hidden", !d.updated);
     const site = d.site || {};
-    for (const el of document.querySelectorAll(".hosted")) el.classList.toggle("hidden", !site.hosted);
+    for (const el of document.querySelectorAll(".hosted")) el.classList.toggle("hidden", !site.hosted || (el.classList.contains("pricing") && !site.pricing));
     if (site.hosted) {
       if (site.signed_in) { $("signin").classList.add("hidden"); $("acct").classList.remove("hidden"); $("acct").textContent = t("nav_account"); $("acct").title = site.name || ""; $("adminlink").classList.toggle("hidden", !site.admin); }
       const p = site.prices || {};

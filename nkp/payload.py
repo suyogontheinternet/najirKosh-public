@@ -304,6 +304,7 @@ def finish_in_background(helpers):
             searchindex.build_blobs()   # compact search texts for ranking (~1 min, once per database version)
             searchindex.build_pairs()   # word-number pairs ("दफा 10"): ~1 s from disk, ~40 s once per database version
             people.build(helpers)       # people named in the texts (from disk; ~1.5 min once per database version)
+            _soundalike()               # words by sound, for searches that found nothing (~a few s)
             ratio.all_ratios()          # warm (loads from its own disk cache when present)
             _state["warm"] = True       # everything searches use is built: /api/warm (the deploy's speed check waits)
             return
@@ -326,6 +327,7 @@ def finish_in_background(helpers):
         searchindex.build_blobs()
         searchindex.build_pairs()
         people.build(helpers)
+        _soundalike()
         _state["warm"] = True
     threading.Thread(target=work, daemon=True).start()
 
@@ -384,7 +386,11 @@ def english_map():
              "gift": "बकसपत्र", "mortgage": "धितो", "loan": "ऋण", "debt": "ऋण", "fine": "जरिवाना", "sentence": "सजाय",
              "acquittal": "सफाइ", "bigamy": "बहुविवाह", "homicide": "कर्तव्य ज्यान", "public interest": "सार्वजनिक सरोकार",
              "judicial review": "न्यायिक पुनरावलोकन", "review": "पुनरावलोकन", "jurisdiction": "क्षेत्राधिकार",
-             "precedent": "नजिर", "criminal": "फौजदारी", "civil": "देवानी", "fundamental right": "मौलिक हक", "fundamental rights": "मौलिक हक", "equality": "समानता"}
+             "precedent": "नजिर", "criminal": "फौजदारी", "civil": "देवानी", "fundamental right": "मौलिक हक", "fundamental rights": "मौलिक हक", "equality": "समानता",
+             # searches that found nothing on the website (2026-12-09)
+             "blackmail": "ब्ल्याकमेल", "blackmailing": "ब्ल्याकमेल", "living together": "लोग्ने स्वास्नी भई बसे",
+             "live in": "लोग्ने स्वास्नी भई बसे", "live-in": "लोग्ने स्वास्नी भई बसे", "cohabitation": "लोग्ने स्वास्नी भई बसे",
+             "sovereignty": "सार्वभौमसत्ता", "ordinance": "अध्यादेश"}
     for k, v in extra.items():
         en.setdefault(k, []).insert(0, v)
     for k in en:
@@ -436,6 +442,14 @@ def _pk(k):
     """Name spellings the phonetic key still tells apart: सिंह comes out "sinh", typed Singh "sing"."""
     return re.sub(r"(?<=si)(?:nh|mh|ngh|ng|mha)\b", "ng", k)
 GENERIC_PARTY = re.compile(r"^(?:नेपाल\s*सरकार|श्री\s*[5५]\s*को\s*सरकार|सरकार)$")
+
+
+def _soundalike():
+    try:
+        from nkp import soundalike
+        soundalike._index()
+    except Exception:
+        pass
 
 
 _party_lock = threading.Lock()

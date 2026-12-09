@@ -526,7 +526,7 @@ def render_case(c, row_to_case=None):
   {'<p class="vw-parties">%s</p>' % _parties_html(c['party_line']) if c.get('party_line') else ''}
   <div class="vw-actions">
     <a class="btn primary" href="{E(c['url'])}" target="_blank" rel="noopener"><span lang="ne">nkp.gov.np मा हेर्नुहोस्</span> <span lang="en" class="en">View on nkp.gov.np</span> ↗</a>
-    <a class="btn" href="/search#case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
+    <a class="btn" href="/search#focus=case:{cid}&amp;case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
     <button class="btn" type="button" id="copycite" data-cite="{E(cite_text)}" hidden><span lang="en">Copy citation</span></button>
     <button class="btn" type="button" id="pdfbtn" data-file="{E(pdf_name(c))}" hidden title="Opens your browser's print window: choose &quot;Save as PDF&quot;"><span lang="ne">PDF डाउनलोड</span> <span lang="en" class="en">Download as PDF</span></button>
   </div>

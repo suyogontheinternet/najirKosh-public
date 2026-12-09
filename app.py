@@ -1011,6 +1011,117 @@ def search():
     if not q:
         return jsonify({"ids": None})
     drop = {norm(x).lower() for x in request.args.get("drop", "").split("|") if x.strip()}
+    data = search_data(q, drop)
+    if (not data.get("ids") and data.get("terms") is not None and "number" not in data
+            and request.args.get("scope") != "principles" and not request.args.get("exact")):
+        # nothing found: try the search again by sound, without filler words, and with fewer words
+        try:
+            fix = rescue(q, drop)
+        except Exception:
+            fix = None
+        if fix:
+            d2 = search_data(fix["q"], drop)
+            if d2.get("ids"):
+                d2.pop("didyoumean", None)
+                d2["rescued"] = dict(fix, **{"from": q})
+                data = d2
+    return jsonify(data)
+
+
+# "what a search that found nothing was searched as instead": filler words of a question, the parties' "v." and
+# titles are left out, words are matched by sound (nkp/soundalike.py), and words no judgement has with the others go
+RESCUE_FILLER = {"नजिर", "नजिरहरू", "नजीर", "सम्बन्धी", "सम्बन्धि", "सम्वन्धी", "सम्बन्धमा", "बारे", "बारेमा", "विषयमा",
+                 "बिषयमा", "को", "का", "की", "मा", "ले", "र", "तथा", "मुद्दा", "मुद्दाहरू", "फैसला", "फैसलाहरू",
+                 "precedent", "precedents", "najir", "case", "cases", "about", "on", "of", "the", "related",
+                 "regarding", "judgement", "judgements", "judgment", "judgments", "dr", "dr.", "doctor", "डा.",
+                 "डाक्टर", "vs", "vs.", "v", "v.", "versus", "विरुद्ध", "वि."}
+
+
+# loanwords typed in Nepali letters for an idea the judgements put in Nepali words: "लिविङ टुगेदर" (living together;
+# लिभिङ in the judgements is only "school leaving certificate")
+LOAN_TOPICS = {"लिविङ": '"लोग्ने स्वास्नी भई बसे"', "लिभिङ": '"लोग्ने स्वास्नी भई बसे"', "लिभ": '"लोग्ने स्वास्नी भई बसे"',
+               "लिव": '"लोग्ने स्वास्नी भई बसे"', "लिभइन": '"लोग्ने स्वास्नी भई बसे"'}
+LOAN_SKIP = {"टुगेदर", "इन", "रिलेसनसिप", "रिलेशनसिप", "बस्ने", "बसेको"}
+
+
+def rescue(q, drop):
+    from nkp import soundalike, searchindex, spelling
+    if roman.parse_number(q) or not searchindex.wait(5):
+        return None
+    con = db.connect()
+    words = [w.strip("()[],;:—–-") for w in strip_titles(q).replace('"', " ").split()]
+    words = [w for w in words if w]
+    kept = [w for w in words if norm(w).lower().strip(",;:") not in RESCUE_FILLER]
+    left_out = [w for w in words if w not in kept]
+    words = kept or words
+    changes = []
+    lk = {soundalike.loose(k): v for k, v in LOAN_TOPICS.items()}
+    loan = [k for k, w in enumerate(words) if spelling.is_deva(w) and soundalike.loose(norm(w).lower().rstrip("्ग")) in lk]
+    if loan:
+        k = loan[0]
+        to = lk[soundalike.loose(norm(words[k]).lower().rstrip("्ग"))]
+        gone = [w for w in words if w != words[k] and norm(w).lower() in LOAN_SKIP]
+        changes.append({"from": " ".join([words[k]] + gone), "to": to.strip('"')})
+        words = [to if j == k else w for j, w in enumerate(words) if w not in gone]
+    # letters typed apart ("बल्यक मे लि ङ"): a run of Devanagari pieces, one of them a letter or two, read as one word
+    i, out = 0, []
+    while i < len(words):
+        j = i
+        while j < len(words) and spelling.is_deva(words[j]):
+            j += 1
+        run = words[i:j]
+        if len(run) >= 2 and any(len(w) <= 2 for w in run):
+            hit = soundalike.word("".join(run))
+            if hit:
+                changes.append({"from": " ".join(run), "to": hit[0]})
+                out.append(hit[0])
+                i = j
+                continue
+        if j > i:
+            out.extend(run)         # (not a part of the run: "लि ङ" alone is लिङ्ग, not what was typed)
+            i = j
+        else:
+            out.append(words[i])
+            i += 1
+    words = out
+
+    def n_of(ws):
+        return len(searchindex.search(terms(" ".join(ws), drop), con)) if ws else 0
+
+    # a word found in no judgement (or hardly any): the judgements' word that sounds like it (ब्लकमैलिङ ->
+    # ब्ल्याकमेलिङ, sarbhowansatta -> सार्वभौमसत्ता, सैद्दान्तिक -> सैद्धान्तिक)
+    fixed = set()
+    for k, w in enumerate(words):
+        if w.startswith('"'):
+            fixed.add(w)
+            continue
+        n = n_of([w])
+        if n > 10:
+            continue
+        hit = soundalike.word(norm(w).lower())
+        if hit and hit[1] >= max(1, 10 * n):
+            changes.append({"from": w, "to": hit[0]})
+            words[k] = hit[0]
+            fixed.add(hit[0])
+    # still nothing with every word: leave out the words no judgement has, then, one at a time, the word whose
+    # leaving out finds the most (पाटोको in "अध्यादेश सैद्धान्तिक पाटोको विवेचना")
+    cnt = {w: n_of([w]) for w in words}
+    for w in [w for w in words if not cnt[w] and w not in fixed]:
+        if len(words) > 1:
+            words.remove(w)
+            left_out.append(w)
+    while len(words) > 1 and not n_of(words):
+        opts = [w for w in words if w not in fixed] or list(words)
+        found = {w: n_of([x for x in words if x != w]) for w in opts}
+        w = max(opts, key=lambda x: (found[x], -cnt[x]))
+        words.remove(w)
+        left_out.append(w)
+    if not words or not n_of(words) or " ".join(words) == q.strip():
+        return None
+    return {"q": " ".join(words), "changes": changes, "left_out": [w for w in left_out if w.strip(",;:")]}
+
+
+def search_data(q, drop):
     names = name_phrases(q) if request.args.get("scope") != "principles" else []
     spell = {}
     resp = search_core(q, drop, [n for n in names if n not in drop], spell)
@@ -1045,7 +1156,63 @@ def search():
             dym = did_you_mean(q, drop)
             if dym and dym["n"] > len(data.get("ids") or []):
                 data["didyoumean"] = dym
-    return jsonify(data)
+    return data
+
+
+# "Read as": the parts of a one-line search that name a judge or the parties ("rape by justice sapana malla",
+# "ram bahadur v. nepal sarkar"). Years, acts, sections and numbers are read in the page (static/app.js); this
+# finds what needs the name lists. Words that only join the parts ("by", "justice", "cases") are dropped from the rest.
+JOIN_WORDS = {"by", "of", "the", "in", "on", "for", "with", "cases", "case", "judgement", "judgements", "judgment",
+              "judgments", "decided", "decision", "decisions", "justice", "judge", "judges", "hon'ble", "honble",
+              "chief", "cj", "precedent", "precedents", "najir", "najirs", "about", "related", "regarding",
+              "न्यायाधीश", "न्या.", "न्या", "माननीय", "प्रधान", "ले", "द्वारा", "को", "का", "की", "सम्बन्धी", "सम्बन्धि",
+              "मुद्दा", "मुद्दाहरू", "नजिर", "नजिरहरू", "फैसला", "फैसलाहरू", "इजलास", "बाट"}
+JUDGE_CUES = {"by", "justice", "judge", "judges", "hon'ble", "honble", "न्यायाधीश", "न्या.", "न्या", "माननीय", "ले", "द्वारा"}
+_VS = re.compile(r"\s+(?:v\.?|vs\.?|versus|विरुद्ध|वि\.)\s+", re.I)
+
+
+@app.route("/api/parse")
+def parse_api():
+    q = norm(request.args.get("q", "")).strip()
+    out = {"judges": [], "parties": [], "rest": q}
+    if len(q) < 4 or roman.parse_number(q):
+        return jsonify(out)
+    words = q.split()
+    low = [w.lower().strip(",;:") for w in words]
+    used = [False] * len(words)
+    # judges: the longest run of words (up to 5) that names exactly one judge
+    for n in range(min(5, len(words)), 0, -1):
+        for i in range(0, len(words) - n + 1):
+            if any(used[i:i + n]) or low[i] in JOIN_WORDS or low[i + n - 1] in JOIN_WORDS:
+                continue
+            jm = payload.judge_matches(helpers(), " ".join(words[i:i + n]))
+            if not jm or (len(jm) > 1 and len(jm[0]["ids"]) < 3 * len(jm[1]["ids"])):
+                continue
+            cue = (i > 0 and low[i - 1] in JUDGE_CUES) or (i + n < len(low) and low[i + n] in {"ले", "द्वारा"})
+            if n == 1 and not cue:
+                continue        # one word alone ("pradhan", a topic word that is also a name) needs "by" / "justice"
+            out["judges"].append({"v": jm[0]["v"], "n": len(jm[0]["ids"]), "words": " ".join(words[i:i + n]),
+                                  "sure": bool(cue or n >= 2)})
+            for k in range(i, i + n):
+                used[k] = True
+    rest_words = [w for k, w in enumerate(words) if not used[k]]
+    # the parties: "X v. Y" / "X विरुद्ध Y", each side a party name in the cases
+    rest = " ".join(rest_words)
+    if _VS.search(rest):
+        sides = [s.strip() for s in _VS.split(rest, maxsplit=1)]
+        found = []
+        for s in sides:
+            pm = payload.party_matches(helpers(), s, whole_words=True) if len(s) >= 3 else []
+            if pm:
+                ids = sorted({i for it in pm for i in it["ids"]})
+                found.append({"v": s, "ids": ids})
+        if found and len(found) == len([s for s in sides if s]):
+            out["parties"] = found
+            rest = ""
+    if out["judges"] or out["parties"]:
+        rest = " ".join(w for w in rest.split() if w.lower().strip(",;:") not in JOIN_WORDS)
+    out["rest"] = rest.strip(" ,;:")
+    return jsonify(out)
 
 
 def did_you_mean(q, drop):

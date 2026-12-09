@@ -17,10 +17,10 @@
   }
 
   // phones: "Open in the map" shows the map itself, centred on this case, not the case's page again
-  // (wider screens keep the map with the case open beside it)
+  // (wider screens get the map focused on the case, with the case open beside it)
   if (matchMedia("(max-width: 760px), (max-height: 500px) and (max-width: 1000px)").matches) {
-    for (const a of document.querySelectorAll('.vw-actions a[href^="/search#case="]')) {
-      const id = a.getAttribute("href").match(/case=(\d+)/);
+    for (const a of document.querySelectorAll('.vw-actions a[href^="/search#focus=case:"]')) {
+      const id = a.getAttribute("href").match(/case:(\d+)/);
       if (id) a.href = `/search#focus=case:${id[1]}&mview=map`;
     }
   }
@@ -193,7 +193,7 @@
     pop.className = "law-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", shown);
     pop.innerHTML = `<button class="lp-close" aria-label="Close">×</button><p class="lp-name">${esc(shown)}</p>
       <div class="lp-row"><a class="btn small" href="${mapCites}">Where this judgement cites it</a>
-      <a class="btn small" href="/search?q=${encodeURIComponent(name)}">Other judgements citing it</a></div>
+      <a class="btn small" href="${othersCiting(kind, name)}">Other judgements citing it</a></div>
       ${official}`;
     document.body.appendChild(pop);
     const r = el.getBoundingClientRect();
@@ -225,6 +225,8 @@
     });
     return statutes;
   }
+  // the map with that act or section as a filter (its name typed as words found nothing: "संविधान (अनिश्चित) — धारा 23")
+  const othersCiting = (kind, name) => `/search#${kind === "prov" ? "prov" : "act"}=${encodeURIComponent(name)}`;
   let sheet = null, sheetFrom = null;
   function closeSheet() {
     if (!sheet) return;
@@ -243,7 +245,7 @@
       : `<section class="statute" data-prov="${esc(name)}" data-cid="${esc(caseId)}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section>`;
     sheet.innerHTML = `<div class="ls-top"><p class="lp-name">${esc(shown)}</p><button class="lp-close" aria-label="Close">×</button></div>
       <div class="lp-row"><a class="btn small" href="${mapCites}">Where this judgement cites it</a>
-      <a class="btn small" href="/search?q=${encodeURIComponent(name)}">Other judgements citing it</a></div>
+      <a class="btn small" href="${othersCiting(kind, name)}">Other judgements citing it</a></div>
       ${box}`;
     document.body.appendChild(sheet);
     document.body.classList.add("sheet-open");

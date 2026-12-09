@@ -66,11 +66,21 @@
   chip.addEventListener("click", () => { chip.classList.add("hidden"); open(selRect); look(selText); });
 
   // ------------------------------------------------------------------ the box
+  let popRect = null;
   function open(rect) {
     pop.classList.remove("hidden");
+    popRect = rect || null;
     if (rect) placeNear(pop, rect, true);
     else { pop.style.left = Math.max(8, innerWidth - pop.offsetWidth - 24) + "px"; pop.style.top = "64px"; }
   }
+  // the box grows once its entries arrive (State has many): place it again so it stays on screen and scrolls inside
+  function fit() {
+    if (pop.classList.contains("hidden")) return;
+    if (popRect) placeNear(pop, popRect, true);
+    const r = pop.getBoundingClientRect();
+    if (r.bottom > innerHeight - 8) pop.style.top = Math.max(8, innerHeight - r.height - 8) + "px";
+  }
+  addEventListener("resize", fit);
   function close() { pop.classList.add("hidden"); comp.classList.add("hidden"); }
   if ($("dict-open")) $("dict-open").addEventListener("click", () => {
     if (!pop.classList.contains("hidden")) { close(); return; }
@@ -192,6 +202,7 @@
       h += m.entries.map((e) => entryHtml(e, src)).join("");
     }
     body.innerHTML = h;
+    fit();
     body.querySelectorAll(".dict-sugg [data-id]").forEach((b) => b.addEventListener("click", () => { input.value = b.dataset.head || b.textContent; showEntry(b.dataset.id); }));
     body.scrollTop = 0;
   }
