@@ -67,13 +67,18 @@ def index():
             return _idx
         con = db.connect()
         rows = con.execute("SELECT id, decision_no, nkp_year, nkp_issue, nkp_month_name, nkp_volume, decision_date_bs, "
-                           "decision_date_ad, pub_order, cited FROM cases").fetchall()
+                           "decision_date_ad, pub_order, cited, acts, provisions FROM cases").fetchall()
         con.close()
-        by_id, by_dn, citers, issues = {}, {}, {}, {}
+        by_id, by_dn, citers, issues, by_law = {}, {}, {}, {}, {}
         for r in rows:
             cid, dn = r[0], r[1]
+            laws = set(json.loads(r[10] or "[]")) | set(json.loads(r[11] or "[]"))
             by_id[cid] = {"id": cid, "dn": dn, "year": r[2], "issue": r[3], "month": r[4], "volume": r[5],
-                          "bs": r[6], "ad": r[7], "order": r[8] or 0}
+                          "bs": r[6], "ad": r[7], "order": r[8] or 0,
+                          "cites": {x.get("decision_no") for x in json.loads(r[9] or "[]") if x.get("decision_no") not in (None, dn)},
+                          "laws": laws}
+            for a in laws:
+                by_law.setdefault(a, []).append(cid)
             if dn is not None:
                 by_dn.setdefault(dn, []).append(cid)
             for ref in json.loads(r[9] or "[]"):
@@ -89,7 +94,7 @@ def index():
             ids.sort()
         for lst in citers.values():
             lst.sort(key=lambda i: -by_id[i]["order"])
-        _idx.update({"key": key, "by_id": by_id, "by_dn": by_dn, "citers": citers, "issues": issues})
+        _idx.update({"key": key, "by_id": by_id, "by_dn": by_dn, "citers": citers, "issues": issues, "by_law": by_law})
         return _idx
 
 
@@ -150,6 +155,38 @@ def _family_of(cat):
     return _FAM_OF.get(" / ".join(cat.split(" / ")[1:]), "pub")
 
 
+def related(cid, n=5):
+    """"Read next": the judgements closest to this one by what they rely on: precedents both cite (bibliographic
+    coupling) and acts and sections both cite, each weighted by how rare it is (a precedent cited by five judgements
+    says more than one cited by five hundred; मुलुकी ऐन says little). [(id, shared precedents, shared laws)]."""
+    import math
+    ix = index()
+    me = ix["by_id"].get(cid)
+    if not me:
+        return []
+    score, why_c, why_l = {}, {}, {}
+    for d in me["cites"]:
+        others = ix["citers"].get(d) or []
+        w = 3.0 / math.log2(2 + len(others))
+        for o in others:
+            if o != cid:
+                score[o] = score.get(o, 0) + w
+                why_c[o] = why_c.get(o, 0) + 1
+    for a in me["laws"]:
+        others = ix["by_law"].get(a) or []
+        if len(others) > 1500:
+            continue                  # cited by almost everything: no sign of a shared question
+        w = 1.0 / math.log2(2 + len(others))
+        for o in others:
+            if o != cid:
+                score[o] = score.get(o, 0) + w
+                why_l[o] = why_l.get(o, 0) + 1
+    same = set(ix["by_dn"].get(me["dn"], [])) if me["dn"] is not None else set()
+    ranked = sorted((o for o in score if o not in same and (why_c.get(o, 0) >= 1 or why_l.get(o, 0) >= 3)),
+                    key=lambda o: (-score[o], -ix["by_id"][o]["order"]))
+    return [(o, why_c.get(o, 0), why_l.get(o, 0)) for o in ranked[:n]]
+
+
 def describe_cases(ids, brief=False):
     """{id: {title, ref, path}} for the "Continue reading" lists (nkp/reading.py); brief: only whether each exists."""
     by_id = index()["by_id"]
@@ -192,14 +229,26 @@ def _content(path):
     return got[1]
 
 
+_CODE = {}
+
+
+def _code(path):
+    """A Python file's fingerprint as it was when this process first asked (about when it started)."""
+    if path not in _CODE:
+        _CODE[path] = _content(path)
+    return _CODE[path]
+
+
 def _cache_key():
     """Kept pages are made again when any of these change: the database, this file, app.py (which reads a case),
     the page's styles and script, the footer, or the site's address."""
     import hashlib
     root = os.path.dirname(HERE)
-    parts = [VERSION, str(_db_mtime()), _content(__file__), _content(os.path.join(root, "app.py"))]
-    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "home.css", "donate.css")]
-    parts += [_content(os.path.join(HERE, n)) for n in ("textmarks.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "citecontext.py")]   # how sections and parties are read
+    # the code this process is running (fingerprinted when it started), not the files on disk now: a process still
+    # running older code (one not restarted after an update) must not file its pages under the newer code's key
+    parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
+    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "reader.css", "reader.js", "home.css", "donate.css")]
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "citecontext.py")]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(site_url())
@@ -210,22 +259,30 @@ _cache_state = {"key": None}
 
 
 def _cache_dir():
+    """The pages kept for this key: a folder of their own, so two processes running different code (the app not yet
+    restarted after an update, beside a test copy) never mix their pages. Folders unused for a day are removed."""
+    import hashlib
+    import time
     key = _cache_key()
-    if _cache_state["key"] != key:
+    d = os.path.join(CACHE, hashlib.sha1(key.encode("utf-8")).hexdigest()[:16])
+    if _cache_state["key"] != key or not os.path.isdir(d):
         with _lock:
-            mark = os.path.join(CACHE, "KEY")
-            try:
-                with open(mark, encoding="utf-8") as f:
-                    same = f.read() == key
-            except OSError:
-                same = False
-            if not same:
-                shutil.rmtree(CACHE, ignore_errors=True)
-                os.makedirs(CACHE, exist_ok=True)
+            os.makedirs(d, exist_ok=True)
+            mark = os.path.join(d, "KEY")
+            if not os.path.exists(mark):
                 with open(mark, "w", encoding="utf-8") as f:
                     f.write(key)
+            os.utime(mark)
+            for x in os.listdir(CACHE):
+                p = os.path.join(CACHE, x)
+                try:
+                    if p != d and (not os.path.isdir(p) or time.time() - os.path.getmtime(os.path.join(p, "KEY")) > 86400):
+                        (shutil.rmtree if os.path.isdir(p) else os.remove)(p)
+                except OSError:
+                    if os.path.isdir(p) and not os.path.exists(os.path.join(p, "KEY")):
+                        shutil.rmtree(p, ignore_errors=True)       # the old single folder's leftovers
             _cache_state["key"] = key
-    return CACHE
+    return d
 
 
 def cached(name, build):
@@ -314,6 +371,7 @@ if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setPro
 <link rel="stylesheet" href="/static/fonts/fonts.css">
 <link rel="stylesheet" href="{v('home.css')}">
 <link rel="stylesheet" href="{v('viewer.css')}">
+<link rel="stylesheet" href="{v('reader.css')}">
 {ld_html}</head>
 <body class="site viewer">
 <header class="site-head"><div class="wrap">
@@ -336,6 +394,7 @@ if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setPro
 {CTX['footer']()}
 {CTX['donate']()}
 <script defer src="{v('viewer.js')}"></script>
+<script defer src="{v('reader.js')}"></script>
 </body>
 </html>
 """
@@ -507,6 +566,68 @@ def issues(lines, secs):
     return []
 
 
+# where the court takes up each numbered question ("पहिलो प्रश्नतर्फ विचार गर्दा", "प्रश्न नं. 2 को सम्बन्धमा") and its
+# final order ("… फैसला सदर हुने ठहर्छ ।"): the "holding at a glance" box links to them. Found for about 45% of numbered
+# questions; where it is not found the box says so, it never guesses.
+_ORD = ["पहिलो", "दोस्रो|दोश्रो|दोस्त्रो", "तेस्रो|तेश्रो", "चौथो", "पाँचौं|पाँचौ|पाचौं|पाचौँ|पाँचौँ", "छैटौं|छैठौं|छैटौँ", "सातौं|सातौँ",
+        "आठौं|आठौँ", "नवौं|नवौँ"]
+_DEV = "०१२३४५६७८९"
+_FINAL = re.compile(r"(ठहर्छ|ठहर्दछ|ठहर्‍याइएको\s*छ|ठहर्याइएको\s*छ|ठहर्‍याइदिएको\s*छ|आदेश\s*जारी\s*हुने|खारेज\s*हुने|सदर\s*हुने|"
+                    r"उल्टी\s*हुने|बदर\s*हुने|जारी\s*गरिदिएको\s*छ|खारेज\s*गरिदिएको\s*छ|बदर\s*गरिदिएको\s*छ)")
+
+
+def _answer_rx(k):
+    if k >= len(_ORD):
+        return None
+    n = k + 1
+    num = "(?:%d|%s)" % (n, _DEV[n])
+    return re.compile(r"(?:(?:%s)\s*(?:नम्बरको\s*|नं\.?\s*को\s*)?प्रश्न|प्रश्न\s*नं\.?\s*%s(?![0-9०-९])|(?<![0-9०-९])%s\s*नं\.?\s*(?:को\s*)?प्रश्न)"
+                      % (_ORD[k], num, num))
+
+
+def _sentence_ends(line):
+    """Where sentences end: after a "।" that is not an abbreviation's ("नं ।", "रू ।"), a date's (2039।3।7) or an
+    amount's (10,000।–)."""
+    out = []
+    for m in re.finditer("।", line):
+        nxt = line[m.end():m.end() + 1]
+        if nxt and (nxt.isdigit() or nxt in "-–"):
+            continue
+        word = line[:m.start()].rstrip().rsplit(" ", 1)[-1]
+        if 0 < len(word) <= 2:
+            continue
+        out.append(m.end())
+    return out
+
+
+def holding(lines, secs, iss):
+    """{"answers": {question number (0-based): line where the court takes it up}, "order": (line, start, end) of the
+    court's final order sentence or None}. iss is issues(): the statement, then the numbered questions."""
+    stop = next((x[0] for x in secs if x[1] == "close"), len(lines))
+    after = (iss[-1][0] + 1) if iss else next((x[0] for x in secs if x[1] == "main"), 0)
+    answers = {}
+    for k in range(max(0, len(iss) - 1)):
+        rx = _answer_rx(k)
+        if not rx:
+            break
+        j = next((j for j in range(after, stop) if rx.search(lines[j])), None)
+        if j is not None:
+            answers[k] = j
+    order = None
+    for j in range(stop - 1, after - 1, -1):
+        ms = list(_FINAL.finditer(lines[j]))
+        if ms:
+            m = ms[-1]
+            ends = _sentence_ends(lines[j])
+            a = max([x for x in ends if x <= m.start()], default=0)
+            b = min([x for x in ends if x > m.end()], default=len(lines[j]))
+            while a < b and lines[j][a] == " ":
+                a += 1
+            order = (j, a, b)
+            break
+    return {"answers": answers, "order": order}
+
+
 # ---------------------------------------------------------------- the judgement viewer
 def _annotated(c):
     """The judgement's text, line by line, with the same marks as the map's reading panel (static/app.js fullTextBlock)."""
@@ -582,6 +703,10 @@ def _annotated(c):
     for (i, a, b) in iss:
         iss_at[i] = issue_range(i, a, b)
     iss_in = max((k for k, x in enumerate(secs) if x[0] <= iss[0][0]), default=None) if iss else None
+    hold = holding(lines, secs, iss)
+    ans_at = {}
+    for k, j in hold["answers"].items():
+        ans_at.setdefault(j, []).append(k)
     starts = {x[0]: k for k, x in enumerate(secs)}
     heads, rows = [], []
     for i, l in enumerate(lines):
@@ -591,6 +716,10 @@ def _annotated(c):
             e = '%s<mark class="ft-issue">%s%s</mark>%s' % (mark(l, i, 0, a), tag, mark(l, i, a, b), mark(l, i, b))
         else:
             e = mark(l, i)
+        if i in ans_at:
+            e = "".join('<span class="ft-ans" id="ans-%d"></span>' % k for k in ans_at[i]) + e
+        if hold["order"] and hold["order"][0] == i:
+            e = '<span class="ft-ans" id="final-order"></span>' + e
         is_party = is_party_l[i]
         hn = hn_l[i]
         if i in starts:
@@ -611,7 +740,45 @@ def _annotated(c):
         else:
             rows.append(e)
     chars = [sum(len(lines[j]) for j in range(x[0], secs[k + 1][0] if k + 1 < len(secs) else len(lines))) for k, x in enumerate(secs)]
+    # for the "holding at a glance" box: the questions and the final order in the court's own words, as displayed
+    def shown(j, a, b):
+        return lines[j][a:b].strip()
+    glance = {"questions": [shown(*x) for x in iss[1:]] or ([shown(*iss[0])] if iss else []),
+              "answers": hold["answers"], "listed": len(iss) > 1,
+              "order": shown(*hold["order"]) if hold["order"] else ""}
+    _annotated.glance = glance
     return "\n".join(rows), first_cite, first_law, heads, [dict(line=x[0], kind=x[1], label=x[2], own=x[3], chars=chars[k], issue=(k == iss_in)) for k, x in enumerate(secs)]
+
+
+def _glance_box(g, outcome):
+    """"Holding at a glance": the outcome as nkp.gov.np lists it, the questions the court set itself and its final
+    order, each in the court's own words, linked to where the text takes it up. Nothing here is NajirKosh's wording
+    except the labels."""
+    qs, order = g.get("questions") or [], g.get("order") or ""
+    if not qs and not order:
+        return ""
+    rows = []
+    if outcome:
+        rows.append('<div class="gl-row"><span class="gl-k"><span lang="ne">परिणाम</span> <span class="en" lang="en">Outcome</span></span>'
+                    '<span class="gl-v gl-out" lang="ne">%s</span></div>' % E(outcome))
+    if qs:
+        lis = []
+        for k, q in enumerate(qs):
+            if g.get("listed") and k in g["answers"]:
+                go = '<a class="gl-go" href="#ans-%d" lang="en">where the court answers it ↓</a>' % k
+            elif not g.get("listed") and order:
+                go = '<a class="gl-go" href="#final-order" lang="en">the court\'s conclusion ↓</a>'
+            else:
+                go = '<span class="gl-go none" lang="en">where it is answered isn\'t marked</span>'
+            lis.append('<li><span lang="ne">%s</span> %s</li>' % (E(q), go))
+        rows.append('<div class="gl-row"><span class="gl-k"><span lang="ne">निर्णयका प्रश्न</span> <span class="en" lang="en">Questions for decision</span></span>'
+                    '<ol class="gl-v gl-qs%s">%s</ol></div>' % ("" if g.get("listed") else " single", "".join(lis)))
+    if order:
+        rows.append('<div class="gl-row"><span class="gl-k"><span lang="ne">अन्तिम आदेश</span> <span class="en" lang="en">Final order</span></span>'
+                    '<span class="gl-v"><span lang="ne">%s</span> <a class="gl-go" href="#final-order" lang="en">in the text ↓</a></span></div>' % E(order))
+    return ('<details class="vw-glance" open><summary><span lang="ne">निर्णयको सार</span> <span class="en" lang="en">Holding at a glance</span></summary>'
+            '%s<p class="gl-note meta" lang="en">The court\'s own words, as published; NajirKosh only finds them and links to where they are in the text.</p></details>'
+            % "".join(rows))
 
 
 def _fact(label_ne, label_en, value):
@@ -653,6 +820,7 @@ def render_case(c, row_to_case=None):
     ref = nkp_ref(c)
     flags = c.get("flags") or {}
     text_html, first_cite, first_law, heads, secs = _annotated(c)
+    glance_html = _glance_box(_annotated.glance, c.get("site_outcome") or "")
 
     # headnote principles: not shown on this page (2026-12-08); still used for the page description below
     prins = c.get("principles") or []
@@ -687,8 +855,11 @@ def render_case(c, row_to_case=None):
         _fact("न्यायाधीश", "Judges", judges),
         _fact("मुद्दा", "Case type", ctype),
         _fact("मुद्दा नं.", "Case no.", nums),
-        _fact("परिणाम", "Outcome", E(c.get("site_outcome") or "")),
     ])
+    out = _fact("परिणाम", "Outcome", E(c.get("site_outcome") or ""))
+    if out and 'gl-out' in glance_html:     # shown in "Holding at a glance" instead; still printed (that box isn't)
+        out = out.replace("<div>", '<div class="fact-dup">', 1)
+    facts += out
 
     # side lists: what it cites, who cites it, the laws it relies on
     cited_refs = []
@@ -717,6 +888,25 @@ def render_case(c, row_to_case=None):
         else:
             cites_li.append('<li><span class="nn">%s</span> <span class="meta" lang="en">not in NajirKosh yet</span></li>' % ne(d))
     citers_li = [case_li(i) for i in citer_ids[:200]]
+    nxt = related(cid)
+    next_html = ""
+    if nxt:
+        nn_names = subjects([o for o, _, _ in nxt])
+        lis = []
+        for o, nc, nl in nxt:
+            r = ix["by_id"][o]
+            why = []
+            if nc:
+                why.append("%d precedent%s both cite" % (nc, "s" if nc > 1 else ""))
+            if nl:
+                why.append("%d act%s and sections in common" % (nl, "s" if nl > 1 else ""))
+            lis.append('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a> <span class="meta">%s</span>'
+                       '<span class="why" lang="en">%s</span></li>'
+                       % (case_path(o), o, ne(r["dn"] if r["dn"] is not None else ""), E(nn_names.get(o) or ""),
+                          E(ne((r["bs"] or "")[:4])), E(" · ".join(why))))
+        next_html = ('<section class="vw-next" aria-labelledby="h-next"><h2 id="h-next"><span lang="ne">अब पढ्नुहोस्</span> '
+                     '<span class="en" lang="en">Read next</span></h2><p class="meta" lang="en">Judgements that rely on the same '
+                     'precedents and laws as this one.</p><ul>%s</ul></section>' % "".join(lis))
     more = len(citer_ids) - 200
     def block(ne_t, en_t, items, extra=""):
         if not items:
@@ -774,6 +964,7 @@ def render_case(c, row_to_case=None):
   <p class="vw-printsrc" lang="en">Text as published by the Supreme Court of Nepal on nkp.gov.np: {E(c['url'])}<br>NajirKosh: {E(site_url() + path)}</p>
 </header>
 <dl class="vw-facts">{facts}</dl>
+{glance_html}
 <div class="vw-grid">
 <section class="vw-text" aria-labelledby="h-text">
   <div class="vw-texthead">
@@ -787,6 +978,7 @@ def render_case(c, row_to_case=None):
   </div>
   {nv}
   <p class="vw-source" lang="en">Text as published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">nkp.gov.np</a>.<span class="vw-annnote"> Annotations are NajirKosh's own aids, not the court's words.</span></p>
+  {next_html}
 </section>
 <aside class="vw-side">{aside}</aside>
 </div>
@@ -933,7 +1125,7 @@ def sitemap_cases():
 
 
 PRIVATE = ("/api/", "/admin", "/pay/", "/bill/", "/student-id/")
-NOINDEX = ("/search", "/login", "/signup", "/forgot", "/reset/", "/verify/", "/account", "/missing-laws", "/logout")
+NOINDEX = ("/search", "/notes", "/login", "/signup", "/forgot", "/reset/", "/verify/", "/account", "/missing-laws", "/logout")
 
 
 def robots_txt():
@@ -1093,6 +1285,18 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
             abort(404)
         return redirect(p, 301)
 
+    @app.route("/notes")
+    def my_notes():
+        """My notes: every highlight and note the reader has made, by judgement (static/reader.js fills it in)."""
+        body = ('<section class="mynotes"><h1><span lang="ne">मेरा टिप्पणी</span> <span class="en" lang="en">My notes</span></h1>'
+                '<p class="meta" lang="en">Your highlights and notes in judgements, newest first. Select words in any '
+                'judgement to highlight them or add a note.</p><div id="mynotes" class="mn-list"><p class="meta">Loading…</p></div></section>')
+        html = frame("/notes", "My notes | नजिरकोश NajirKosh", "Your highlights and notes in judgements.", body,
+                     crumbs=[("My notes", "/notes")], robots="noindex, nofollow")
+        resp = Response(html, mimetype="text/html")
+        resp.headers["Cache-Control"] = "no-store, private"
+        return resp
+
     @app.route("/case")
     def case_by_query():
         dn = _num(request.args.get("ni") or request.args.get("no"))
@@ -1187,7 +1391,7 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
                 out["token"] = info.get("token")
         else:
             out.update({"locked": False, "statutes": have["statutes"], "dictionary": have["dictionary"]})
-            out["reader"] = {"resume": True, "progress": True}      # the local app and the free edition: everything
+            out["reader"] = {"resume": True, "progress": True, "notes": True}      # the local app and the free edition: everything
         out["addons"] = [u for u in (f() for f in VIEWER_ADDONS) if u]
         out["v"] = {n: _asset_v(n) for n in ("dictionary.js", "dictionary.css", "statutes.js", "statutes.css")}
         resp = jsonify(out)

@@ -152,6 +152,7 @@
       e.stopPropagation();
       await ready;
       if (ME.hosted && !ME.user) { pdfPrompt(); return; }
+      if (window.najirKoshBeforePdf && window.najirKoshBeforePdf(pdf)) return;     // reader.js asks about highlights first
       closePop();
       const title = document.title;
       document.title = pdf.dataset.file || title;          // the suggested file name
@@ -180,14 +181,15 @@
   // who is reading, and what they may open
   let ME = { statutes: false, dictionary: false, locked: false, user: null };
   const ready = fetch("/api/viewer/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((m) => {
-    if (!m) return;
+    if (!m) { document.dispatchEvent(new CustomEvent("najirkosh:me", { detail: null })); return; }
     ME = m;
     if (m.hosted) {
       if (m.user) { const a = $("acct"); a.textContent = "Account"; a.title = m.user; a.classList.remove("hidden"); }
       else { const s = $("signin"); s.href = "/login?next=" + here(); s.classList.remove("hidden"); }
     }
     if (m.dictionary || (m.locked && m.v)) loadDictionary(m);
-    window.najirKoshViewer = { me: m, esc, here };   // for add-on scripts (m.addons) to build on
+    window.najirKoshViewer = { me: m, esc, here, loadStatutes: () => loadStatutes(), closePop };   // for add-on scripts (m.addons, reader.js)
+    document.dispatchEvent(new CustomEvent("najirkosh:me", { detail: m }));
     for (const u of m.addons || []) { const s = document.createElement("script"); s.src = u; s.defer = true; document.body.appendChild(s); }
   });
   function loadDictionary(m) {

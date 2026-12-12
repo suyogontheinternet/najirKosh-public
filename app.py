@@ -1428,6 +1428,28 @@ from nkp import pages as _pages      # the judgement viewer, browse pages, sitem
 _pages.register(app, row_to_case, footer=site_footer, donate=donate_button, hosted=HOSTED)
 from nkp import reading as _reading     # "Continue reading": where the reader got to in each judgement
 _reading.register(app, _pages.describe_cases)
+from nkp import notes as _notes         # the reader's own highlights and notes in judgements, and the My notes page
+_notes.register(app, _pages.describe_cases)
+
+
+@app.route("/api/viewer/find")
+def viewer_find():
+    """Find in judgement (static/reader.js): what to look for in the text for what was typed. Devanagari as typed
+    plus its other spellings, romanized Nepali as its Devanagari word ("jagga" -> जग्गा), an English word or topic as
+    its Nepali terms. {"groups": [[forms of word 1], [forms of word 2], ...], "notes": [{"from", "to"}]}; every
+    group is a word; the viewer finds the words next to each other first, then any of them."""
+    q = (request.args.get("q") or "").strip()[:120]
+    if not q:
+        return jsonify({"groups": [], "notes": []})
+    notes, spell = [], {}
+    try:
+        groups = terms(q, notes=notes, spell=spell)
+    except Exception:
+        groups = [[w] for w in q.split()]
+    resp = jsonify({"groups": [[g for g in alts if g] for alts in groups],
+                    "notes": [{"from": n["from"], "to": n["to"]} for n in notes]})
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
 if PRO:
     PRO.register(app, helpers=helpers, row_to_case=row_to_case)
 if HOSTED:
