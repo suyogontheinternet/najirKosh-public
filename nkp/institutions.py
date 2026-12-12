@@ -61,6 +61,11 @@ def _phrase(seg):
             break
         words.insert(0, w)
         j -= 1
+    # "श्री 5 को सरकार गृह मन्त्रालय": the old government's name is kept whole, never cut to "सरकार …" (2026-12-09)
+    if words[0] == "सरकार" and len(words) > 1 and j >= 0:      # also "श्री 5को सरकार", "श्री 5 सरकार" as written
+        m = re.search(r"श्री\s*[5५]\s*(?:को)?$", " ".join(t.strip(" ,") for t in toks[:j + 1]))
+        if m:
+            words.insert(0, m.group(0))
     # a court keeps its seat ("उच्च अदालत पाटन")
     if typ == "court" and len(words) <= 2 and words[0] in COURT_PLACE and i + 1 < len(toks):
         nxt = CASE_END.sub("", toks[i + 1].strip(" ,।"))

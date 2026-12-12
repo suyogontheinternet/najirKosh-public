@@ -46,6 +46,8 @@ document.documentElement.lang = localStorage.getItem("najirkosh-lang") === "en" 
     <div class="try rise d4" id="try" aria-label="Example searches">
       <div class="try-head" data-t="try">Try one of these</div>
     </div>
+    <div class="continue hidden" id="continue" aria-label="Continue reading"></div>
+    <div class="continue hidden" id="savedcases" aria-label="Saved cases"></div>
   </div></section>
 
   <section class="sec" id="how"><div class="wrap">
@@ -73,6 +75,7 @@ document.documentElement.lang = localStorage.getItem("najirkosh-lang") === "en" 
 
 <!--site-foot-->
 <script defer src="/static/suggest.js"></script>
+<script defer src="/static/continue.js"></script>
 <script defer src="/static/home.js"></script>
 </body>
 </html>

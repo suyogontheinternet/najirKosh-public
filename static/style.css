@@ -934,3 +934,7 @@ body.phone.msplit #viewbar .crumbs { margin: 0; padding-bottom: 0; border-bottom
 body.phone .ysrow { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
 body.phone .ysrow .chip { flex: none; }
 body.phone .rajoin { padding: 10px 9px; }
+/* "Continue reading" (static/continue.js) above the recent searches */
+#continue { margin: 0 0 14px; }
+#continue.hidden { display: none; }
+#continue .cr-t { font-size: 14px; }

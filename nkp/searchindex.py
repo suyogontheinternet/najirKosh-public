@@ -344,6 +344,13 @@ def blobs(con, ids, raw=False):
     raw=True gives the text as UTF-8 bytes."""
     ids = list(ids)
     use = _blobs["path"] if _blobs["key"] is not None and _blobs["key"] == _key() else None
+    if use is None:
+        # a copy for this database version already on disk: use it now, not only once the start-up builder has
+        # reached it (the first search after a start read the main database for ~15 s; 2026-12-12)
+        k = _key()
+        if k is not None and os.path.exists(_blobs_path(k)):
+            _blobs.update({"key": k, "path": _blobs_path(k)})
+            use = _blobs["path"]
     if use is None and not _blobs["building"]:
         # the database changed since the copy was made (or it was never made): until a new one is ready (about a
         # minute, in the background) the main database is read, which takes 5-30 s per search. Before, the copy
@@ -376,5 +383,27 @@ def pub_order(con):
     was cold."""
     key = _key()
     if _order["key"] != key or _order["map"] is None:
-        _order.update({"key": key, "map": {r[0]: r[1] for r in con.execute("SELECT id, pub_order FROM cases")}})
+        # 2026-12-12: the first search after a start spent ~17 s here (a full read of the main table when the PC's
+        # file cache is cold), so the map is kept on disk per database version, like the word index
+        path = os.path.join(os.path.dirname(db.DB_PATH), "cache", "order-%s-%d.pkl" % (VERSION, int(key)))
+        m = None
+        try:
+            with open(path, "rb") as f:
+                m = pickle.load(f)
+        except Exception:
+            m = None
+        if not isinstance(m, dict):
+            m = {r[0]: r[1] for r in con.execute("SELECT id, pub_order FROM cases")}
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + ".tmp", "wb") as f:
+                    pickle.dump(m, f)
+                os.replace(path + ".tmp", path)
+                d = os.path.dirname(path)
+                for fn in os.listdir(d):       # older database versions
+                    if fn.startswith("order-") and fn != os.path.basename(path) and not fn.endswith(".tmp"):
+                        os.remove(os.path.join(d, fn))
+            except OSError:
+                pass
+        _order.update({"key": key, "map": m})
     return _order["map"]

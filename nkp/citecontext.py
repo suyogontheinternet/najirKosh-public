@@ -31,8 +31,14 @@ def act_regex(act):
     name = re.sub(r"\s*\([^)]*\)\s*", " ", name).strip() if len(name) > 25 else name.strip()
     parts = []
     for word in name.split():
+        if word.endswith("नियमावली"):     # also written "…सम्बन्धी नियम, 2050" (only with its year)
+            parts.append("".join(_char_rx(c) for c in word[:-4]) + r"(?:ा[वब]ल[ीि]|(?=\s*,?\s*\d{4}))")
+            continue
         parts.append("".join(_char_rx(c) for c in word))
-    body = r"[\s,]*(?:\([^)]{0,40}\)\s*)?".join(parts)
+    sep = r"[\s,]*(?:\([^)]{0,40}\)\s*)?"
+    if name.split()[:2] == ["त्रिभुवन", "विश्वविद्यालय"]:     # "त्रि.वि. ऐन", "त्रि.वि. सङ्गठन … नियम" (नि.नं. 10715)
+        parts = [r"(?:%s%s%s|त्रि\s*[.।]\s*वि\s*[.।]?)" % (parts[0], sep, parts[1])] + parts[2:]
+    body = sep.join(parts)
     if year and year.isdigit():
         body += r"(?:\s*,?\s*%s)?" % year
     return re.compile(body)

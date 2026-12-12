@@ -92,6 +92,7 @@ def row_to_case(r, full=False, written=True):
     _cres = _const.case_result(r["full_text"], c.get("decision_date_ad"), c.get("case_numbers"))
     c["acts"], c["provisions"], c["const_notes"] = _const.resolve_laws(
         c["id"], c.get("acts") or [], c.get("provisions") or [], c.get("decision_date_ad"), res=_cres)
+    _raw_acts = list(c.get("acts") or [])
     c["acts"], c["provisions"] = _tags.clean_laws(c.get("acts") or [], c.get("provisions") or [])
     # a law whose year the judgement never writes: the version was picked by the decision date (nkp/lawfind.py)
     _amap = _tags.act_map()
@@ -137,11 +138,19 @@ def row_to_case(r, full=False, written=True):
         from nkp import textmarks
         lines = (c.get("full_text") or "").split("\n")
         c["marks"] = {
-            "cites": textmarks.citation_spans(lines),
+            # its own reference at the head of the text ("निर्णय नं. 7280 ने.का.प. 2060 …") is not a citation
+            "cites": [x for x in textmarks.citation_spans(lines) if x["dn"] != c.get("decision_no")],
+            "unnumbered": None,
             "laws": textmarks.law_spans(lines, c.get("acts") or [], c.get("provisions") or [],
-                                        _const.line_spans({**c, "full_text": r["full_text"]})),
+                                        _const.line_spans({**c, "full_text": r["full_text"]}),
+                                        # the spellings as extracted, for a tidied name the text doesn't spell out
+                                        [(a, (_tags.clean_laws([a], [])[0] or [a])[0]) for a in _raw_acts],
+                                        int(str(c.get('decision_date_bs') or '')[:4]) if str(c.get('decision_date_bs') or '')[:4].isdigit() else None),
             "quoted": textmarks.quoted_lines(lines, ratio.windows_for(c.get("decision_no"))),
         }
+        yr = str(c.get("nkp_year") or "")      # its own "ने.का.प. 2060 अङ्क 9" at the head of the text is not a citation
+        c["marks"]["unnumbered"] = [x for x in textmarks.unnumbered_spans(lines, textmarks.citation_spans(lines))
+                                    if not (yr and x["line"] < 6 and yr in lines[x["line"]][x["start"]:x["end"]])]
     if pg:
         if full:
             show_as_written(c, pg, rt)
@@ -451,7 +460,7 @@ def show_as_written(c, pg, rt):
     if c.get("full_text") is not None and pg.aligned:
         marks = c.get("marks")
         if marks:
-            for kind in ("cites", "laws"):
+            for kind in ("cites", "laws", "unnumbered"):
                 marks[kind] = [pg.spans(m["line"], [m])[0] for m in marks[kind]]
                 if kind == "laws":
                     for m in marks[kind]:
@@ -572,7 +581,7 @@ def _page(name, extra=None):
         except OSError:
             return m.group(0)
         return f"{m.group(1)}?v={v}"
-    html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css|suggest\.js))(\?v=[^"]*)?', stamp, html)
+    html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css|suggest\.js|continue\.js))(\?v=[^"]*)?', stamp, html)
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
@@ -1011,7 +1020,12 @@ def search():
     if not q:
         return jsonify({"ids": None})
     drop = {norm(x).lower() for x in request.args.get("drop", "").split("|") if x.strip()}
-    data = search_data(q, drop)
+    from nkp import payload as _pl
+    _pl.search_started()     # start-up builds wait while someone searches (nkp/payload.py _idle)
+    try:
+        data = search_data(q, drop)
+    finally:
+        _pl.search_done()
     if (not data.get("ids") and data.get("terms") is not None and "number" not in data
             and request.args.get("scope") != "principles" and not request.args.get("exact")):
         # nothing found: try the search again by sound, without filler words, and with fewer words
@@ -1412,6 +1426,8 @@ def _open_browser_when_ready(port):
 laws.register(app)
 from nkp import pages as _pages      # the judgement viewer, browse pages, sitemap and robots.txt (for search engines)
 _pages.register(app, row_to_case, footer=site_footer, donate=donate_button, hosted=HOSTED)
+from nkp import reading as _reading     # "Continue reading": where the reader got to in each judgement
+_reading.register(app, _pages.describe_cases)
 if PRO:
     PRO.register(app, helpers=helpers, row_to_case=row_to_case)
 if HOSTED:

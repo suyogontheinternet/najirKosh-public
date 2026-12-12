@@ -303,9 +303,15 @@ def article_lines(art):
 # Only used to recognise the party line: the label and name are still shown exactly as the page writes them.
 PETITIONER_VARIANTS = (r"पुनरावलोकन\s*निवेदनकर्ता|निवेदनकर्ता|[बव]िन्त[िी]?(?:\s*पत्र)?(?:\s*प्रस्तुत)?\s*(?:वाला|कर्ता)|[बव]िन्त[िी]?\s*पत्र|"
                        r"रिट\s*निवेद[िी]का|निवेद[िी]का|निबेदिका|निवदेक|निवदक|निबेदेक|निवेदनक|निवेदन(?=\s*[:ः])|"
-                       r"पुनरावेद[िी]का|पुनरवेदिका|पुरावेदक|पुनरावेक|पुनावेदक|पनरावेदक|पुनराबेदक|पुनरावेदेक|पुनरावेद(?=\s*/)|अपिलबाट|अपलाट")
-RESPONDENT_VARIANTS = r"पंत्यर्थी|प्रत्यथी|प्रत्यार्थी"
-NEUTRAL_VARIANTS = r"प्रतीवादी|प्रतिबादी|बादी|बादि|वादि|लिखित\s*जवाफ\s*कर्ता|रिपोर्टवाला|पक्ष(?![ऀ-ॿ])|रिट(?=\s*[,/])"
+                       r"पुनरावेद[िी]का|पुनरवेदिका|पुरावेदक|पुनरावेक|पुनावेदक|पनरावेदक|पुनराबेदक|पुनरावेदेक|पुनरावेद(?=\s*/)|अपिलबाट|अपलाट|"
+                       # 2026-12-09: contempt reporter (4605, 8076), "वेदकः" (8203, page typo of निवेदक), "रिट :" (6639)
+                       r"प्रतिवेदक|^वेदक(?=\s*[:ः])|रिट(?=\s*[:ः])")
+RESPONDENT_VARIANTS = (r"पंत्यर्थी|प्रत्यथी|प्रत्यार्थी|"
+                       # 2026-12-09: spellings found on pages with no respondent shown (4508, 7571, 1692, 6345, 6349, 1405,
+                       # 1412, 6039, 6122, 6776, 855, 110, 333, 4656); "प्रतिरक्षी" is the old writ word for respondent
+                       r"प्रत्येर्थी|प्रत्यर्र्थी|प्रत्यर्थि|प्रतिरक्षी|प्रत्यक्र्षी|प्रत्यक्षी|विपक्षि|विपक्षीत|विपक्षीको|"
+                       r"पिपक्षी|विपाक्षी|विघपक्षी|बिपक्ष(?![क-ॿ])|विपक्ष(?![क-ॿ])|प्र\.\s*विपक्षी")
+NEUTRAL_VARIANTS = r"प्रतीवादी|प्रतिबादी|बादी|बादि|वादि|लिखित\s*जवाफ\s*(?:प्रस्तुत\s*)?कर्ता|उजुरकर्ता|रिपोर्टवाला|पक्ष(?![क-ॿ])|रिट(?=\s*[,/])|झगडि[याी]+"
 OLD_PETITIONER = PETITIONER_VARIANTS + r"|अपीलाट|अपिलाट|अपीलबाट|उजुरवाला|निबेदक|पुनरावेदिका|पुनरावेदन(?=\s*/)"   # 2015-2041 issues
 OLD_RESPONDENT = r"रेस्पो[ण्नडेन्टट]+|विपक्ष(?=\s*,)|" + RESPONDENT_VARIANTS
 ROLE_WORDS = (r"(?:पुनरावेदक|प्रत्यर्थी|निवेदक|विपक्षी|बिपक्षी|वादी|प्रतिवादी|पुनरावलोकनकर्ता|उजुरीकर्ता|"
@@ -357,13 +363,14 @@ def split_party(l):
     if not m or not m.group(2).strip() or re.search(r"तर्\S*फ", m.group(1)):
         return None  # counsel lines ("वादी तर्फबाटः") and empty labels are not parties
     return m.group(1).strip(), m.group(2).strip()
-AGAINST_RX = re.compile(r"^([बव]िर[ुू](?:द्ध|ध्द|द्घ))\s*$")
+AGAINST_WORD = r"[बव]िर[ुू](?:द्ध|ध्द|द्घ|द्व|द्द|[4४](?![\d०-९]))"   # "बिरुद्व" / "विरुद्द" / "विरु4" (7233, 6256, 6261): page typos
+AGAINST_RX = re.compile(r"^(" + AGAINST_WORD + r")\s*$")
 # Old pages put more on the party's own line: "निवेदक : X, विरुद्ध" and "विपक्षी : Y, मुद्दा : हद फुकाई पाउँ"
 # (नि.नं. 24) or "…, विषय : उत्प्रेषण…". Neither the "विरुद्ध" nor the मुद्दा/विषय line is part of the party.
-SUBJECT_HEAD = r"(?:मुद्दा|विषय|बिषय)\s*[:ःः\-–—]"
+SUBJECT_HEAD = r"(?:मुद्दा|मुद्धा|विषय|बिषय)\s*[:ःः\-–—]"
 SUBJECT_LINE_RX = re.compile(r"^" + SUBJECT_HEAD)
 INLINE_SUBJECT_RX = re.compile(r"(?:\s*[,।]\s*|\s+)" + SUBJECT_HEAD + r".*$")
-INLINE_AGAINST_RX = re.compile(r"(?:^|[\s,]+)[बव]िर[ुू](?:द्ध|ध्द|द्घ)\s*[।.]?\s*$")
+INLINE_AGAINST_RX = re.compile(r"(?:^|[\s,]+)" + AGAINST_WORD + r"\s*[।.]?\s*$")
 
 
 def party_tail(l):

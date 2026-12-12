@@ -4463,7 +4463,7 @@
         let e = byId.get(id);
         if (!e) byId.set(id, (e = { ...p, tags: [], names: [], details: [] }));
         const tag = ([p.appeal, p.orig].filter(Boolean).join(" · ") || p.role) + (p.side !== e.side ? ` (${p.side} side)` : "");
-        if (!e.tags.includes(tag)) e.tags.push(tag);
+        if (tag && !e.tags.includes(tag)) e.tags.push(tag);   // a line with no role label on the page has no tag
         // nothing the judgement wrote is dropped by listing the party once: every wording is kept and shown
         if (!e.names.includes(p.name)) e.names.push(p.name);
         const d = p.detail || (p.name !== e.names[0] ? p.name : "");
@@ -4471,14 +4471,16 @@
         e.inst = e.inst || p.inst;
       }
       const list = [...byId.values()].filter((x) => x.side === side);
-      if (!list.length) return `<div class="pcol ${side}"></div>`;
       const heading = side === "petitioner" ? (writ ? "Petitioner side · निवेदक" : "Appellant / petitioner side") : (writ ? "Respondent side · विपक्षी" : "Respondent side");
+      // a side the page never names (some pages repeat the petitioner's line after "विरुद्ध", or stop after one side)
+      if (!list.length) return `<div class="pcol ${side}"><div class="plabel">${heading}</div><div class="aswritten unc">not named on the nkp.gov.np page: check the full text below</div></div>`;
       const one = (p) => `<div class="party">
           ${p.inst ? `<span class="instmark" title="Institution"></span><span class="pname clickable" data-ent="inst" data-v="${esc(p.inst)}">${esc(p.name)}</span>`
                    : `<span class="pname">${esc(p.name)}</span>`}
           <div class="ptags">${p.tags.map((t) => `<span class="ptag" title="appeal-stage role · role in the original case">${esc(t)}</span>`).join("")}</div>
           ${p.unverified ? unmatchedNote : ""}
           ${p.uncertain ? `<div class="aswritten unc" title="${esc(p.uncertain)}">uncertain: the party's name couldn't be picked out of this description with confidence, so it is shown as written</div>` : ""}
+          ${p.placed ? `<div class="aswritten unc" title="The page's role label is missing, misspelt or the same on both sides, so the side comes from where the party is listed: before विरुद्ध is the petitioner side, after it the respondent side">uncertain: side read from its place before/after विरुद्ध</div>` : ""}
           ${p.maybe ? `<div class="pmaybe" title="The names or addresses differ enough that they are kept apart">uncertain: may be the same party as ${esc(p.maybe)}</div>` : ""}
           ${p.names.length > 1 ? `<div class="pdetail">also written: ${p.names.slice(1).map(esc).join(" · ")}</div>` : ""}
           ${p.details.map((d) => `<div class="pdetail">${esc(d)}</div>`).join("")}</div>`;

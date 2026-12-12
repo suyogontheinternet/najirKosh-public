@@ -286,6 +286,30 @@ def ensure(helpers, full=False):
     return _state
 
 
+_busy = {"n": 0, "last": 0.0}
+
+
+def search_started():
+    _busy["n"] += 1
+
+
+def search_done():
+    import time
+    _busy["n"] = max(0, _busy["n"] - 1)
+    _busy["last"] = time.time()
+
+
+def _idle(quiet=2.0, most=60.0):
+    """Wait (at most `most` s) until no search is running and none ran in the last `quiet` s: the start-up builds
+    that searches don't need give way to a visitor's first searches instead of slowing them down (2026-12-12:
+    the first search after a start took ~33 s while they ran alongside it)."""
+    import time
+    end = time.time() + most
+    while time.time() < end and (_busy["n"] > 0 or time.time() - _busy["last"] < quiet):
+        time.sleep(0.1)
+
+
+
 def finish_in_background(helpers):
     """Build the ratio analysis and the complete index, then write them to the disk cache."""
     def work():
@@ -299,12 +323,16 @@ def finish_in_background(helpers):
         if st["full"]:
             # what the first search needs comes first (it used to wait ~40 s behind the ratio cache)
             searchindex.build()         # ~1 s from its disk cache (a full rebuild only after the database changed)
+            searchindex.pub_order(db.connect())   # ranking order: from disk (else one slow read of the whole table)
             roman.build_index(_state.get("key"), cases_list(helpers))
             party_index(helpers)        # ~5 s; otherwise the first keystroke would wait for it
             searchindex.build_blobs()   # compact search texts for ranking (~1 min, once per database version)
             searchindex.build_pairs()   # word-number pairs ("दफा 10"): ~1 s from disk, ~40 s once per database version
+            _idle()                     # what searches don't need waits while someone is searching
             people.build(helpers)       # people named in the texts (from disk; ~1.5 min once per database version)
-            _soundalike()               # words by sound, for searches that found nothing (~a few s)
+            _idle()
+            _soundalike()               # words by sound, for searches that found nothing (from disk; ~15 s to build)
+            _idle()
             ratio.all_ratios()          # warm (loads from its own disk cache when present)
             _state["warm"] = True       # everything searches use is built: /api/warm (the deploy's speed check waits)
             return
@@ -322,6 +350,7 @@ def finish_in_background(helpers):
         _save("cases.json.gz", key, gz)
         _save("boot.json", key, boot)
         searchindex.build()
+        searchindex.pub_order(db.connect())
         roman.build_index(key, cases)
         party_index(helpers)
         searchindex.build_blobs()

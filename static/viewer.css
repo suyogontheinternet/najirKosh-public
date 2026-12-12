@@ -1,7 +1,7 @@
 /* NajirKosh: the judgement viewer and browse pages (nkp/pages.py). Built on home.css's header, footer and tones. */
-:root, [data-theme="paper"] { --act: #6F6B2C; --sec: #A8322D; --gold: #A67410; --nn-bg: #F2D477; --nn-ink: #1C1B19;
+:root, [data-theme="paper"] { --act: #6F6B2C; --issue: #2F6690; --sec: #A8322D; --gold: #A67410; --nn-bg: #F2D477; --nn-ink: #1C1B19;
   --hl-act: rgba(142, 138, 63, .22); --hl-sec: rgba(168, 50, 45, .12); }
-[data-theme="ink"] { --act: #BDB86E; --sec: #D8716B; --gold: #f2b84b; --nn-bg: #6A5214; --nn-ink: #FFF1C9;
+[data-theme="ink"] { --act: #BDB86E; --issue: #7FB2DB; --sec: #D8716B; --gold: #f2b84b; --nn-bg: #6A5214; --nn-ink: #FFF1C9;
   --hl-act: rgba(185, 180, 106, .2); --hl-sec: rgba(216, 113, 107, .18); }
 
 html[lang="ne"] .site-nav [lang="en"], html[lang="ne"] .site-foot [lang="en"] { display: none; }
@@ -188,3 +188,156 @@ a.ft-cite:hover { text-decoration-color: var(--ink); }
 .vw-actions .btn.on { border-color: var(--ink); }
 .vw-savenote { flex-basis: 100%; font-family: var(--grotesk); font-size: 13px; color: var(--ink-2); }
 .vw-savenote:empty { display: none; }
+
+/* ---- reading progress (viewer.js): the strip above the text, the outline, the phone sheet. Never printed. */
+.vw-progress { position: sticky; top: 0; z-index: 6; flex-basis: 100%; background: var(--paper); border-bottom: 1px solid var(--rule);
+  font-family: var(--grotesk); font-size: 13px; color: var(--ink-2); margin: 2px 0 0; }
+.vp-row { display: flex; align-items: center; gap: 4px 12px; padding: 7px 0 6px; min-height: 22px; }
+.vp-sec { flex: 1; min-width: 0; color: var(--ink); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vp-sec [lang="en"], .vp-sec .en { color: var(--ink-3); }
+.vp-pct { font-family: var(--mono); font-size: 12px; color: var(--ink); }
+.vp-left { color: var(--ink-3); white-space: nowrap; }
+.vp-toc { display: none; background: none; border: 1px solid var(--rule-strong); color: var(--ink); font: 500 13px var(--grotesk); padding: 3px 10px; cursor: pointer; }
+.vp-bar { height: 3px; background: var(--rule); margin-bottom: -1px; }
+.vp-bar i { display: block; height: 100%; width: 0; background: var(--ink); transition: width .12s linear; }
+.vp-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px; margin: 0 0 8px; background: var(--surface);
+  border: 1px solid var(--rule-strong); border-left: 3px solid var(--gold); color: var(--ink); }
+.vp-offer[hidden] { display: none; }
+.vp-offer span { flex: 1 1 220px; }
+.ft-sec { scroll-margin-top: 64px; }
+.ft-head { font-weight: 700; }
+.ann-box:not(:checked) ~ .fulltext .ft-head { font-weight: inherit; }
+
+.vw-toc { margin-bottom: 28px; }
+.vw-toc h2 { font-size: 16px; }
+.vw-toc ol { list-style: none; margin: 0; padding: 0; counter-reset: none; }
+.vw-toc li { position: relative; border-left: 2px solid var(--rule); padding: 0 0 0 14px; }
+.vw-toc li a { display: block; padding: 5px 0; font-size: 14px; line-height: 1.45; color: var(--ink-2); text-decoration: none; }
+.vw-toc li a:hover { color: var(--ink); text-decoration: underline; }
+.vw-toc li .own { font-family: var(--serif); color: var(--ink); }
+.vw-toc li.k-opinion, .vw-toc li.k-sub, .vw-toc li.k-reason { padding-left: 26px; }
+.vw-toc li::before { content: ""; position: absolute; left: -6px; top: 12px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--rule-strong); background: var(--paper); }
+.vw-toc li.read { border-left-color: var(--ink-2); }
+.vw-toc li.read::before { background: var(--ink-2); border-color: var(--ink-2); }
+.vw-toc li.cur::before { background: var(--gold); border-color: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 25%, transparent); }
+.vw-toc li.cur a { color: var(--ink); font-weight: 600; }
+.vw-tocnote { margin: 8px 0 0; line-height: 1.5; }
+
+@media (max-width: 900px) {
+  .vp-toc { display: inline-block; }
+  .vp-sheet { position: fixed; z-index: 75; left: 0; right: 0; bottom: 0; max-height: 80vh; overflow-y: auto; background: var(--paper);
+    border-top: 1px solid var(--ink); box-shadow: 0 -8px 28px rgba(0, 0, 0, .18); padding: 0 18px 24px; }
+  .vp-sheethead { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; background: var(--paper);
+    padding: 12px 0 8px; font-family: var(--grotesk); border-bottom: 1px solid var(--rule); margin-bottom: 12px; }
+  .vp-sheethead button { background: none; border: 0; font-size: 24px; line-height: 1; color: var(--ink-2); cursor: pointer; }
+  .vp-sheet .vw-side { position: static; max-height: none; overflow: visible; }
+  .vp-sheet .vw-toc li.read a { color: var(--ink-2); }
+}
+@media (max-width: 640px) {
+  .vp-row { gap: 4px 8px; }
+  .vp-left { display: none; }
+  .vw-progress.offering .vp-row { display: none; }
+}
+@media print {
+  .vw-progress, .vw-toc, .vp-sheet { display: none !important; }
+  .ft-head { font-weight: inherit; }
+}
+
+/* phones: the text starts sooner. No court line above the title, smaller buttons, the facts after the first four behind
+   "More details" (viewer.js adds the button; without it every fact shows) */
+@media (max-width: 640px) {
+  .vw-head .eyebrow { display: none; }
+  .vw-head h1 { font-size: 24px; margin-bottom: 6px; }
+  .vw-parties { font-size: 18px; margin-bottom: 10px; }
+  .vw-actions { gap: 6px; margin: 10px 0 4px; }
+  .vw .vw-actions .btn { padding: 6px 10px; font-size: 13px; }
+  .vw-actions .btn .en { display: none; }
+  .vw-actions .btn.primary .en, .vw-actions #copycite .en { display: inline; }
+  .vw-facts { margin: 12px 0 18px; padding: 12px 0; }
+  .vw-facts.folded > div:nth-child(n+5) { display: none; }
+  .vw-more { grid-column: 1 / -1; justify-self: start; background: none; border: 0; padding: 0; font: 500 13px var(--grotesk); color: var(--ink-2);
+    text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+}
+.vw-more { display: none; }
+@media (max-width: 640px) { .vw-more { display: inline; } }
+@media print { .vw-more { display: none !important; } .vw-facts.folded > div { display: block !important; } }
+/* a plan without the progress strip and outline (hosted/tiers.py reading_progress): only the resume offer, and on
+   phones the Contents button (the citing cases) */
+.vw-toc[hidden] { display: none; }
+.vw-progress.noprog :is(.vp-sec, .vp-pct, .vp-left, .vp-bar) { display: none; }
+.vw-progress.noprog { border-bottom: 0; }
+.vw-progress.noprog .vp-toc { margin-left: auto; }
+@media (min-width: 901px) { .vw-progress.noprog .vp-row { display: none; } }
+@media (max-width: 640px) { .vw-progress.noprog.offering .vp-row { display: none; } }
+
+/* text size and paper/ink while reading (viewer.js): a quiet group at the lower left, clear of the text column's
+   reading line, the Donate button and the back-to-top button; fuller on hover or focus */
+.vw-dock { position: fixed; left: 16px; bottom: 18px; z-index: 40; display: flex; flex-direction: column; border: 1px solid var(--rule-strong);
+  background: color-mix(in srgb, var(--paper) 88%, transparent); opacity: 0; visibility: hidden; transform: translateY(6px);
+  transition: opacity .2s, transform .2s, visibility 0s .2s; }
+.vw-dock.on { opacity: .62; visibility: visible; transform: none; transition: opacity .2s, transform .2s; }
+.vw-dock.on:hover, .vw-dock.on:focus-within { opacity: 1; }
+.vw-dock button { width: 36px; height: 32px; background: none; border: 0; color: var(--ink-2); font: 500 13px var(--grotesk); cursor: pointer; }
+.vw-dock button + button { border-top: 1px solid var(--rule); }
+.vw-dock button:hover { color: var(--ink); background: var(--surface); }
+.vw-dock .dk-theme { font-size: 15px; }
+@media (max-width: 760px) { .vw-dock { left: 10px; bottom: 14px; } .vw-dock button { width: 38px; height: 36px; } }
+@media (prefers-reduced-motion: reduce) { .vw-dock, .vw-dock.on { transition: none; transform: none; } }
+body.vp-sheet-open .vw-dock, body.sheet-open .vw-dock { display: none; }
+@media print { .vw-dock { display: none !important; } }
+/* narrower screens: the same buttons at the end of the reading strip */
+.vw-dock.inline { position: static; flex-direction: row; opacity: 1; visibility: visible; transform: none; transition: none; background: none;
+  border: 1px solid var(--rule-strong); margin-left: auto; }
+.vw-dock.inline button { width: 32px; height: 26px; }
+.vw-dock.inline button + button { border-top: 0; border-left: 1px solid var(--rule); }
+.vw-dock.inline + .vp-toc { margin-left: 0; }
+@media (max-width: 1100px) { .vw-progress.noprog.hasdock .vp-row { display: flex; } .vw-progress.noprog.hasdock { border-bottom: 1px solid var(--rule); } }
+@media (max-width: 640px) { .vw-progress.noprog.hasdock.offering .vp-row { display: none; } }
+body.vp-sheet-open .vw-dock.inline, body.sheet-open .vw-dock.inline { display: flex; }
+
+/* the questions the bench set itself to decide (nkp/pages.py issues()): a highlighter stroke, with a small tag at the
+   first one; an annotation like the others (off with the switch, not printed) */
+mark.ft-issue { color: inherit; padding: 0 1px; background: linear-gradient(to bottom, transparent 82%, color-mix(in srgb, var(--issue) 30%, transparent) 82%);
+  box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ft-itag { display: inline-block; font-family: var(--grotesk); font-size: 10.5px; line-height: 1.4; color: var(--ink-3, var(--ink-2)); background: none;
+  border: 1px solid color-mix(in srgb, var(--issue) 55%, transparent); color: var(--issue); padding: 0 5px; margin-right: 6px; vertical-align: 2px; border-radius: 8px; }
+.vw-jumps .j-issue { font-weight: 600; }
+.vw-toc li.k-issue { padding-left: 26px; font-size: 13px; }
+.vw-toc li.k-issue a { color: var(--issue); }
+.vw-toc li.k-issue::before, .vw-toc li.k-issue::after { display: none !important; }   /* a bookmark, no read/current dot */
+#q-issue { scroll-margin-top: 90px; }
+.ann-box:not(:checked) ~ .fulltext mark.ft-issue { background: none; }
+.ann-box:not(:checked) ~ .fulltext .ft-itag { display: none; }
+@media print { mark.ft-issue { background: none !important; } .ft-itag { display: none !important; } }
+/* cited judgements: a light gold wash as well as the underline, so they stand out while reading; those not in NajirKosh
+   (and Patrika references with no नि.नं.) keep the dotted underline only */
+a.ft-cite { background: color-mix(in srgb, var(--nn-bg) 50%, transparent); padding: 0 2px; border-radius: 2px; }
+a.ft-cite:hover { background: color-mix(in srgb, var(--nn-bg) 85%, transparent); }
+.ft-cite.nonum { font-weight: 400; text-decoration-color: var(--rule-strong); }
+
+/* case card on hover in the side lists (viewer.js): the same look as a card in the search page's list (style.css #keylist) */
+:root, [data-theme="paper"] { --fam-pub: #2B5C9E; --fam-land: #1F7A66; --fam-fam: #3A86B8; --fam-com: #A8528F; --fam-vio: #9E3A1A; --fam-fin: #B07F12; --fam-none: #8A8378; }
+[data-theme="ink"] { --fam-pub: #7FA8E0; --fam-land: #5CC0A6; --fam-fam: #9AD2F2; --fam-com: #D493C4; --fam-vio: #F08A62; --fam-fin: #E6BE55; --fam-none: #7D776E; }
+.vw-card { position: fixed; z-index: 60; width: 340px; max-width: calc(100vw - 16px); background: var(--surface, var(--paper)); color: var(--ink);
+  border: 1px solid var(--rule-strong); box-shadow: 0 10px 28px rgba(0,0,0,.14); padding: 11px 13px 12px; line-height: 1.4;
+  opacity: 0; transform: translateY(3px); transition: opacity .12s, transform .12s; }
+.vw-card.on { opacity: 1; transform: none; }
+.vw-card .kt { font-family: var(--display, var(--serif)); font-weight: 700; font-size: 15.5px; line-height: 1.25; }
+.vw-card .kt .nn { font-size: 11px; vertical-align: 1px; }
+.vw-card .rtags { display: flex; flex-wrap: wrap; gap: 3px; margin: 5px 0 2px; }
+.vw-card .atag { display: inline-block; font-family: var(--sans); font-size: 10px; line-height: 1.5; padding: 0 5px; border: 1px solid var(--rule-strong);
+  color: var(--ink); background: var(--surface, var(--paper)); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.vw-card .atag.col { border-color: color-mix(in srgb, var(--tc) 70%, transparent); background: color-mix(in srgb, var(--tc) 13%, var(--paper));
+  box-shadow: inset 2px 0 0 var(--tc); padding-left: 7px; }
+.vw-card .atag.area { font-weight: 600; }
+.vw-card .atag.phrase { border-style: dashed; color: var(--ink-2); }
+.vw-card .atag.signal { border-color: var(--gold); color: var(--gold); font-weight: 600; }
+.vw-card .kr { font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); margin-top: 3px; letter-spacing: .01em; }
+.vw-card .kc { display: flex; align-items: baseline; gap: 4px; font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); margin-top: 3px; }
+.vw-card .kc .fam { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; transform: translateY(-1px); }
+.vw-card .kc .dots { flex: 1; border-bottom: 1px dotted var(--ink-3); transform: translateY(-3px); }
+.vw-card .kc b { color: var(--sec); font-weight: 500; }
+.vw-card .kparty { font-size: 12px; margin-top: 4px; }
+.vw-card .kp { font-family: var(--serif); color: var(--ink-2); font-size: 12.5px; line-height: 1.5; margin-top: 4px; display: -webkit-box;
+  -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+@media print { .vw-card { display: none !important; } }

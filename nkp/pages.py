@@ -134,6 +134,37 @@ def subjects(ids):
     return out
 
 
+# case families, as the map colours them (static/app.js CAT_FAMILY)
+_FAMILY = {"land": ["Land & property"], "fam": ["Partition", "Inheritance", "Divorce"],
+           "com": ["Lending & debt", "Contract", "Company & commercial"],
+           "vio": ["Murder", "Attempted murder", "Rape", "Robbery", "Assault", "Looting (lutpit)", "Kidnapping", "Human trafficking",
+                   "Vehicle accident", "Arms & explosives", "Coercion (karkap)", "Marriage offences", "Domestic violence"],
+           "fin": ["Forgery", "Corruption", "Narcotics", "Theft", "Fraud", "Banking offence", "Money laundering", "Forest & wildlife",
+                   "Defamation", "Religious defilement", "Public offence", "Cyber crime"]}
+_FAM_OF = {c: f for f, cs in _FAMILY.items() for c in cs}
+
+
+def _family_of(cat):
+    if not cat:
+        return "none"
+    return _FAM_OF.get(" / ".join(cat.split(" / ")[1:]), "pub")
+
+
+def describe_cases(ids, brief=False):
+    """{id: {title, ref, path}} for the "Continue reading" lists (nkp/reading.py); brief: only whether each exists."""
+    by_id = index()["by_id"]
+    ids = [i for i in ids if i in by_id]
+    if brief:
+        return {i: {} for i in ids}
+    names = subjects(ids)
+    out = {}
+    for i in ids:
+        r = by_id[i]
+        ref = nkp_ref({"nkp_year": r["year"], "nkp_issue": r["issue"], "decision_no": r["dn"]})
+        out[i] = {"title": names.get(i) or "", "ref": ref, "path": case_path(i)}
+    return out
+
+
 # ---------------------------------------------------------------- the disk cache
 def _asset_v(name):
     try:
@@ -168,7 +199,7 @@ def _cache_key():
     root = os.path.dirname(HERE)
     parts = [VERSION, str(_db_mtime()), _content(__file__), _content(os.path.join(root, "app.py"))]
     parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "home.css", "donate.css")]
-    parts += [_content(os.path.join(HERE, n)) for n in ("textmarks.py", "seclink.py", "partycheck.py")]   # how sections and parties are read
+    parts += [_content(os.path.join(HERE, n)) for n in ("textmarks.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "citecontext.py")]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(site_url())
@@ -325,6 +356,157 @@ def nkp_ref(c):
     return "ने.का.प. %s, अङ्क %s, नि.नं. %s" % (ne(c["nkp_year"]), ne(c.get("nkp_issue") or ""), ne(c.get("decision_no") or ""))
 
 
+# ---------------------------------------------------------------- parts of a judgement, for the reading outline
+# Only places the judgement marks itself: its own heading lines (आदेश, फैसला, तथ्य खण्ड, ठहर खण्ड …), a justice's
+# opinion opening "न्या.<name>:", the headnote paragraphs, the counsel lines, the signatures. A part the text gives no
+# heading of its own gets NajirKosh's plain label (own=False), shown as such; the court's own words keep own=True.
+_SEC_MAIN = re.compile(r"^(आदेश|फैसला|फैसलाः|फैसला\s*:|आदेशः|आदेश\s*:)$")
+_SEC_SUB = re.compile(r"^(तथ्य\s*खण्ड|ठहर\s*खण्ड)\s*[:ः।]?$")
+_SEC_REFS = re.compile(r"^((निवेदक|पुनरावेदक|वादी|प्रतिवादी|विपक्षी|प्रत्यर्थी|प्रत्यथी|अपिलार्थी|प्रत्यर्थी)\S*\s*(का\s*)?तर्फबाट|अवलम्बित\s*नजि|सम्बद्ध\s*कानून|उल्लिखित\s*मुद्दा)")
+_SEC_HN = re.compile(r"^\(\s*(प्रकरण\s*नं|प्र\.\s*नं)")
+_SEC_OPIN = re.compile(r"^(न्या\.\s?[^\s:ः][^:ः]{1,38})\s*[:ःM]\s*\S")
+_SEC_NAME = re.compile(r"^न्या\.\s?\S[^:ः]{1,38}$")
+_SEC_CLOSE = re.compile(r"^((उक्त|उपरोक्त|उपर्युक्त|माथिको)\s*रायमा.{0,20}सहमत|इति\s*सम्?व?त्?|इतिसम्वत्|इतिसंवत्)")
+# where the bench starts weighing the case: "… बहस सुनी / मिसिल अध्ययन गरी हेर्दा", "निर्णयतर्फ विचार गर्दा" …
+_SEC_REASON = re.compile(r"(बहस.{0,60}सुनी|मिसिल.{0,60}अध्ययन|निर्णयतर्फ\s*विचार)")
+_SEC_REASON2 = re.compile(r"(निर्णय\s*दिनुपर्ने|निर्णय\s*गर्नुपर्ने|हेर्नुपर्ने\s*देखिन)")
+SEC_LABELS = {"open": ("प्रारम्भ", "Opening"), "heads": ("प्रकरण", "Headnotes"), "refs": ("बहस र सन्दर्भ", "Counsel & references"),
+              "reason": ("विवेचना", "Court's reasoning"), "close": ("अन्त्य", "Signatures"),
+              "issue": ("निर्णयका प्रश्न", "Questions for decision")}
+
+
+def sections(lines, ratio_lines=(), party_lines=()):
+    """[(line, kind, label, own)] in order. kind: open, heads, refs, main, sub, opinion, reason, close."""
+    st = [l.strip() for l in lines]
+    n = len(st)
+    out = [(0, "open", None, False)]
+    main = next((i for i in range(2, n) if _SEC_MAIN.match(st[i])), None)
+    end_front = main if main is not None else n
+    # headnotes: the paragraphs before the first "(प्रकरण नं. …)", after the parties
+    hn_mark = next((i for i in range(end_front) if _SEC_HN.match(st[i])), None)
+    hn = None
+    if ratio_lines:
+        r0 = min(ratio_lines)
+        if r0 < end_front:
+            hn = r0
+    if hn is None and hn_mark is not None:
+        before = [i for i in party_lines if i < hn_mark]
+        hn = (max(before) + 1) if before else hn_mark - 1
+        while hn < hn_mark and not st[hn]:
+            hn += 1
+    if hn is not None and 0 < hn < end_front:
+        out.append((hn, "heads", None, False))
+    refs = next((i for i in range((hn or 1), end_front) if _SEC_REFS.match(st[i])), None)
+    if refs is not None and refs > (hn or 0):
+        out.append((refs, "refs", None, False))
+    if main is None:
+        return out
+    out.append((main, "main", st[main], True))
+    # opinions: "न्या.<name>: …" (or the name alone on the line right after the heading)
+    ops = []
+    for i in range(main + 1, n):
+        m = _SEC_OPIN.match(st[i])
+        if m and len(st[i]) > 60:
+            ops.append((i, m.group(1).strip()))
+        elif i <= main + 2 and _SEC_NAME.match(st[i]):
+            ops.append((i, st[i]))
+    for k, (i, name) in enumerate(ops):
+        if k == 0 and i <= main + 2:
+            out[-1] = (main, "main", "%s · %s" % (st[main], name), True)
+        else:
+            out.append((i, "opinion", name, True))
+    last_op = ops[-1][0] if ops else main
+    for i in range(main + 1, n):
+        if _SEC_SUB.match(st[i]):
+            out.append((i, "sub", st[i].rstrip(":ः। "), True))
+    # the signatures: "उक्त रायमा सहमत छु", a justice's name alone, or "इति संवत् …" after the last opinion's text
+    close = None
+    for i in range(last_op + 1, n):
+        if st[i] and (_SEC_CLOSE.match(st[i]) or (_SEC_NAME.match(st[i]) and i > last_op + 2)):
+            close = i
+            break
+    # the court's reasoning: the first long paragraph after the heading that starts weighing the case
+    stop = close if close is not None else n
+    has_sub = any(x[1] == "sub" for x in out)
+    rsn = None
+    if not has_sub:
+        for rx in (_SEC_REASON, _SEC_REASON2):
+            rsn = next((i for i in range(main + 1, stop) if len(st[i]) > 60 and rx.search(st[i][:300])), None)
+            if rsn is not None:
+                break
+    if rsn is not None and not any(x[0] == rsn for x in out):
+        out.append((rsn, "reason", None, False))
+    if close is not None and close > max(x[0] for x in out):
+        out.append((close, "close", None, False))
+    out.sort(key=lambda x: x[0])
+    # one part per line, nothing empty
+    clean = []
+    for x in out:
+        if clean and clean[-1][0] == x[0]:
+            continue
+        clean.append(x)
+    return clean
+
+
+# the bench's own statement of what it must decide: "… हो वा होइन भन्ने सम्बन्धमा निर्णय दिनुपर्ने देखियो ।",
+# "देहायका प्रश्नहरूमा निर्णय दिनुपर्ने देखियो: (1) … (2) …", "निरूपण गर्नुपर्ने प्रश्न …"
+_ISSUE = re.compile(r"(निर्णय|निरूपण|निरुपण|निरोपण)\s*(दिनु|गर्नु|हुनु|गरिनु)\s*पर्ने\s*(मुख्य\s*)?"
+                    r"(देखि|हुन\s*आ|भएको|प्रश्न|विषय|कुरा)")
+_ISSUE_ITEM = re.compile(r"^\(?\s*([0-9०-९]{1,2}|[कखगघङचछजझ])\s*[\).।:]\s*\S")   # (1) 1. 1) "1 ।" (क)
+_SENT_END = re.compile(r"।(?![0-9०-९])")   # not "?" ("… हो होइन ? भन्ने सम्बन्धमा …" runs on), not a date's 2039।3।7
+_ISSUE_LEAD = re.compile(r"(हेर्दा|गर्दा|देख्दा|सुनी)\s*,?\s+")      # "… बहस सुनी मिसिल अध्ययन गरी हेर्दा | <the question>"
+_ISSUE_BACK = re.compile(r"^\s*(सोही|सो|यसै|त्यसै|त्यस|उक्त|यसमा\s+सोही)\s")
+
+
+def issues(lines, secs):
+    """[(line, start, end)]: the sentence where the bench states the question(s) it will decide, and the numbered
+    questions that follow it, if any. Only after the judgement's आदेश/फैसला heading and before the signatures; never
+    a party's argument ("… भनी बहस …"). The first statement only (later ones restate it)."""
+    main = next((x[0] for x in secs if x[1] == "main"), None)
+    if main is None:
+        return []
+    stop = next((x[0] for x in secs if x[1] == "close"), len(lines))
+    for i in range(main + 1, stop):
+        line = lines[i]
+        for m in _ISSUE.finditer(line):
+            a = 0
+            for e in _SENT_END.finditer(line, 0, m.start()):
+                a = e.end()
+            nxt = _SENT_END.search(line, m.end())
+            b = nxt.end() if nxt else len(line)
+            colon = min([x for x in (line.find(c, m.end()) for c in (":", "ः", "–", " -", "यो-", "छ-")) if x != -1] or [-1])
+            if colon != -1 and (not nxt or colon < nxt.start()):
+                b = colon + 1
+            if _ISSUE_BACK.match(line[a:]) and a > 0:      # "सोही विषयमा निर्णय …": the question is the sentence before
+                prev = [e.end() for e in _SENT_END.finditer(line, 0, max(0, a - 2))]
+                a = prev[-1] if prev else 0
+            leads = [x.end() for x in _ISSUE_LEAD.finditer(line, a, m.start())]
+            if leads and m.start() - leads[-1] >= 25:   # start at the question itself, after "… अध्ययन गरी हेर्दा"
+                a = leads[-1]
+            sent = line[a:b]
+            if "भनी" in line[m.end():b] or "भन्ने जिकिर" in sent or "बहस" in line[m.end():b]:
+                continue                              # someone's argument, not the bench's own question
+            if len(sent.strip()) < 25:
+                continue
+            while a < b and line[a] == " ":
+                a += 1
+            out = [(i, a, b)]
+            # numbered questions after "देहायका / निम्न … :" (on the lines below, or on the rest of this line)
+            if sent.rstrip().endswith((":", "ः", "–", "-")) or re.search(r"(देहाय|निम्न|निम्नानुसार|तपसिल)", sent):
+                rest = line[b:].strip()
+                if rest:
+                    out.append((i, b, len(line)))
+                    out[0] = (i, a, len(line))
+                    out = out[:1]
+                j = i + 1
+                while j < stop and len(out) < 9 and _ISSUE_ITEM.match(lines[j].strip()) and len(lines[j]) < 900:
+                    k = len(lines[j]) - len(lines[j].lstrip())
+                    out.append((j, k, len(lines[j].rstrip())))
+                    j += 1
+            return out
+    return []
+
+
 # ---------------------------------------------------------------- the judgement viewer
 def _annotated(c):
     """The judgement's text, line by line, with the same marks as the map's reading panel (static/app.js fullTextBlock)."""
@@ -337,18 +519,26 @@ def _annotated(c):
         by_line.setdefault(x["line"], []).append(dict(x, type="cite", k=k))
     for k, x in enumerate(mk.get("laws") or []):
         by_line.setdefault(x["line"], []).append(dict(x, type="law", k=k))
+    for x in mk.get("unnumbered") or []:
+        by_line.setdefault(x["line"], []).append(dict(x, type="ref"))
     quoted = {q["line"]: q["n"] for q in mk.get("quoted") or []}
     first_cite, first_law = {}, {}
 
-    def mark(line, i):
-        spans = sorted(by_line.get(i, []), key=lambda s: (s["start"], 0 if s["type"] == "cite" else 1))
-        out, pos = [], 0
+    def mark(line, i, lo=0, hi=None):
+        """The line's text from lo to hi with its marks (only marks wholly inside; issue_range() keeps cuts outside marks)."""
+        hi = len(line) if hi is None else hi
+        spans = sorted((x for x in by_line.get(i, []) if x["start"] >= lo and x["end"] <= hi),
+                       key=lambda s: (s["start"], 0 if s["type"] == "cite" else 1))
+        out, pos = [], lo
         for sp in spans:
             if sp["start"] < pos:
                 continue
             out.append(E(line[pos:sp["start"]]))
             txt = E(line[sp["start"]:sp["end"]])
-            if sp["type"] == "cite":
+            if sp["type"] == "ref":
+                out.append('<span class="ft-cite ext nonum" title="A Nepal Kanoon Patrika reference without a decision number '
+                           '(नि.नं.), so which judgement it means can\'t be told">%s</span>' % txt)
+            elif sp["type"] == "cite":
                 dn = sp["dn"]
                 aid = "c-%d" % sp["k"]
                 first_cite.setdefault(dn, aid)
@@ -370,14 +560,44 @@ def _annotated(c):
                            % (lid, kind, " guess" if g else "", "act" if kind == "act" else "prov", E(sp["name"]),
                               ' data-guess="%s"' % E(g) if g else "", E(title), txt))
             pos = sp["end"]
-        out.append(E(line[pos:]))
+        out.append(E(line[pos:hi]))
         return "".join(out)
 
+    def issue_range(i, a, b):
+        """Widen a cut so no mark (a cited case, an act) is split by it."""
+        for x in by_line.get(i, []):
+            if x["start"] < a < x["end"]:
+                a = x["start"]
+            if x["start"] < b < x["end"]:
+                b = x["end"]
+        return a, b
+
+    is_party_l = [len(l) > 8 and any(x and (x[:40] in l or l[:40] in x) for x in party_raw) for l in lines]
+    hn_l = [next((k for k, t in enumerate(prin_texts) if len(l) > 25 and l[:60] in t), -1) for l in lines]
+    secs = sections(lines, [i for i, h in enumerate(hn_l) if h >= 0], [i for i, p in enumerate(is_party_l) if p])
+    # the questions the bench set itself to decide (issues()): marked in the text, and a bookmark under the part that
+    # holds them in the outline; not a part of their own (they sit inside one), so never the "current part"
+    iss = issues(lines, secs)
+    iss_at = {}
+    for (i, a, b) in iss:
+        iss_at[i] = issue_range(i, a, b)
+    iss_in = max((k for k, x in enumerate(secs) if x[0] <= iss[0][0]), default=None) if iss else None
+    starts = {x[0]: k for k, x in enumerate(secs)}
     heads, rows = [], []
     for i, l in enumerate(lines):
-        e = mark(l, i)
-        is_party = len(l) > 8 and any(x and (x[:40] in l or l[:40] in x) for x in party_raw)
-        hn = next((k for k, t in enumerate(prin_texts) if len(l) > 25 and l[:60] in t), -1)
+        if i in iss_at:
+            a, b = iss_at[i]
+            tag = '<span class="ft-itag" id="q-issue" lang="en">question for decision</span>' if i == iss[0][0] else ""
+            e = '%s<mark class="ft-issue">%s%s</mark>%s' % (mark(l, i, 0, a), tag, mark(l, i, a, b), mark(l, i, b))
+        else:
+            e = mark(l, i)
+        is_party = is_party_l[i]
+        hn = hn_l[i]
+        if i in starts:
+            k = starts[i]
+            if secs[k][1] in ("main", "sub"):
+                e = '<span class="ft-head">%s</span>' % e      # the judgement's own heading line, set a little stronger
+            e = '<span class="ft-sec" id="s-%d" data-k="%d"></span>%s' % (k, k, e)
         q = quoted.get(i)
         tag = ('<span class="ft-qtag" lang="en">quoted by %d later case%s</span>' % (q, "s" if q > 1 else "")) if q else ""
         lid = "t-%d" % i
@@ -390,7 +610,8 @@ def _annotated(c):
             rows.append('<span id="%s" class="ft-quoted">%s%s</span>' % (lid, tag, e))
         else:
             rows.append(e)
-    return "\n".join(rows), first_cite, first_law, heads
+    chars = [sum(len(lines[j]) for j in range(x[0], secs[k + 1][0] if k + 1 < len(secs) else len(lines))) for k, x in enumerate(secs)]
+    return "\n".join(rows), first_cite, first_law, heads, [dict(line=x[0], kind=x[1], label=x[2], own=x[3], chars=chars[k], issue=(k == iss_in)) for k, x in enumerate(secs)]
 
 
 def _fact(label_ne, label_en, value):
@@ -431,7 +652,7 @@ def render_case(c, row_to_case=None):
     subject = c.get("subject") or ""
     ref = nkp_ref(c)
     flags = c.get("flags") or {}
-    text_html, first_cite, first_law, heads = _annotated(c)
+    text_html, first_cite, first_law, heads, secs = _annotated(c)
 
     # headnote principles: not shown on this page (2026-12-08); still used for the page description below
     prins = c.get("principles") or []
@@ -485,8 +706,8 @@ def render_case(c, row_to_case=None):
         r = ix["by_id"][cid2]
         y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
         j = ' <a class="jump" href="#%s" title="Where it is cited in this text">↓</a>' % jump if jump else ""
-        return '<li><a href="%s"><span class="nn">%s</span> %s</a>%s%s</li>' % (
-            case_path(cid2), ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), y, j)
+        return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s</li>' % (
+            case_path(cid2), cid2, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), y, j)
 
     cites_li = []
     for d in cited_refs:
@@ -503,11 +724,30 @@ def render_case(c, row_to_case=None):
         return ('<section class="vw-list"><h2><span lang="ne">%s</span> <span class="en" lang="en">%s</span> <span class="count">%s</span></h2>'
                 '<ul>%s</ul>%s</section>' % (ne_t, en_t, ne(len(items) + (max(more, 0) if extra else 0)), "".join(items), extra))
     more_html = ('<p class="meta"><a href="/search#case=%d">+%s more in the map</a></p>' % (cid, ne(more))) if more > 0 else ""
-    aside = (block("उद्धृत नजिरहरू", "Precedents it cites", cites_li)
+    # the reading outline: the judgement's parts, a click away; viewer.js shows it to readers whose plan has it
+    # (Student, Pro, admins; the local app always), ticks the parts read and keeps the place
+    toc = ""
+    if len(secs) > 1:
+        lis = []
+        for k, x in enumerate(secs):
+            if x["own"]:
+                lab = '<span class="own" lang="ne">%s</span>' % E(ne(x["label"]))
+            else:
+                a, b = SEC_LABELS[x["kind"]]
+                lab = '<span lang="ne">%s</span> <span class="en" lang="en">%s</span>' % (a, b)
+            lis.append('<li class="k-%s" data-k="%d" data-chars="%d"><a href="#s-%d">%s</a></li>' % (x["kind"], k, x["chars"], k, lab))
+            if x.get("issue"):
+                lis.append('<li class="k-issue"><a href="#q-issue"><span lang="ne">निर्णयका प्रश्न</span> '
+                           '<span class="en" lang="en">Questions for decision</span></a></li>')
+        toc = ('<nav class="vw-toc" aria-labelledby="h-toc" hidden><h2 id="h-toc"><span lang="ne">विषयसूची</span> <span class="en" lang="en">Contents</span></h2>'
+               '<ol>%s</ol><p class="vw-tocnote meta" lang="en">Parts with an English name are NajirKosh\'s labels; the rest are the judgement\'s own headings.</p></nav>') % "".join(lis)
+    aside = (toc + block("उद्धृत नजिरहरू", "Precedents it cites", cites_li)
              + block("पछि उद्धृत गर्ने फैसलाहरू", "Later judgements citing it", citers_li, more_html))
 
     # jump links inside the text
     jumps = []
+    if any(x.get("issue") for x in secs):
+        jumps.append('<a href="#q-issue" class="j-issue">Questions for decision</a>')
     if heads:
         jumps.append(" · ".join('<a href="#%s">Headnote %s</a>' % (lid, ne(n)) for lid, n in heads))
     jump_html = '<p class="vw-jumps" lang="en">%s</p>' % " · ".join(jumps) if jumps else ""
@@ -900,6 +1140,34 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
         resp.headers["Cache-Control"] = "public, max-age=3600"
         return resp
 
+    @app.route("/api/viewer/card/<int:cid>")
+    def viewer_card(cid):
+        """What a case card shows when a precedent in the side list is hovered (static/viewer.js): the text as stored."""
+        if cid not in index()["by_id"]:
+            return jsonify({"error": "not found"}), 404
+        con = db.connect()
+        r = con.execute("SELECT *, (SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases WHERE id=?",
+                        (cid,)).fetchone()
+        con.close()
+        c = CTX["row_to_case"](r, full=False)
+        # the same parts as a card in the search page's list (static/app.js renderKeyList): number and subject,
+        # the top "about" tags (area first, then issues, then the main law), reference · year · bench, parties, and
+        # the key headnote line as shown there
+        about = c.get("about") or []
+        top = ([t for t in about if t.get("t") == "area"] + [t for t in about if t.get("t") in ("issue", "phrase")]
+               + [t for t in about if t.get("t") == "law"])[:3]
+        cat = (c.get("categories") or [""])[0] or ""
+        out = {"dn": c.get("decision_no"), "subject": c.get("subject") or "", "ref": nkp_ref(c),
+               "year": (c.get("decision_date_bs") or "")[:4], "bench": (c.get("bench_type") or "").split(" / ")[0] or c.get("bench_en") or "",
+               "outcome": c.get("site_outcome") or "", "parties": c.get("party_line") or "",
+               "tags": [{"t": t.get("t"), "l": t.get("l"), "en": t.get("en") or "", "s": t.get("s") or "", "u": bool(t.get("u")),
+                         "law": t.get("f") == "prov" and "prov" or "act"} for t in top],
+               "fam": _family_of(cat), "key": c.get("key_principle") or "",
+               "cited_by": len(index()["citers"].get(c.get("decision_no"), [])), "path": case_path(cid)}
+        resp = jsonify(out)
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
     @app.route("/api/viewer/me")
     def viewer_me():
         """What this visitor may open on a judgement page: law texts (on / locked behind an account / off) and who is signed in."""
@@ -911,6 +1179,7 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
             out["locked"] = bool(opts.get("locked"))
             out["statutes"] = bool(opts.get("statutes") and have["statutes"])
             out["dictionary"] = bool(opts.get("dictionary") and have["dictionary"])
+            out["reader"] = hosted.reader_options()
             info = hosted.site_info()       # who is signed in (the website's own module; none in the free edition)
             if info.get("signed_in"):
                 out["user"] = info.get("name") or "Account"
@@ -918,6 +1187,7 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
                 out["token"] = info.get("token")
         else:
             out.update({"locked": False, "statutes": have["statutes"], "dictionary": have["dictionary"]})
+            out["reader"] = {"resume": True, "progress": True}      # the local app and the free edition: everything
         out["addons"] = [u for u in (f() for f in VIEWER_ADDONS) if u]
         out["v"] = {n: _asset_v(n) for n in ("dictionary.js", "dictionary.css", "statutes.js", "statutes.css")}
         resp = jsonify(out)

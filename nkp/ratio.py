@@ -9,11 +9,11 @@ from collections import defaultdict
 
 from . import db, institutions
 from .extract import norm, fix_party_line, nosep_party, PARTY_CONT_RX, PETITIONER_VARIANTS, RESPONDENT_VARIANTS, NEUTRAL_VARIANTS
-from .extract import party_tail, SUBJECT_LINE_RX
+from .extract import party_tail, SUBJECT_LINE_RX, AGAINST_WORD, PARTY_CONT_RX as _PCR
 
 ROLE_RX = re.compile(r"^\s*((?:पुनरावेदक|निवेदक|रिट\s*निवेदक|वादी|प्रतिवादी|प्रत्यर्थी|विपक्षी|बिपक्षी|पुनरावलोकनकर्ता|"
                      r"उजुरीकर्ता|अपिलार्थी|प्रतिउत्तरकर्ता)[^:ः]{0,30})\s*[:ः]\s*(.*)$")
-AGAINST = re.compile(r"^\s*(?:[बव]िर[ुू](?:द्ध|ध्द|द्घ))\s*$")
+AGAINST = re.compile(r"^\s*(?:" + AGAINST_WORD + r")\s*$")
 STOP_HEAD = re.compile(r"तर्फबाट|तर्फवाट|अवलम्बित|अवलम्वित|सम्बद्ध\s*कानून|^§|प्रकरण\s*नं|^फैसला$|^आदेश$|शुरु|सुरु|फैसला\s*गर्ने|तहमा|^मुद्दा|^विषय|^बिषय")
 # a line that starts the bench or the judges' opinions, which comes after the parties (नि.नं. 8294)
 BENCH_START = re.compile(
@@ -118,8 +118,10 @@ RESPONDENT = r"प्रत्यर्थी|विपक्षी|बिपक
 ORIGINAL = r"वादी|प्रतिवादी|पुनरावेदक\s*वादी"
 ROLE_TOKEN = r"(?:%s|%s|प्रतिवादी|वादी|%s)" % (APPELLANT, RESPONDENT, NEUTRAL_VARIANTS)
 # separator: ":" / visarga "ः", a dash ("निवेदक- …", older issues) or a mis-encoded "M" (some 2071 pages)
-ROLE_LINE = re.compile(r"^\s*(%s(?:\s*[/,\\÷]?\s*%s){0,2})\s*(?:[:ःः]|[-–]+(?=\s)|(?<=\s)M(?=\s))\s*(.*)$" % (ROLE_TOKEN, ROLE_TOKEN))
-ROLE_ALONE = re.compile(r"^\s*(%s(?:\s*/\s*%s){0,2})\s*[।.]?\s*$" % (ROLE_TOKEN, ROLE_TOKEN))
+# a second label may be abbreviated: "निवेदक, प्र. :" (प्रतिवादी), "विपक्षी वा. :" (वादी) on 2018-2025 pages (93, 140)
+# and a last label after "/" may be one the page misspells ("विपक्षी/प्रयर्थी", "विपक्षी/प्रतेवादी", "विपक्षी/वार्दी")
+ROLE_LINE = re.compile(r"^\s*(%s(?:\s*[/,\\÷]?\s*(?:%s|प्र\.?(?=\s*[:ः])|वा\.)){0,2}(?:\s*/\s*[क-ह][ऀ-ॣ]{2,10}(?=\s*[:ःः]))?)\s*(?:[:ःः]|[-–]+(?=\s)|(?<=\s)M(?=\s))\s*(.*)$" % (ROLE_TOKEN, ROLE_TOKEN))
+ROLE_ALONE = re.compile(r"^\s*(%s(?:\s*/\s*%s){0,2})\s*[।.\-–]?\s*$" % (ROLE_TOKEN, ROLE_TOKEN))   # "विपक्षी-" (6145)
 ANY_SEP = re.compile(r"^([^:ः]{1,40}?)\s*[:ः]\s*(\S.*)$")
 CASE_NO = re.compile(r"^\s*\d{2,4}\s*[-–]\s*[A-Za-zऀ-ॿ्]{2,5}\s*[-–]\s*\d{2,5}")
 
@@ -164,17 +166,120 @@ def _split_inline(ps):
     return out
 
 
+# Lines with no usable role label next to "विरुद्ध" (2026-12-09). The text before "विरुद्ध" is the petitioner side and
+# the text after it the respondent side, so such a line is still read as a party when it reads like one.
+COUNSEL_WORDS = re.compile(r"अधिवक्ता|विद्वान|वकिल|वकील|न्यायाधिवक्ता|अभिवक्ता|कानून\s*व्यवसायी")
+BEHALF_LABEL = re.compile(r"^(%s)\s*तर्\S{0,3}फ\S*\s*[:ःः]\s*(\S.*)$" % ROLE_TOKEN)     # "निवेदक तर्फबाट : <party>" (1494)
+MID_LABEL = re.compile(r"^([^:ःः]{2,60}?)\s+(निवेदक|निवेदिका|रिट\s*निवेदक|विपक्षी|प्रत्यर्थी)\s*[:ःः]\s*(\S.*)$")   # 8777, 8881, 8888
+OTHER_LABEL = re.compile(r"^((?:[^:ःः/]{1,14}/)+[^:ःः/]{1,25}|[^:ःः]{1,20}(?:दक|दी|र्थी|क्षी|कर्ता|वाला))\s*[:ःः]\s*(\S.*)$")
+NOT_PARTY = re.compile(r"(?<![ऀ-ॿ])मिति|सालको|माननीय|न्यायाधीश|इजलास|बेञ्च|फैसला|निर्णय\s*गर्ने|प्रकरण|प्र\s*\.\s*नं")
+PARTYISH = re.compile(r"[बव]स्ने|जिल्ला|वडा\s*नं|वार्ड\s*नं|को\s*हकमा|समेत|सरकार|श्री\s*[5५]|आयोग|अदालत|कार्यालय|मन्त्रालय|विभाग|परिषद|समिति|बैं?ङ्?क|लिमिटेड|लि\.|"
+                      r"प्रा\.|कम्पनी|संस्थान|संस्था|संघ|निगम|प्राधिकरण|पालिका|गा\.?\s*वि\.?\s*स")
+
+
+def _looks_party(l):
+    return (3 < len(l) < 300 and PARTYISH.search(l) and not NOT_PARTY.search(l) and not HOLDING_END.search(l)
+            and not SUBJECT_LINE_RX.match(l) and not re.match(r"^[(§·\d]", l) and not CASE_NO.match(l)
+            and not COUNSEL_WORDS.search(l) and not AGAINST.match(l) and not BENCH_START.match(l)
+            and not re.search(r"अवलम्[बव]ित|सम्बद्ध\s*कानून", l) and l.count("।") <= 1)
+
+
+def _unlabelled(l):
+    """(role as written, party) for a line next to "विरुद्ध" that has no ordinary role label, else None."""
+    if ROLE_LINE.match(l) or ROLE_ALONE.match(l):
+        return None
+    np_ = nosep_party(l)                 # "वादी जिल्ला बाँके … बस्ने X" (6208)
+    if np_ and _looks_party(np_[1]):
+        return np_
+    m = BEHALF_LABEL.match(l)
+    if m and not COUNSEL_WORDS.search(l):
+        return m.group(1).strip(), m.group(2).strip()
+    m = MID_LABEL.match(l)               # the label printed inside the line: "जिल्ला निवेदकः गोरखा, …"
+    if m and _looks_party(m.group(1) + " " + m.group(3)):
+        # the page's words in their reading order: a one-word tail ("… शिवचन्द्र पौडेल निवेदकः तनहूँ") is the district
+        # that starts the address, otherwise the label only cut the line ("जिल्ला निवेदकः गोरखा, …")
+        a, c = m.group(1).strip(), m.group(3).strip()
+        return m.group(2), (c + " " + a if len(c.split()) <= 2 else a + " " + c)
+    m = OTHER_LABEL.match(l)             # a label the page misspells or abbreviates: "पनुरावेदक/वादी :", "पु.वे./प्रतिवादी :"
+    if m and not re.search(r"तर्\S{0,3}फ|\d", m.group(1)) and len(m.group(1).split()) <= 4 and _looks_party(m.group(2)):
+        return m.group(1).strip(), m.group(2).strip()
+    if _looks_party(l):
+        return "", l
+    return None
+
+
+def _by_place(out):
+    """Every block of a case needs a party on each side. Where the labels leave a side empty (the page labels both
+    sides alike, "निवेदकः" … विरुद्ध … "निवेदकः", or a cross-appeal "पुनरावेदक/वादी" … विरुद्ध … "पुनरावेदक/प्रतिवादी"),
+    the side is read from where the party stands: before "विरुद्ध" petitioner, after it respondent. Such a party is
+    marked "placed". A respondent line that only repeats the petitioner's line word for word is a page error and dropped."""
+    # where the labels alone already give both sides somewhere in the case, nothing labelled is moved: only the
+    # unlabelled lines take their side from their place
+    whole = {p["side"] for p in out if p["role"]} == {"petitioner", "respondent"}
+    for b in {(p["block"], p["pair"]) for p in out}:
+        ps = [p for p in out if (p["block"], p["pair"]) == b]
+        if whole:
+            for p in ps:
+                if p["role"] == "":
+                    p["side"], p["placed"] = p["pos"], True
+            continue
+        if {p["pos"] for p in ps} != {"petitioner", "respondent"}:
+            # no "विरुद्ध" between them: "वादी : X" then "प्रतिवादी : Y" with no appeal role (329)
+            if not any(p["appeal"] for p in ps) and [p["orig"] for p in ps][:1] == ["वादी"] \
+                    and {p["side"] for p in ps} == {"petitioner"} and any(p["orig"] == "प्रतिवादी" for p in ps):
+                for p in ps:
+                    if p["orig"] == "प्रतिवादी":
+                        p["side"] = "respondent"
+            continue
+        if {p["side"] for p in ps} == {"petitioner", "respondent"} and not any(p["role"] == "" for p in ps):
+            continue
+        for p in ps:
+            if p["side"] != p["pos"] or p["role"] == "":
+                p["side"], p["placed"] = p["pos"], True
+        before = {(p["role"], p["name"]) for p in ps if p["pos"] == "petitioner"}
+        for p in ps:
+            if p["pos"] == "respondent" and (p["role"], p["name"]) in before:
+                p["repeat"] = True
+    return [p for p in out if not p.get("repeat")]
+
+
 def parse_parties_from_text(text):
     """Read the party block from the opening of the judgement, keeping both roles and the side."""
-    lines = [l.strip() for l in (text or "").split("\n")[:70]]
+    lines = [l.strip() for l in (text or "").split("\n")[:150]]   # past line 70 only while a party list runs on (6242)
     out, position, cur, block, pending = [], "petitioner", None, 0, None
+    pair = 0                            # "X विरुद्ध Y" pairs within a block: some pages list several appeals in a row (8583)
     cur_lines = 0                       # lines read for the current side's party list (0: none open)
     against_next = False
+    fresh = False                       # the line comes right after "विरुद्ध"
+
+    def add(role, name, side, pos):
+        appeal, orig = split_role(role) if role else (None, None)
+        p = {"role": role, "appeal": appeal, "orig": orig, "name": name.strip(" ,").lstrip("-–— "), "side": side, "block": block,
+             "pos": pos, "pair": pair}
+        out.append(p)
+        return p
+
+    def against_ahead(li):
+        nxt = [x for x in lines[li + 1:li + 4] if x][:1]
+        return bool(nxt) and bool(AGAINST.match(nxt[0]))
+
+    def answered():                     # the current pair already has a party after its "विरुद्ध"
+        return any(p["block"] == block and p["pair"] == pair and p["pos"] == "respondent" for p in out)
+
     for li, l in enumerate(lines):
         if against_next:                # the previous party line ended with "विरुद्ध"
             position, cur, pending, cur_lines, against_next = "respondent", None, None, 0, False
+            fresh = True
+        if li >= 70 and not cur_lines and not fresh and not against_next:
+            break
         if not l:
             continue
+        was_fresh, fresh = fresh, False
+        if SUBJECT_LINE_RX.match(l):    # "मुद्दाः– बन्दीप्रत्यक्षीकरण ।निवेदकः …" (8674): the party glued to the subject
+            m = re.search(r"।\s*(?=%s\s*[:ःः])" % ROLE_TOKEN, l)
+            if m:
+                l = l[m.end():]
+        l = re.sub(r"^(\S{2,20}\s*/)\s*\d(?=[ऀ-ॿ])", r"\1", l)   # "पुनरावेदक/7प्रतिवादीः" (6722): a stray digit
         l = fix_party_line(l)          # stray anusvara, font-garbled "स्"/"र", plural and glued role labels
         if not ROLE_LINE.match(l) and not ROLE_ALONE.match(l) and (pending or AGAINST.match(lines[li - 1] if li else "")
                                                                   or AGAINST.match(lines[li + 1] if li + 1 < len(lines) else "")):
@@ -187,12 +292,31 @@ def parse_parties_from_text(text):
             if not l:
                 continue
         if AGAINST.match(l):
+            if position == "respondent" and answered():
+                pair += 1               # a second "विरुद्ध": the next appeal of the list (3488)
+            if not any(p["block"] == block and p["pair"] == pair and p["pos"] == "petitioner" for p in out):
+                # nothing labelled before "विरुद्ध": the lines just above it are the petitioner side (8777, 8441, 6208)
+                back = []
+                for j in range(li - 1, max(-1, li - 8), -1):
+                    lj = fix_party_line(lines[j])
+                    if not lj:
+                        continue
+                    u = _unlabelled(lj)
+                    if not u or (back and u[0]):
+                        break
+                    back.insert(0, u)
+                    if u[0]:                # a labelled line ("वादी जिल्ला …") heads the list
+                        break
+                for role, name in back:
+                    add(role, name, "petitioner", "petitioner")
             position, cur, pending, cur_lines = "respondent", None, None, 0
+            fresh = True
             continue
-        ga = re.match(r"^\s*(?:[बव]िर[ुू](?:द्ध|ध्द|द्घ))\s*/\s*", l)
-        if ga:                          # "विरुद्ध/विपक्षी: …" glued on one line
+        ga = re.match(r"^\s*(?:" + AGAINST_WORD + r")\s*[/:ः]\s*", l)
+        if ga:                          # "विरुद्ध/विपक्षी: …" glued on one line, or "विरुद्ध: <party>" (6016)
             position, cur, pending, cur_lines = "respondent", None, None, 0
             l = l[ga.end():]
+            was_fresh = True
         alone = ROLE_ALONE.match(l)
         if alone:                       # "पुनरावेदक" alone on its line: the party's details follow on the next line
             r = alone.group(1).strip()
@@ -202,8 +326,12 @@ def parse_parties_from_text(text):
                 # "पुनरावेदक" heading after a complete respondent: the next appeal pair starts (नि.नं. 7182)
                 position, cur, cur_lines = "petitioner", None, 0
                 block += 1
+                pair = 0
             if cur is None or pending:
                 pending = (pending + "/" if pending else "") + r
+            elif cur.get("appeal") and ra and (bool(re.fullmatch(APPELLANT, cur["appeal"]))
+                                               != bool(re.fullmatch(APPELLANT, ra))):
+                pending, cur, cur_lines = r, None, 0   # "पुनरावेदक: X" then "प्रत्यर्थी": the other side's heading (6216)
             elif r not in cur["role"]:      # "पुनरावेदक: X" then "प्रतिवादी": a qualifier of that party's role
                 cur["role"] += " / " + r
                 cur["appeal"], cur["orig"] = split_role(cur["role"])
@@ -221,8 +349,13 @@ def parse_parties_from_text(text):
         if CASE_NO.match(l):            # a new case number starts the next (cross-)appeal block
             if out:
                 block += 1
-            position, cur = "petitioner", None
+            position, cur, pair = "petitioner", None, 0
             continue
+        if was_fresh and position == "respondent" and cur is None and not ROLE_LINE.match(l):
+            u = _unlabelled(l)          # no role label right after "विरुद्ध" (7459, 8470, 7735, 1494)
+            if u:
+                cur, cur_lines = add(u[0], u[1], "respondent", "respondent"), 1
+                continue
         if cur and BENCH_START.match(l) and not ROLE_LINE.match(l):
             cur, cur_lines = None, 0    # the bench ("यस अदालतमा रायबाझी :", "मा.न्या.श्री …") is not part of a party
             continue
@@ -230,9 +363,13 @@ def parse_parties_from_text(text):
             break                       # a party line may itself hold "तर्फबाट" ("… प्रा.लि.का तर्फबाट अधिकार प्राप्त …", नि.नं. 3665)
         m = ROLE_LINE.match(l)
         if m and not re.match(r"\S+का\s*तर्फ", l):      # counsel lines ("निवेदकका तर्फबाट :") are not parties
+            ap = split_role(m.group(1))[0]
+            if position == "respondent" and answered() and (against_next or against_ahead(li)) \
+                    and ap and re.fullmatch(APPELLANT, ap):
+                pair, position = pair + 1, "petitioner"     # "… विरुद्ध Y" then "पुनरावेदक: Z" "विरुद्ध" (8583, 8770)
             appeal, orig = split_role(m.group(1))
-            cur = {"role": m.group(1).strip(), "appeal": appeal, "orig": orig, "name": m.group(2).strip(" ,"),
-                   "side": side_of(appeal, position), "block": block}
+            cur = {"role": m.group(1).strip(), "appeal": appeal, "orig": orig, "name": m.group(2).strip(" ,").lstrip("-–— "),
+                   "side": side_of(appeal, position), "block": block, "pos": position, "pair": pair}
             out.append(cur)
             cur_lines = 1
         elif cur and cur_lines and (_more_party(l) or (_more_party(l, False) and (
@@ -245,12 +382,18 @@ def parse_parties_from_text(text):
             else:                       # a wrapped line that ends with "।" ("… वार्ड नं. 4" / "बस्ने नरबहादुर कुंवर ।")
                 cur["name"] = (cur["name"] + " " + l).strip()
             cur_lines += 1
-        elif cur and len(cur["name"]) < 400 and not re.match(r"^\d", l) and len(l) < 70 and "।" not in l                 and not STOP_HEAD.search(l) and not ROLE_LINE.match(l) and not re.search(r"प्र\.\s*नं|प्रकरण", l):
+        elif position == "respondent" and answered() and against_ahead(li) and _unlabelled(l):
+            u = _unlabelled(l)          # an unlabelled petitioner of the next pair ("… बस्ने अनिल श्रेष्ठ समेत" विरुद्ध, 8583)
+            pair, position = pair + 1, "petitioner"
+            cur, cur_lines = add(u[0], u[1], "petitioner", "petitioner"), 0
+        elif cur and len(cur["name"]) < 400 and not re.match(r"^\d", l) and len(l) < 70 and "।" not in l                 and not STOP_HEAD.search(l) and not ROLE_LINE.match(l) and not re.search(r"प्र\.\s*नं?\.?\s*\d|प्र\.\s*नं|प्रकरण", l) \
+                and not SUBJECT_LINE_RX.match(l):          # "मुद्धा : गुठी" under the last party (350)
             cur["name"] = (cur["name"] + " " + l).strip()   # wrapped continuation lines
         else:
             cur_lines = 0               # anything else (headnote, bench, heading) ends the party list
-    out = _split_inline(out)
-    return out if any(p["side"] == "respondent" for p in out) or len(out) >= 2 else []
+    both = {p["pos"] for p in out} == {"petitioner", "respondent"}
+    out = _by_place(_split_inline(out))
+    return out if both and out or any(p["side"] == "respondent" for p in out) or len(out) >= 2 else []
 
 
 def parties_detail(case, short_party):
@@ -294,6 +437,8 @@ def parties_detail(case, short_party):
                     "name": short, "detail": p["name"] if p["name"] != short else "", "inst": inst})
         if unsure:
             out[-1]["uncertain"] = unsure
+        if p.get("placed"):            # side read from its place before/after "विरुद्ध", not from its label
+            out[-1]["placed"] = True
     from nkp import partyid
     return partyid.mark(out), source
 

@@ -182,6 +182,32 @@ EXTRA = [
          label="Nepal Law Commission file (supplied copy)", page=None,
          note="It is the Law Commission's own file (its pages carry www.lawcommission.gov.np), which lawcommission.gov.np no "
               "longer lists; NajirKosh keeps a copy supplied by hand. Its first page says the act was repealed in 2074."),
+    # 2026-12-12, from Suyog: the Bar Council's own rule, cited in नि.नं. 10715; lawcommission.gov.np doesn't list it.
+    # The file is a scan of the signed copy (no text layer): नियम 1-35 marked by hand (pages 1-13; the अनुसूची
+    # on pages 14-16 are not mapped).
+    dict(title="नेपाल कानून व्यवसायी परिषद् (कानून शिक्षा) नियमावली, २०७७", kind="regulation", structure="manual",
+         source="nepalbarcouncil.org.np",
+         note="The copy is a scan of the Bar Council's signed copy, with no text to read: NajirKosh marked where each नियम "
+              "starts by hand. The अनुसूची (syllabus schedules) are not mapped.",
+         top=60, bottom=752,
+         sections=[("1", 0, 337), ("2", 0, 412), ("3", 0, 708), ("4", 1, 652), ("5", 2, 384), ("6", 3, 99), ("7", 4, 105),
+                   ("8", 4, 375), ("9", 4, 522), ("10", 4, 665), ("11", 5, 235), ("12", 5, 627), ("13", 6, 199), ("14", 6, 235),
+                   ("15", 6, 270), ("16", 6, 504), ("17", 6, 553), ("18", 7, 272), ("19", 7, 517), ("20", 8, 99), ("21", 8, 214),
+                   ("22", 9, 108), ("23", 9, 414), ("24", 10, 349), ("25", 10, 469), ("26", 10, 568), ("27", 10, 640),
+                   ("28", 11, 107), ("29", 11, 438), ("30", 11, 458), ("31", 11, 653), ("32", 12, 313), ("33", 12, 388),
+                   ("34", 12, 463), ("35", 12, 537)],
+         end=(12, 600),
+         label="nepalbarcouncil.org.np (Nepal Bar Council)",
+         page="https://nepalbarcouncil.org.np/content/95/nepal-law-practitioners-council--law-education--regulations-/",
+         pdf="https://giwmscdnone.gov.np/media/pdf_upload/%E0%A4%A8%E0%A5%87%E0%A4%AA%E0%A4%BE%E0%A4%B2%20%E0%A4%95%E0%A4%BE%E0%A4%A8%E0%A5%82%E0%A4%A8%20%E0%A4%B5%E0%A5%8D%E0%A4%AF%E0%A4%B5%E0%A4%B8%E0%A4%BE%E0%A4%AF%E0%A5%80%20%E0%A4%AA%E0%A4%B0%E0%A4%BF%E0%A4%B7%E0%A4%A6%E0%A5%8D%20(%E0%A4%95%E0%A4%BE%E0%A4%A8%E0%A5%82%E0%A4%A8%20%E0%A4%B6%E0%A4%BF%E0%A4%95%E0%A5%8D%E0%A4%B7%E0%A4%BE)%20%E0%A4%A8%E0%A4%BF%E0%A4%AF%E0%A4%AE%E0%A4%BE%E0%A4%B5%E0%A4%B2%E0%A5%80%2C%20%E0%A5%A8%E0%A5%A6%E0%A5%AD%E0%A5%AD_oncu98j.pdf"),
+    # 2026-12-12, from Suyog: Tribhuvan University's own printed copy (amended up to 2080/03/12), cited as
+    # "त्रिभुवन विश्वविद्यालय सङ्गठन तथा शैक्षिक प्रशासनसम्बन्धी नियम, 2050" (नि.नं. 10715 and 14 more).
+    dict(title="त्रिभुवन विश्वविद्यालय संगठन तथा शैक्षिक प्रशासनसम्बन्धी नियमावली, २०५०", kind="regulation",
+         source="portal.tu.edu.np", label="portal.tu.edu.np (Tribhuvan University)",
+         page="https://portal.tu.edu.np/downloads/2025_01_20_12_43_45.pdf",
+         pdf="https://portal.tu.edu.np/downloads/2025_01_20_12_43_45.pdf",
+         note="Tribhuvan University's own printed copy, titled \"…सम्बन्धी नियम, २०५०\", with amendments up to 2080/03/12: "
+              "the text in force when an older judgement was decided may differ."),
 ]
 SUPPLIED_DIR = os.path.join(store.DATA, "supplied")   # files given by hand, not downloaded (kept under data/, not in git)
 # Links checked and not added (2026-12-02):

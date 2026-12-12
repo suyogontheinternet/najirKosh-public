@@ -9,6 +9,10 @@
   const NUM = "०१२३४५६७८९";
   const ne = (n) => String(n).replace(/\d/g, (d) => NUM[d]);
   const DEV = /[ऀ-ॿ]/;
+  // phones and tablets: a long press selects a word without any mouseup, and the phone's own copy menu sits above it
+  const TOUCH = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
+  let lastTouch = 0;
+  addEventListener("touchstart", () => { lastTouch = Date.now(); }, { passive: true, capture: true });
 
   // the box opens from the श button in the masthead, the D key, or a selected word
   // (on the map, beside the masthead buttons; on a judgement page, in its #dict-slot)
@@ -57,13 +61,23 @@
     if (!s) { chip.classList.add("hidden"); return; }
     selText = s.t; selRect = s.rect;
     chip.classList.remove("hidden");
-    placeNear(chip, { left: s.rect.right - 10, right: s.rect.right, top: s.rect.top, bottom: s.rect.bottom }, false);
+    // on a touch screen below the words, clear of the phone's own copy menu above them
+    placeNear(chip, { left: s.rect.right - 10, right: s.rect.right, top: s.rect.top, bottom: s.rect.bottom }, TOUCH);
   }
   document.addEventListener("mouseup", (e) => { if (!(e.target.closest && e.target.closest("#dict-chip"))) setTimeout(maybeChip, 0); });
   document.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") setTimeout(maybeChip, 0); });
-  document.addEventListener("selectionchange", () => { if (!chip.classList.contains("hidden") && !selectionText()) chip.classList.add("hidden"); });
+  let selTimer = null;
+  document.addEventListener("selectionchange", () => {
+    if (!chip.classList.contains("hidden") && !selectionText()) chip.classList.add("hidden");
+    if (TOUCH) { clearTimeout(selTimer); selTimer = setTimeout(maybeChip, 350); }    // once the long press settles
+  });
+  function chipGo() { if (chip.classList.contains("hidden")) return; chip.classList.add("hidden");
+    if (TOUCH) window.getSelection().removeAllRanges();    // and with it the phone's copy menu over the box
+    open(selRect); look(selText); }
   chip.addEventListener("mousedown", (e) => e.preventDefault());       // keep the selection
-  chip.addEventListener("click", () => { chip.classList.add("hidden"); open(selRect); look(selText); });
+  // a tap acts at once: the tap itself may clear the selection (and so hide the chip) before its click arrives
+  chip.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") { e.preventDefault(); chipGo(); } });
+  chip.addEventListener("click", chipGo);
 
   // ------------------------------------------------------------------ the box
   let popRect = null;
@@ -77,10 +91,14 @@
   function fit() {
     if (pop.classList.contains("hidden")) return;
     if (popRect) placeNear(pop, popRect, true);
+    // the visible height: on a phone, what the on-screen keyboard leaves
+    const vh = window.visualViewport ? visualViewport.height : innerHeight;
+    pop.style.maxHeight = TOUCH ? Math.max(160, vh - pop.getBoundingClientRect().top - 8) + "px" : "";
     const r = pop.getBoundingClientRect();
-    if (r.bottom > innerHeight - 8) pop.style.top = Math.max(8, innerHeight - r.height - 8) + "px";
+    if (r.bottom > vh - 8) pop.style.top = Math.max(8, vh - r.height - 8) + "px";
   }
   addEventListener("resize", fit);
+  if (window.visualViewport) visualViewport.addEventListener("resize", fit);
   function close() { pop.classList.add("hidden"); comp.classList.add("hidden"); }
   if ($("dict-open")) $("dict-open").addEventListener("click", () => {
     if (!pop.classList.contains("hidden")) { close(); return; }
@@ -95,7 +113,14 @@
     if ((e.key === "d" || e.key === "D") && $("dict-open")) { e.preventDefault(); $("dict-open").click(); }
   }, true);
   document.addEventListener("mousedown", (e) => {
-    if (!pop.classList.contains("hidden") && !(e.target.closest && e.target.closest("#dict-pop, #dict-open, #dict-chip"))) close();
+    if (pop.classList.contains("hidden") || (e.target.closest && e.target.closest("#dict-pop, #dict-open, #dict-chip"))) return;
+    close();
+    // a tap outside only closes the box: it must not also open the case or link under the finger
+    if (Date.now() - lastTouch < 800) {
+      const eat = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+      document.addEventListener("click", eat, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener("click", eat, true), 600);
+    }
   });
 
   let compTimer = null, compSeq = 0;

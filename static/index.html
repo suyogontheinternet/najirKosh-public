@@ -106,6 +106,7 @@ h.classList.add("arriving"); })();</script>
   <div id="topic" class="topic"></div>
 
   <div id="starters">
+    <div id="continue" class="continue hidden" aria-label="Continue reading"></div>
     <div id="recent" class="hidden">
       <div class="label">Recent searches · हालका खोजी</div>
       <div id="recent-chips" class="chips"></div>
@@ -216,6 +217,9 @@ h.classList.add("arriving"); })();</script>
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
 <script defer src="/static/suggest.js"></script>
-<script defer src="/static/app.js?v=20261209d1"></script>
+<script defer src="/static/app.js?v=20261209e1"></script>
+<script defer src="/static/continue.js"></script>
+<script>/* "Continue reading": judgements started in the reader and not finished (static/continue.js) */
+addEventListener("DOMContentLoaded", () => { if (window.najirKoshContinue) najirKoshContinue(document.getElementById("continue"), { max: 3 }); });</script>
 </body>
 </html>

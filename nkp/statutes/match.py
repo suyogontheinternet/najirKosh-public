@@ -171,6 +171,8 @@ def alias(name, year):
 def find_doc(con, act):
     """(doc, notes) or (None, reason)."""
     name, year = split_act(act)
+    if name.endswith(" नियम") or name.endswith("सम्बन्धी नियम"):   # a नियमावली written "…सम्बन्धी नियम, 2050" (TU's own title)
+        name += "ावली"
     al = alias(name, year)
     if al:
         doc, notes = find_doc(con, "%s, %d" % (al[0], al[1]))
@@ -189,7 +191,9 @@ def find_doc(con, act):
         exact = [d for d in ds if d["n"] == n and d["year"] == year]
         if exact:
             return newest(exact), []
-        loose = [d for d in ds if d["f"] == f and d["year"] == year]
+        # fold() reads "सङ्गठन" as "संठन" but "संगठन" as "संगठन": compare without the ग after the nasal too
+        ng = lambda x: x.replace("ंग", "ं")
+        loose = [d for d in ds if (d["f"] == f or ng(d["f"]) == ng(f)) and d["year"] == year]
         if loose:
             d = newest(loose)
             return d, ["The judgement spells the law's name a little differently (\"%s\"); matched to \"%s\"." % (act, d["row"]["title"])]
@@ -234,7 +238,19 @@ GUESS = {"ref": "The judgement writes only \"उक्त / सोही …क�
          "word:दफा": "The judgement writes \"दफा\" right after the name of this नियमावली, which is numbered in नियम; NajirKosh "
                      "shows the नियम of that number. Please confirm in the judgement.",
          "word:धारा": "The judgement writes \"धारा\" right after the name of this नियमावली, which is numbered in नियम; NajirKosh "
-                      "shows the नियम of that number. Please confirm in the judgement."}
+                      "shows the नियम of that number. Please confirm in the judgement.",
+         # nkp/seclink.py Linker._ref_law (2026-12-12)
+         "ref-bare": "The judgement writes only \"ऐनको / नियमावलीको\" here, without naming the law; NajirKosh reads it as "
+                     "the law of that kind named last before it. Please confirm in the judgement.",
+         "ref-far": "The judgement writes only \"उक्त / सोही / ऐ. …\" here, and the law was last named in an earlier "
+                    "paragraph; NajirKosh reads it as that law. Please confirm in the judgement.",
+         "ref-parent": "The judgement writes only \"ऐनको / नियमावलीको\" here, after naming a law of the other kind; NajirKosh "
+                       "reads it as the act (or नियमावली) of the same name. Please confirm in the judgement.",
+         # nkp/mahal.py (2026-12-12)
+         "mahal-ref-far": "The judgement writes only \"सोही / उक्त / ऐ. महलको\" here, and the महल was last named in an earlier "
+                          "paragraph; NajirKosh reads it as that महल. Please confirm in the judgement.",
+         "mahal-short": "The judgement names this महल in a shortened or different form; NajirKosh matched it to the only "
+                        "महल heading that fits. Please confirm in the judgement."}
 
 
 def resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None, guess=None):

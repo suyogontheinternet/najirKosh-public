@@ -24,7 +24,7 @@
       k_most_cited: "Most-cited precedent", k_new: "New from NKP", k_bench: "Landmark bench", k_week: "Landmark of the week",
       cited: (n) => `cited by ${n} judgements`, newcount: (n, m) => `${n} decisions in ${m}`, benchcount: (n) => `${n} full and special bench decisions`,
       free: "Free", student: "Student", pro: "Pro", month: "/ month", start: "Start free", choose: "Choose",
-      f_free: ["Search and the map", "Full texts as published", "Save 20 cases"], f_student: ["Unlimited saved cases", "Export to Word and Excel", "Needs a student ID"],
+      f_free: ["Search and the map", "Full texts as published", "Save 20 cases", "Reading progress, outline and resume"], f_student: ["Unlimited saved cases", "Export to Word and Excel", "Needs a student ID"],
       f_pro: ["Everything in Student", "Cluster tables as spreadsheets", "New Pro tools first"],
       soon: "Coming soon", f_laws: "Statute text and legal dictionary", vat_soon: "Student and Pro are coming soon. Searching is always free.",
     },
@@ -43,7 +43,7 @@
       k_most_cited: "सबैभन्दा बढी उद्धृत नजिर", k_new: "ने.का.प.मा नयाँ", k_bench: "पूर्ण/विशेष इजलास", k_week: "यस हप्ताको नजिर",
       cited: (n) => `${ne(n)} फैसलामा उद्धृत`, newcount: (n, m) => `${m} मा ${ne(n)} निर्णय`, benchcount: (n) => `${ne(n)} पूर्ण र विशेष इजलासका निर्णय`,
       free: "निःशुल्क", student: "विद्यार्थी", pro: "प्रो", month: "/ महिना", start: "निःशुल्क सुरु गर्नुहोस्", choose: "छान्नुहोस्",
-      f_free: ["खोज र नक्सा", "प्रकाशित पूर्ण पाठ", "२० मुद्दा सुरक्षित"], f_student: ["असीमित सुरक्षित मुद्दा", "Word र Excel मा निर्यात", "विद्यार्थी परिचयपत्र चाहिन्छ"],
+      f_free: ["खोज र नक्सा", "प्रकाशित पूर्ण पाठ", "२० मुद्दा सुरक्षित", "पढाइको प्रगति, विषयसूची र पढेको ठाउँबाट सुरु"], f_student: ["असीमित सुरक्षित मुद्दा", "Word र Excel मा निर्यात", "विद्यार्थी परिचयपत्र चाहिन्छ"],
       f_pro: ["विद्यार्थी योजनाका सबै", "क्लस्टर तालिका स्प्रेडसिटमा", "नयाँ प्रो सुविधा पहिले"],
       soon: "छिट्टै आउँदै", f_laws: "ऐनको आधिकारिक पाठ र कानूनी शब्दकोश", vat_soon: "विद्यार्थी र प्रो योजना छिट्टै आउँदैछन्। खोज सधैं निःशुल्क।",
     },
@@ -149,6 +149,7 @@
     $("t-upd").textContent = d.updated ? (lang === "ne" ? ne(d.updated) : d.updated) : "";
     $("t-upd-wrap").classList.toggle("hidden", !d.updated);
     const site = d.site || {};
+    if (window.najirKoshContinue && !render.cont) { render.cont = true; window.najirKoshContinue($("continue"), { token: site.token, max: 4 }); savedCases(); }
     for (const el of document.querySelectorAll(".hosted")) el.classList.toggle("hidden", !site.hosted || (el.classList.contains("pricing") && !site.pricing));
     if (site.hosted) {
       if (site.signed_in) { $("signin").classList.add("hidden"); $("acct").classList.remove("hidden"); $("acct").textContent = t("nav_account"); $("acct").title = site.name || ""; $("adminlink").classList.toggle("hidden", !site.admin); }
@@ -167,6 +168,22 @@
       const vat = document.querySelector('#plans [data-t="vat"]');
       if (vat) vat.textContent = t(site.sales ? "vat" : "vat_soon");
     }
+  }
+  // signed in (or a copy that keeps saved cases): the newest saved cases, how far each has been read, and a link to all of them
+  async function savedCases() {
+    const box = $("savedcases");
+    let d = null;
+    try { const r = await fetch("/api/saved-cases?n=5", { credentials: "same-origin" }); if (r.ok) d = await r.json(); } catch (e) { /* none */ }
+    if (!d || !d.items || !d.items.length) return;          // free edition, signed out, or nothing saved
+    const NUMS = "०१२३४५६७८९", NE = (x) => String(x ?? "").replace(/[0-9]/g, (c) => NUMS[c]);
+    box.innerHTML = `<div class="cr-head"><span class="label">Saved cases · सुरक्षित मुद्दा</span>
+        <a class="cr-all" href="/search#page=research">See all ${d.total} saved →</a></div>
+      <ul class="cr-list">${d.items.map((x) => {
+        const mark = x.read && x.read.done ? `<span class="sv-mark done">✓ Read</span>` : x.read && x.read.pct ? `<span class="sv-mark">${x.read.pct}% read</span>` : "";
+        const inner = `<span class="cr-t" lang="ne">${esc(NE(x.title || x.ref))}</span><span class="cr-m"><span lang="ne">${esc(x.ref)}</span>${mark}</span>`;
+        return `<li>${x.path ? `<a href="${esc(x.path)}">${inner}</a>` : `<a href="/search#page=research">${inner}</a>`}</li>`;
+      }).join("")}</ul>`;
+    box.classList.remove("hidden");
   }
   const load = (tries = 30) => fetch("/api/home").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then((d) => { DATA = d; render(d); })

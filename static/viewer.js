@@ -25,13 +25,25 @@
     }
   }
 
+  // phones: the facts after the first four fold behind "More details", so the judgement's text starts sooner
+  const facts = document.querySelector(".vw-facts");
+  if (facts && facts.children.length > 4) {
+    facts.classList.add("folded");
+    const more = document.createElement("button");
+    more.type = "button"; more.className = "vw-more"; more.setAttribute("lang", "en");
+    more.textContent = "More details (" + (facts.children.length - 4) + ")";
+    more.onclick = () => { const f = facts.classList.toggle("folded"); more.textContent = f ? "More details (" + (facts.children.length - 5) + ")" : "Fewer details"; };
+    facts.append(more);
+  }
+
   // paper or ink
   const tt = $("themetoggle");
-  if (tt) tt.onclick = () => {
+  const flipTheme = () => {
     const ink = document.documentElement.dataset.theme !== "ink";
     document.documentElement.dataset.theme = ink ? "ink" : "paper";
     localStorage.setItem("nkp-theme", ink ? "ink" : "paper");
   };
+  if (tt) tt.onclick = flipTheme;
 
   // the Annotations switch remembers its place on this device
   const ann = $("ann");
@@ -43,17 +55,33 @@
   // text size: A− / A+ beside the Annotations switch, remembered on this device
   const SIZES = [0.85, 0.92, 1, 1.1, 1.2, 1.35, 1.5];
   const fsBox = $("fs");
+  const bumpFs = (e) => {
+    const b = e.target.closest("[data-fs]");
+    if (!b) return;
+    const cur = +localStorage.getItem("najirkosh-fs") || 1;
+    let i = SIZES.indexOf(cur); if (i < 0) i = 2;
+    const next = SIZES[Math.max(0, Math.min(SIZES.length - 1, i + +b.dataset.fs))];
+    document.documentElement.style.setProperty("--fs", next);
+    localStorage.setItem("najirkosh-fs", next);
+  };
   if (fsBox) {
     fsBox.classList.remove("hidden");
-    fsBox.addEventListener("click", (e) => {
-      const b = e.target.closest("[data-fs]");
-      if (!b) return;
-      const cur = +localStorage.getItem("najirkosh-fs") || 1;
-      let i = SIZES.indexOf(cur); if (i < 0) i = 2;
-      const next = SIZES[Math.max(0, Math.min(SIZES.length - 1, i + +b.dataset.fs))];
-      document.documentElement.style.setProperty("--fs", next);
-      localStorage.setItem("najirkosh-fs", next);
-    });
+    fsBox.addEventListener("click", bumpFs);
+  }
+
+  // while reading: text size and paper/ink stay within reach in a small, quiet group at the lower left, shown once the
+  // ones at the top have scrolled away and only while the judgement is on screen (not printed)
+  const ftext = document.querySelector(".fulltext");
+  if (fsBox && ftext && "IntersectionObserver" in window) {
+    const dock = document.createElement("div");
+    dock.className = "vw-dock"; dock.setAttribute("role", "group"); dock.setAttribute("aria-label", "Reading settings");
+    dock.innerHTML = `<button type="button" data-fs="-1" title="Smaller text" aria-label="Smaller text">A−</button><button type="button" data-fs="1" title="Larger text" aria-label="Larger text">A+</button><button type="button" class="dk-theme" title="Paper or ink" aria-label="Switch between light and dark">◐</button>`;
+    dock.addEventListener("click", (e) => { if (e.target.closest(".dk-theme")) flipTheme(); else bumpFs(e); });
+    document.body.append(dock);
+    let toolsAway = false, textHere = false;
+    const show = () => dock.classList.toggle("on", toolsAway && textHere);
+    new IntersectionObserver(([en]) => { toolsAway = !en.isIntersecting && en.boundingClientRect.top < 0; show(); }).observe(fsBox);
+    new IntersectionObserver(([en]) => { textHere = en.isIntersecting; show(); }, { rootMargin: "-30% 0px -30% 0px" }).observe(ftext);
   }
 
   // ?hl=word|word (from "Show in full judgement" in the map): mark each place in the text, step through them
@@ -266,4 +294,251 @@
     if (e.key === "Escape") { closePop(); closeSheet(); }
     if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(".ft-law[data-law]")) { e.preventDefault(); openPop(e.target); }
   });
+  // ---- reading progress: how far through, which part, time left; the place kept so the reader can carry on later.
+  // The parts are nkp/pages.py sections(): the judgement's own headings, or NajirKosh's plain labels where it has none.
+  // On the website (hosted/tiers.py): resume = any account (kept on the server, so on any device; signed out, a prompt
+  // to create a free account instead) and the strip with the outline = any account too. The local app has both.
+  // Not printed: viewer.css hides the strip and the outline in the PDF.
+  ready.then(() => {
+    const R = ME.reader || {};
+    const ft = document.querySelector(".fulltext");
+    const toc = document.querySelector(".vw-toc");
+    if (!ft || !caseId) return;
+    const marks = [...ft.querySelectorAll(".ft-sec")];
+    const items = toc ? [...toc.querySelectorAll("li[data-k]")] : [];
+    const chars = items.map((li) => +li.dataset.chars || 0);
+    const total = chars.reduce((a, b) => a + b, 0) || ft.textContent.length;
+    const label = (k) => (items[k] ? items[k].querySelector("a").textContent.replace(/\s+/g, " ").trim() : "");
+    const short = (k) => { const li = items[k]; if (!li) return ""; const o = li.querySelector(".own, [lang=en]"); return (o || li).textContent.trim(); };
+    const KEY = "najirkosh-read:" + caseId;
+    const CPM = 1000;          // characters a minute: an unhurried reading pace for Devanagari prose
+    const mins = (c) => Math.max(1, Math.round(c / CPM));
+    // what a "Continue reading" row shows when the place is only in this browser (static/continue.js)
+    const h1 = document.querySelector(".vw-head h1"), cite = document.querySelector(".vw-cite");
+    const ROW = { t: h1 ? h1.textContent.trim() : "", r: cite && cite.firstChild ? cite.firstChild.textContent.trim() : "", u: location.pathname };
+
+    // the strip above the text: part · percent · time left, a thin fill, Contents (phones), and the resume offer
+    const strip = document.createElement("div");
+    strip.className = "vw-progress"; strip.setAttribute("lang", "en");
+    strip.innerHTML = `<div class="vp-row"><span class="vp-sec" aria-live="off"></span><span class="vp-pct"></span><span class="vp-left"></span>
+      <button type="button" class="vp-toc" aria-label="Contents and related cases">Contents</button></div>
+      <div class="vp-offer" hidden></div><div class="vp-bar" aria-hidden="true"><i></i></div>`;
+    const head = ft.parentElement.querySelector(".vw-jumps") || ft;
+    head.before(strip);
+    const $s = (q) => strip.querySelector(q);
+    strip.classList.toggle("noprog", !R.progress);
+    // narrower screens, where the margin beside the text is too thin for the floating group: text size and paper/ink
+    // sit at the end of this strip instead (it stays at the top while reading)
+    const dock = document.querySelector(".vw-dock");
+    if (dock) {
+      const slim = matchMedia("(max-width: 1100px)");
+      const place = () => {
+        if (slim.matches) { $s(".vp-row").insertBefore(dock, $s(".vp-toc")); dock.classList.add("inline"); strip.classList.add("hasdock"); }
+        else { document.body.append(dock); dock.classList.remove("inline"); strip.classList.remove("hasdock"); }
+      };
+      place();
+      slim.addEventListener("change", place);
+    }
+    if (toc && R.progress) toc.hidden = false;
+
+    // phones: the outline and the citing lists live in a sheet the Contents button opens (wider screens: the side column)
+    const side = document.querySelector(".vw-side");
+    const narrow = matchMedia("(max-width: 900px)");
+    let sheet = null;
+    const openSheet = () => {
+      if (!side) return;
+      sheet = document.createElement("div");
+      sheet.className = "vp-sheet"; sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-label", "Contents");
+      sheet.innerHTML = `<div class="vp-sheethead"><b>Contents</b><button type="button" aria-label="Close">×</button></div>`;
+      sheet.append(side);
+      document.body.append(sheet);
+      document.body.classList.add("vp-sheet-open");
+      sheet.querySelector("button").onclick = closeSheetP;
+      sheet.addEventListener("click", (e) => { if (e.target.closest("a")) setTimeout(closeSheetP, 0); });
+    };
+    const home = side ? side.parentElement : null;
+    const closeSheetP = () => {
+      if (!sheet) return;
+      home.append(side); sheet.remove(); sheet = null; document.body.classList.remove("vp-sheet-open");
+    };
+    $s(".vp-toc").onclick = () => (sheet ? closeSheetP() : openSheet());
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheetP(); });
+    if (!side) $s(".vp-toc").remove();
+
+    // where the reader is: the line a third of the way down the window; the end of the page counts as the end
+    let tops = [], ftTop = 0, ftH = 1;
+    const measure = () => {
+      const r = ft.getBoundingClientRect();
+      ftTop = r.top + scrollY; ftH = Math.max(1, ft.offsetHeight);
+      tops = marks.map((m) => m.getBoundingClientRect().top + scrollY - ftTop);
+    };
+    const posNow = () => {
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4 && scrollY > 0) return 1;
+      return Math.max(0, Math.min(1, (scrollY + innerHeight * 0.33 - ftTop) / ftH));
+    };
+    const secAt = (p) => { let k = 0; const y = p * ftH; tops.forEach((t, i) => { if (t <= y + 2) k = i; }); return k; };
+    const secEnd = (k) => (k + 1 < tops.length ? tops[k + 1] / ftH : 1);
+
+    let state = { pos: 0, furthest: 0, section: "", updated: 0 };
+    if (R.resume) try { state = Object.assign(state, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { /* none */ }
+    let offer = null;            // the saved place, while "Continue from …" is on offer
+    let moved = false;           // the reader has scrolled since the page opened
+
+    const draw = () => {
+      const p = posNow(), k = secAt(p);
+      $s(".vp-sec").textContent = label(k) || "";
+      $s(".vp-pct").textContent = Math.round(p * 100) + "%";
+      const left = (1 - p) * total;
+      $s(".vp-left").textContent = p >= 0.995 ? "finished" : p < 0.01 ? `about ${mins(total)} min read` : `about ${mins(left)} min left`;
+      $s(".vp-bar i").style.width = (p * 100).toFixed(1) + "%";
+      const far = Math.max(state.furthest || 0, moved ? p : 0);
+      items.forEach((li, i) => { li.classList.toggle("cur", i === k); li.classList.toggle("read", far >= secEnd(i) - 0.003); });
+      return { p, k };
+    };
+
+    // keeping the place: this browser at once; the server every few seconds while reading, and when the page goes away
+    const canSync = () => R.resume && (!ME.hosted || ME.user);
+    const send = (keepalive) => {
+      if (!canSync() || !state.updated) return;
+      fetch("/api/reading/" + caseId, { method: "PUT", keepalive: !!keepalive, credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": ME.token || "" },
+        body: JSON.stringify({ pos: state.pos, furthest: state.furthest, section: state.section, updated: state.updated }) }).catch(() => {});
+    };
+    let lastSent = 0, sendT = 0, dirty = false;
+    const keep = (p, k) => {
+      if (!R.resume) { if (p > 0.15) resumeHint(); return; }
+      if (offer && p <= offer.pos) return;        // a glance at the top doesn't lose the saved place
+      if (offer && p > offer.pos) hideOffer();
+      state = Object.assign({ pos: +p.toFixed(4), furthest: +Math.max(state.furthest || 0, p).toFixed(4), section: short(k), updated: Math.floor(Date.now() / 1000) }, ROW);
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* full or private */ }
+      dirty = true;
+      clearTimeout(sendT);
+      const wait = Math.max(0, 8000 - (Date.now() - lastSent));
+      sendT = setTimeout(() => { lastSent = Date.now(); dirty = false; send(); }, Math.max(wait, 1500));
+    };
+    const flush = () => { if (dirty) { dirty = false; clearTimeout(sendT); send(true); } };
+    addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+
+    let raf = 0;
+    addEventListener("scroll", () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0; moved = true;
+        const { p, k } = draw();
+        if (p > 0.01 || state.updated) keep(p, k);
+      });
+    }, { passive: true });
+    const remeasure = () => { measure(); draw(); };
+    addEventListener("resize", remeasure);
+    new ResizeObserver(remeasure).observe(ft);         // text size, fonts arriving, annotations
+    measure(); draw();
+
+    // "Continue from …": the newer of this browser's place and the account's
+    const scrollToPos = (p) => {
+      measure();
+      const y = ftTop + p * ftH - innerHeight * 0.33;
+      scrollTo({ top: Math.max(0, y), behavior: "auto" });
+    };
+    function hideOffer() { offer = null; $s(".vp-offer").hidden = true; strip.classList.remove("offering"); }
+    const showOffer = (s) => {
+      offer = s;
+      const o = $s(".vp-offer");
+      const where = s.section ? `<b lang="ne">${esc(s.section)}</b> · ` : "";
+      o.innerHTML = `<span>You were reading ${where}${Math.round(s.pos * 100)}%</span>
+        <button type="button" class="btn small primary" data-go>Continue</button><button type="button" class="btn small" data-x>Start from the top</button>`;
+      o.hidden = false; strip.classList.add("offering");
+      o.querySelector("[data-go]").onclick = () => { const p = s.pos; hideOffer(); scrollToPos(p); };
+      o.querySelector("[data-x]").onclick = () => { hideOffer(); };
+    };
+    // signed out on the website: resuming needs an account, so once well into the text, say so (until dismissed)
+    let hinted = false;
+    function resumeHint() {
+      if (hinted || offer || !ME.hosted || ME.user) return;
+      hinted = true;
+      try { if (localStorage.getItem("najirkosh-resume-hint") === "off") return; } catch (e) { /* show it */ }
+      const o = $s(".vp-offer");
+      o.innerHTML = `<span>Create a free account to see how far you've read, the outline of each judgement, and to pick up where you left off on any device.</span>
+        <a class="btn small primary" href="/signup?next=${here()}">Create a free account</a><a class="btn small" href="/login?next=${here()}">Sign in</a>
+        <button type="button" class="btn small" data-x aria-label="Not now">×</button>`;
+      o.hidden = false; strip.classList.add("offering");
+      o.querySelector("[data-x]").onclick = () => {
+        o.hidden = true; strip.classList.remove("offering");
+        try { localStorage.setItem("najirkosh-resume-hint", "off"); } catch (e) { /* ignore */ }
+      };
+    }
+    (async () => {
+      if (!R.resume) return;
+      let saved = state.updated ? state : null;
+      if (canSync()) {
+        const r = await fetch("/api/reading/" + caseId, { credentials: "same-origin" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+        const srv = r && r.item;
+        if (srv && (!saved || srv.updated > saved.updated)) {
+          saved = srv;
+          state = Object.assign({}, srv, ROW, { furthest: Math.max(srv.furthest || 0, state.furthest || 0) });
+          try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+        } else if (saved && (!srv || saved.updated > srv.updated)) send();     // this browser read further offline / before signing in
+      }
+      draw();
+      const jumped = location.hash.length > 1 || new URLSearchParams(location.search).has("hl");
+      if (saved && saved.pos > 0.03 && saved.pos < 0.985 && !jumped && posNow() < saved.pos - 0.02) showOffer(saved);
+    })();
+  });
+})();
+
+// Case card: hovering (or focusing) a judgement in the side lists ("Precedents it cites", "Later judgements citing it")
+// shows its card: number, subject, type, parties, reference and date, outcome, its first headnote (as stored), and how
+// many later judgements cite it. Mouse and keyboard only; on touch screens the link just opens the case.
+(() => {
+  if (!window.matchMedia("(hover: hover)").matches) return;
+  const NUMS = "०१२३४५६७८९", NE = (x) => String(x ?? "").replace(/[0-9]/g, (c) => NUMS[c]);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  const cache = new Map();
+  const card = document.createElement("div");
+  card.className = "vw-card"; card.setAttribute("role", "tooltip"); card.hidden = true;
+  document.body.appendChild(card);
+  let cur = null, showT = 0, hideT = 0;
+  const get = (id) => {
+    if (!cache.has(id)) cache.set(id, fetch("/api/viewer/card/" + id).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    return cache.get(id);
+  };
+  const draw = (d) => {
+    // the same parts and look as a card in the search page's list (static/app.js renderKeyList)
+    const tag = (t) => {
+      const col = t.t === "area" ? `var(--fam-${d.fam})` : t.t === "law" ? `var(--${t.law === "prov" ? "sec" : "act"})` : "";
+      return `<span class="atag ${t.t}${t.s ? " " + t.s : ""}${t.u ? " unc" : ""}${col ? " col" : ""}"${col ? ` style="--tc:${col}"` : ""} title="${esc(t.en)}">${esc(NE(t.l))}</span>`;
+    };
+    card.innerHTML = `<div class="kt"><span class="nn">नि.नं. ${esc(NE(d.dn))}</span> ${esc(d.subject)}</div>
+      ${d.tags.length ? `<div class="rtags">${d.tags.map(tag).join("")}</div>` : ""}
+      <div class="kr">${esc(d.ref)}${d.year ? ` · ${esc(NE(d.year))}` : ""}${d.bench ? ` · ${esc(d.bench)}` : ""}${d.outcome ? ` · ${esc(d.outcome)}` : ""}</div>
+      <div class="kc"><i class="fam" style="background:var(--fam-${d.fam})"></i><span>cited by later judgements</span><span class="dots"></span><b>${esc(NE(d.cited_by))}</b></div>
+      ${d.parties ? `<div class="kparty">${esc(d.parties)}</div>` : ""}
+      ${d.key ? `<div class="kp">${esc(NE(d.key))}</div>` : ""}`;
+  };
+  const place = (a) => {
+    const r = a.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
+    let x = r.left - w - 14;                      // to the left of the side list, over the margin, not the text being read
+    if (x < 8) x = Math.min(window.innerWidth - w - 8, r.left);
+    let y = Math.max(8, Math.min(r.top - 12, window.innerHeight - h - 8));
+    if (x === Math.min(window.innerWidth - w - 8, r.left)) y = r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6;
+    card.style.left = x + "px"; card.style.top = y + "px";
+  };
+  const show = (a) => {
+    clearTimeout(hideT); clearTimeout(showT);
+    showT = setTimeout(async () => {
+      const d = await get(a.dataset.card);
+      if (!d || cur !== a) return;
+      draw(d); card.hidden = false; place(a); card.classList.add("on");
+    }, 220);
+  };
+  const hide = () => { clearTimeout(showT); hideT = setTimeout(() => { card.classList.remove("on"); card.hidden = true; cur = null; }, 160); };
+  const pick = (e) => e.target.closest && e.target.closest("a[data-card]");
+  document.addEventListener("mouseover", (e) => { const a = pick(e); if (a && a !== cur) { cur = a; show(a); } });
+  document.addEventListener("mouseout", (e) => { const a = pick(e); if (a && !a.contains(e.relatedTarget) && !card.contains(e.relatedTarget)) hide(); });
+  document.addEventListener("focusin", (e) => { const a = pick(e); if (a) { cur = a; show(a); } });
+  document.addEventListener("focusout", (e) => { if (pick(e)) hide(); });
+  card.addEventListener("mouseenter", () => clearTimeout(hideT));
+  card.addEventListener("mouseleave", hide);
+  addEventListener("scroll", () => { if (!card.hidden) hide(); }, { passive: true });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !card.hidden) hide(); });
 })();
