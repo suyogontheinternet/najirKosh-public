@@ -701,6 +701,8 @@ body.is-searching #viewbar, body.is-searching #legendbox, body.is-searching #gra
 #keylist.compact .km { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #keylist.compact .kc { grid-column: 3; grid-row: 1 / span 2; margin: 0; padding: 2px 0 0 6px; font-size: 13px; }
 #keylist.compact .kc span { display: none; }
+#keylist.compact .kc.kdate { grid-row: 1; font-size: 11px; }   /* Most recent: the date beside the title, the line under it keeps the full width */
+#keylist.compact li:has(.kdate) .km { grid-column: 2 / span 2; }
 #keylist.compact .more { display: block; }
 /* footer: one line */
 #sidebar footer { margin-top: 14px; font-size: 11px; }
@@ -938,3 +940,6 @@ body.phone .rajoin { padding: 10px 9px; }
 #continue { margin: 0 0 14px; }
 #continue.hidden { display: none; }
 #continue .cr-t { font-size: 14px; }
+
+/* a judgement from the Supreme Court's website, not NKP */
+.scmark { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; color: var(--ink-2); white-space: nowrap; }

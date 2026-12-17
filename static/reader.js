@@ -367,6 +367,7 @@
   });
   // where a kept highlight is now: its offsets if the words there still match, else the same words nearest to it
   function locate(n) {
+    if (!n.quote.trim()) return null;        // a pin from a scanned copy NKP's text has replaced: no words to look for
     const text = index().text;
     if (text.slice(n.start, n.end) === n.quote) return [n.start, n.end];
     let best = -1, i = text.indexOf(n.quote);
@@ -389,25 +390,15 @@
 
   // the toolbar over a selection: colours, Note, Copy with citation
   let selBar = null, selRange = null;
-  function closeSelBar() { if (selBar) { selBar.remove(); selBar = null; } dictChip(); }
-  // The legal dictionary's शब्दकोश chip (dictionary.js) shows for the same selection. While this bar is up the chip
-  // goes into it as a button instead, so the two never cover each other; a tap on it is a tap on the chip.
-  // (dictionary.js loads after this file and adds the chip then: looked up when needed, watched once found)
-  let chip = null;
-  function dictChip() {
-    if (!chip) {
-      chip = document.getElementById("dict-chip");
-      if (!chip) return;
-      new MutationObserver(dictChip).observe(chip, { attributes: true, attributeFilter: ["class"] });
-    }
-    const offered = !chip.classList.contains("hidden");
-    chip.style.visibility = selBar && offered ? "hidden" : "";
-    if (!selBar) return;
-    const b = selBar.querySelector("[data-dict]");
-    if (offered && !b) {
-      selBar.insertAdjacentHTML("beforeend", `<button type="button" data-dict="1" lang="ne" title="Look up the selected words in the Law Commission's legal dictionary">शब्दकोश</button>`);
-      if (selBar.classList.contains("docked")) redock();
-    } else if (!offered && b) b.remove();
+  function closeSelBar() { if (selBar) { selBar.remove(); selBar = null; } }
+  // The legal dictionary (dictionary.js) is offered in this bar, for a word or short phrase, instead of by its own
+  // floating chip (which stays away from the judgement's text), so the two never sit on each other.
+  document.documentElement.classList.add("rd-selbar-on");
+  const DEVA = /[\u0900-\u097F]/;
+  function dictWords(text) {
+    const t = text.replace(/\s+/g, " ").trim();
+    if (!window.najirKoshDictionary || !t || t.length > 80 || t.split(" ").length > 8) return "";
+    return DEVA.test(t) || /^[A-Za-z][A-Za-z '\-]*$/.test(t) ? t : "";
   }
   document.addEventListener("mouseup", (e) => { if (!(e.target.closest && e.target.closest(".rd-selbar, .rd-notepop"))) setTimeout(selectionChanged, 10); });
   document.addEventListener("keyup", (e) => { if (e.shiftKey || e.key === "Shift") setTimeout(selectionChanged, 10); });
@@ -418,8 +409,12 @@
   const TOUCH = matchMedia("(pointer: coarse)").matches || "ontouchstart" in window;
   let selTimer = 0;
   if (TOUCH) document.addEventListener("selectionchange", () => {
+    if (selBar) selBar.classList.add("moving");     // out of the way while the handles are dragged
     clearTimeout(selTimer);
-    selTimer = setTimeout(() => { const s = getSelection(); if (s && !s.isCollapsed) selectionChanged(); }, 350);
+    selTimer = setTimeout(() => {
+      const s = getSelection();
+      if (s && !s.isCollapsed) selectionChanged(); else if (selBar) selBar.classList.remove("moving");
+    }, 350);
   });
   function selectionChanged() {
     const sel = getSelection();
@@ -432,22 +427,34 @@
     closeSelBar();
     selBar = document.createElement("div");
     selBar.className = "rd-pop rd-selbar" + (TOUCH ? " touch" : ""); selBar.setAttribute("role", "toolbar"); selBar.setAttribute("aria-label", "Highlight"); selBar.setAttribute("lang", "en");
-    selBar.innerHTML = (canNote ? `${COLOURS.map((c) => `<button type="button" class="sw c-${c}" data-c="${c}" title="Highlight (${c})" aria-label="Highlight ${c}"></button>`).join("")}
-      <button type="button" data-note="1">Note</button>` : "") + `<button type="button" data-copy="1">Copy with citation</button>`;
+    const dw = dictWords(words);
+    selBar.innerHTML = (canNote ? `<span class="sb-group" role="group" aria-label="Highlight">${COLOURS.map((c) => `<button type="button" class="sw c-${c}" data-c="${c}" title="Highlight (${c})" aria-label="Highlight ${c}"></button>`).join("")}</span>
+      <button type="button" data-note="1" title="Highlight and write a note">✎ Note</button>` : "")
+      + `<button type="button" data-copy="1" title="Copy with the case's citation and link">${TOUCH ? "Copy" : "Copy with citation"}</button>`
+      + (dw ? `<button type="button" data-dict="1" title="Look up in the Law Commission's legal dictionary"><span lang="ne">शब्दकोश</span></button>` : "");
+    selBar.dataset.words = dw;
     document.body.append(selBar);
-    if (TOUCH) dock(selBar);    // at the foot of the screen: clear of the phone's copy menu and the शब्दकोश chip
-    else {
-      const rect = r.getBoundingClientRect();
-      selBar.style.left = Math.max(8, Math.min(rect.left + rect.width / 2 - selBar.offsetWidth / 2, innerWidth - selBar.offsetWidth - 8)) + scrollX + "px";
-      selBar.style.top = (rect.top > 60 ? rect.top - selBar.offsetHeight - 8 : rect.bottom + 8) + scrollY + "px";
-    }
-    dictChip();
+    placeBar(r);
     clearDictPop(r);
     selBar.addEventListener("mousedown", (ev) => ev.preventDefault());       // keep the selection
     // a tap acts at once (the tap itself may clear the selection before its click arrives); its click is then ignored
     let tapped = false;
     selBar.addEventListener("pointerdown", (ev) => { if (ev.pointerType !== "mouse" && ev.target.closest("button")) { ev.preventDefault(); tapped = true; onSelBar(ev); } });
     selBar.addEventListener("click", (ev) => { if (tapped) { tapped = false; return; } onSelBar(ev); });
+  }
+  // Beside the words. With a mouse, above them. On a touch screen below them, clear of the phone's own copy menu
+  // (above the words) and of the selection handles (just under them); above only when there is no room below.
+  function placeBar(r) {
+    const rect = r.getBoundingClientRect(), w = selBar.offsetWidth, h = selBar.offsetHeight;
+    const vv = window.visualViewport, top0 = vv ? vv.offsetTop : 0, bottom0 = top0 + (vv ? vv.height : innerHeight);
+    let y;
+    if (TOUCH) {
+      const gap = 30;                                  // the handles hang about this far below the last line
+      y = rect.bottom + gap + h <= bottom0 - 8 ? rect.bottom + gap : rect.top - h - 64 >= top0 + 8 ? rect.top - h - 64 : bottom0 - h - 8;
+    } else y = rect.top - h - 8 >= top0 + 4 ? rect.top - h - 8 : rect.bottom + 8;
+    const x = Math.max(8, Math.min(rect.left + rect.width / 2 - w / 2, innerWidth - w - 8));
+    selBar.style.left = x + scrollX + "px";
+    selBar.style.top = y + scrollY + "px";
   }
   // an open dictionary box never lies under the bar: the bar moves below the words, or else the box closes
   function clearDictPop(range) {
@@ -458,6 +465,18 @@
     if (!hits()) return;
     if (!TOUCH) { selBar.style.top = range.getBoundingClientRect().bottom + 8 + scrollY + "px"; if (!hits()) return; }
     document.getElementById("dict-close").click();
+  }
+  // a box by the words on a phone: when the keyboard comes up and would cover it, the page scrolls it into sight
+  function keepInSight(el) {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const check = () => {
+      if (!el.isConnected) { vv.removeEventListener("resize", check); return; }
+      const r = el.getBoundingClientRect(), bottom = vv.offsetTop + vv.height;
+      if (r.bottom > bottom - 8) scrollBy(0, Math.min(r.bottom - bottom + 8, r.top - vv.offsetTop - 8));
+    };
+    vv.addEventListener("resize", check);
+    el.querySelector("textarea").addEventListener("focus", () => setTimeout(check, 350));
   }
   // touch screens: a bar or box kept at the foot of what is visible, above the on-screen keyboard when it is up
   const docked = new Set();
@@ -477,8 +496,11 @@
   addEventListener("resize", redock);
   async function onSelBar(e) {
     const b = e.target.closest("button"); if (!b || !selRange) return;
-    if (b.dataset.dict) {      // the selection then goes, as on phones: else the chip would come back over the box
-      closeSelBar(); closeNote(); if (chip) chip.click(); getSelection().removeAllRanges(); return;
+    if (b.dataset.dict) {      // the box opens by the words; the selection goes (and with it the phone's copy menu)
+      const words = selBar.dataset.words, rect = selRange.getBoundingClientRect();
+      closeSelBar(); closeNote(); getSelection().removeAllRanges();
+      if (window.najirKoshDictionary && words) window.najirKoshDictionary.lookUp(words, rect);
+      return;
     }
     if (b.dataset.copy) {
       const { plain, rich } = citedCopy(selRange.toString());
@@ -527,7 +549,8 @@
       <textarea rows="4" placeholder="Your note on this passage" aria-label="Your note">${esc(n.note)}</textarea>
       <div class="np-row"><button type="button" class="btn small primary np-save">Save note</button><button type="button" class="btn small np-close">Close</button><span class="np-state"></span></div>`;
     document.body.append(notePop);
-    if (TOUCH) dock(notePop); else place(notePop, mk);
+    place(notePop, mk);         // by the highlight; on a phone kept in sight above the keyboard (keepInSight)
+    if (TOUCH) keepInSight(notePop);
     const ta = notePop.querySelector("textarea");
     ta.focus();
     const state = notePop.querySelector(".np-state");
@@ -572,7 +595,7 @@
     }
     const list = NOTES.slice().sort((a, b) => a.start - b.start);
     box.innerHTML = `<h2><span lang="ne">मेरा टिप्पणी</span> <span class="en" lang="en">Your highlights</span> <span class="count">${NE(list.length)}</span></h2>
-      <ul>${list.map((n) => `<li class="c-${n.colour}"><a href="#n-${n.id}" data-nid="${n.id}"><span class="mq" lang="ne">${esc(n.quote.length > 110 ? n.quote.slice(0, 110) + "…" : n.quote)}</span>${
+      <ul>${list.map((n) => `<li class="c-${n.colour}"><a href="#n-${n.id}" data-nid="${n.id}"><span class="mq" lang="ne">${esc(n.quote.length > 110 ? n.quote.slice(0, 110) + "…" : n.quote)}</span>${n.page ? `<span class="meta" lang="en">made on page ${NE(n.page)} of the court's scan</span>` : ""}${
         n.note ? `<span class="mn" lang="ne">${esc(n.note.length > 140 ? n.note.slice(0, 140) + "…" : n.note)}</span>` : ""}${n.lost ? `<span class="meta" lang="en">can't be placed in the text now</span>` : ""}</a></li>`).join("")}</ul>
       <p class="meta" lang="en"><a href="/notes">All my notes →</a></p>`;
     box.onclick = (e) => {
@@ -626,7 +649,7 @@
       box.innerHTML = [...by.values()].map((ns) => {
         const c = ns[0];
         return `<article class="mn-case"><h2><a href="${esc(c.path)}" lang="ne">${esc(c.title || c.ref)}</a></h2><p class="meta" lang="ne">${esc(c.ref)} · ${NE(ns.length)}</p>
-          <ul>${ns.sort((a, b) => a.start - b.start).map((n) => `<li class="c-${n.colour}"><a href="${esc(c.path)}#n-${n.id}"><span class="mq" lang="ne">${esc(n.quote)}</span></a>${
+          <ul>${ns.sort((a, b) => a.start - b.start).map((n) => `<li class="c-${n.colour}"><a href="${esc(c.path)}#n-${n.id}"><span class="mq" lang="ne">${esc(n.quote)}</span>${n.page ? `${n.quote ? " " : ""}<span class="meta" lang="en">${n.quote ? "" : "Pinned note, "}page ${NE(n.page)}</span>` : ""}</a>${
             n.note ? `<p class="mn">${esc(n.note)}</p>` : ""}</li>`).join("")}</ul></article>`;
       }).join("");
     })();

@@ -410,7 +410,11 @@ BENCH_JUDGE_RX = re.compile(r"^\s*मा\s*\.\s*(?:जि\s*\.\s*)?न्या\
 SC_BENCH_RX = re.compile(r"^\s*सर्वोच्च\s*अदालत\S*\s*,?\s*(?:संयुक्त|पूर्ण|विशेष|एकल|डिभिजन|वृहत्|बृहत्)?\s*(?:इजलास|इजलाश|बेञ्च|बेन्च)\S*\s*(?:[:ः]|मा\s|$)")
 # 2026-12-08: not the "नियम २" inside "नियम ९१ को उपनियम २" (that is नियम 91(2), group 3); "७७ख.(२)" with the
 # full stop before the bracket is 77ख(2)
-PROV_RX = re.compile(r"(?<!उप)(?<!उप )(दफा|धारा|नियम|अनुसूची)\s*-?\s*(\d+[क-ह]?(?:\.?\s*\(\s*[\d" + DEV + r"]{1,3}\s*\))?)"
+# 2026-12-16: the letter of a section number ("18क"), and not the first letter of a word typed without a space:
+# "47बमोजिम" is 47 (it was read as 47ब), "69को" is 69 (not 69क), "32र 107" is 32 and 107; "18कबमोजिम" is still 18क
+SEC_LETTER = (r"(?:(?!र)[क-ह](?=(?:खण्ड?|को|का|की|ले|लाई|मा|बाट|बमोजिम|अनुसार|अन्तर्गत|समेत|द्वारा|सँग|संग|सम्म|भन्दा|विपरीत|तर्फ)*"
+              r"(?:[^ऀ-ॣॱ-ॿ]|$)))?")   # "24घ1" keeps its घ
+PROV_RX = re.compile(r"(?<!उप)(?<!उप )(दफा|धारा|नियम|अनुसूची)\s*-?\s*(\d+" + SEC_LETTER + r"(?:\.?\s*\(\s*[\d" + DEV + r"]{1,3}\s*\))?)"
                      r"(?:\s*(?:को|का)\s*उप\s*(?:दफा|धारा|नियम)\s*\(?\s*(\d{1,3})(?!\d)(?:\s*\))?)?")
 
 
@@ -424,6 +428,45 @@ def prov_num(m):
     if m.group(3) and "(" not in num:
         num += "(%s)" % m.group(3)
     return num
+
+
+# 2026-12-17: rules numbered chapter.rule ("नि.से.नि., 2021 को नियम 10.1(5)", "विनियम 11.3.5"): नियम 10.1, not नियम 10
+_DEC = r"\d{1,2}(?:\.\d{1,2})+(?![\d।/])"
+DEC_RX = re.compile(r"(" + _DEC + r")(?:\s*\(\s*([\d" + DEV + r"]{1,3})\s*\)|\s*को\s*उप\s*(?:नियम|दफा)\s*\(?\s*(\d{1,3})(?!\d)(?:\s*\))?)?")
+# the number itself in brackets, right after the law's name: "नागरिकता ऐन, 2020 को दफा (3क)", "ऐनको दफा (9)(1)".
+# Only there: "दफा 65 को दफा (1)" and "13 नं. को देहाय दफा (1)" are sub-sections (2026-12-17)
+BRACKET_RX = re.compile(r"(?<![" + DEV + r"])(दफा|धारा|नियम)\s*\(\s*(\d{1,3}\s*(?:(?!र)[क-ह])?)\s*\)(?!\s*\d)"
+                        r"(?:\s*\(\s*([\d" + DEV + r"]{1,3})\s*\)|\s*(?:को|का)\s*उप\s*(?:दफा|धारा|नियम)\s*\(?\s*(\d{1,3})(?!\d)(?:\s*\))?)?")
+
+
+def prov_refs(text):
+    """Every "दफा / धारा / नियम / अनुसूची N" in the text, in order: [(start, end, kind, number, dec)]. dec is (end, number)
+    when the number goes on with a point ("10.1(5)"); pick_num() says which of the two it is once the law is known."""
+    out = []
+    for m in PROV_RX.finditer(text):
+        dec = None
+        d = DEC_RX.match(text, m.start(2)) if m.group(1) != "अनुसूची" else None
+        if d:
+            sub = d.group(2) or d.group(3)
+            dec = (d.end(), d.group(1) + ("(%s)" % sub if sub else ""))
+        out.append((m.start(), m.end(), m.group(1), prov_num(m), dec))
+    for m in BRACKET_RX.finditer(text):
+        if SCHED_AFTER_LAW_RX.search(text[max(0, m.start() - 40):m.start()]):
+            sub = m.group(3) or m.group(4)
+            out.append((m.start(), m.end(), m.group(1), re.sub(r"\s", "", m.group(2)) + ("(%s)" % sub if sub else ""), None))
+    return sorted(out, key=lambda x: x[:2])
+
+
+def pick_num(ref, law):
+    """(end, number) of a prov_refs() item under this law. A नियमावली or विनियमावली numbers its rules 10.1; an act's
+    "दफा 8.1" is दफा 8 (its sub-section 1), as before. With no law known, the word नियम decides."""
+    from .seclink import RULES_RX
+    start, end, kind, num, dec = ref
+    if dec and (RULES_RX.search(law) if law else kind == "नियम"):
+        return dec
+    return end, num
+
+
 MAHAL_RX = re.compile(r"([" + DEV + r"]+(?:\s[" + DEV + r"]+)?)\s*(?:को|सम्बन्धी)\s*महलको\s*(\d+[क-ह]?(?:\s*\(\d\))?)\s*(?:नं|नम्बर)")
 # a colon between two letters is the visarga typed as ":" ("अन्त:शुल्क नियमावली"); without it the name was cut to
 # "शुल्क नियमावली", a law that doesn't exist (2026-12-08, नि.नं. 10423)
@@ -508,34 +551,35 @@ def extract_provisions(text, finder, decided=None, notes=None):
     """(provisions, acts). Laws are read by nkp/lawfind.py (with or without the year written; `decided` = the
     decision year, BS, picks the version when no year is written, and those picks go into `notes`).
     The older year-only finder is the fallback for names not on the known list."""
-    from . import lawfind, seclink
+    from . import brackets, lawfind, seclink
+    text = brackets.reading(text)      # a few judgements have "12(2)" as "12920"
     sc = lawfind.load().scan(text, decided)
     provs, acts = [], []
     last_act = None
 
     def act_at(pos, kind):
-        a = sc.nearest(pos) or finder.nearest(text, pos)
+        a = sc.nearest(pos, kind=kind) or finder.nearest(text, pos)
         if not a and kind == "धारा" and re.search(r"संविधान", text[max(0, pos - 60):pos]):
             a = "नेपालको संविधान"
         return a
 
     found = []
-    for m in PROV_RX.finditer(text):
-        kind, num = m.group(1), prov_num(m)
-        pre = text[max(0, m.start() - 25):m.start()]
+    for ref in prov_refs(text):
+        start, _, kind, num, _ = ref
+        pre = text[max(0, start - 25):start]
         if kind == "अनुसूची":
             # only right after the law's own name ("…नियमावली, 2050 को अनुसूची 2"): "तलवमानको अनुसूची 2" is a
             # government decision's schedule, and "उक्त ऐनको अनुसूची" only a probable reading (2026-12-08)
-            act = act_at(m.start(), kind) if SCHED_AFTER_LAW_RX.search(text[max(0, m.start() - 40):m.start()]) else None
+            act = act_at(start, kind) if SCHED_AFTER_LAW_RX.search(text[max(0, start - 40):start]) else None
         elif re.search(r"(?:ऐ\.|सोही|उक्त|सो)\s*(?:ऐनको|संहिताको|नियमावलीको)\s*$", pre) and last_act:
             act = last_act
         else:
-            act = act_at(m.start(), kind)
+            act = act_at(start, kind)
         if act and not seclink.fits(act, kind):     # a constitution has no दफा, an ऐन no नियम: don't guess
             act = None
         if act:
             last_act = act
-            found.append((m.start(), act, kind, num))
+            found.append((start, act, kind, pick_num(ref, act)[1]))
     for m in PROV_REV_RX.finditer(text):
         act = sc.nearest(m.end(1) + 3) or finder.nearest(text, m.end(1) + 3)
         if act:
@@ -550,13 +594,12 @@ def extract_provisions(text, finder, decided=None, notes=None):
         for n in set(acts):
             if n in sc.notes:
                 notes[n] = sc.notes[n]
-    for m in MAHAL_RX.finditer(text):
-        words = [w for w in m.group(1).split() if w not in ("ऐन", "मुलुकी", "ऐ.", "ऐ", "उक्त", "सोही", "र", "तथा", "को")]
-        if not words:
-            continue
-        chap = " ".join(words)
+    # मुलुकी ऐन by महल and नं., "अ.बं. / अ.वं. 202 नं." included, read as the judgement viewer reads them (2026-12-16)
+    from . import mahal
+    chapters = mahal.cited(text)
+    if chapters:
         acts.append("मुलुकी ऐन")
-        provs.append("मुलुकी ऐन — %sको महल %s नं." % (chap, re.sub(r"\s+", "", m.group(2))))
+        provs.extend(chapters)
     return provs, acts
 
 
@@ -738,7 +781,7 @@ def parse(cid, html, listing=None, site_tags=None, finder=None):
 
     # relied precedents block + citations anywhere in text
     cites = {}
-    ctext = text.replace("।", ".")  # some pages write ने।का।प। नि।नं।
+    ctext = brackets.reading(text).replace("।", ".")  # some pages write ने।का।प। नि।नं।
     for m in CITE_RX.finditer(ctext):
         dn = int(m.group(3))
         cites.setdefault(dn, {"year": int(m.group(1)), "issue": int(m.group(2)) if m.group(2) else None,
@@ -907,13 +950,13 @@ def run(con=None):
     unify_acts(parsed)
     unify_judges(parsed)
     unify_institutions(parsed)
-    con.execute("DELETE FROM cases")
+    con.execute("DELETE FROM cases WHERE id < 1000000")     # the court-website ones stay (nkp/scweb/importer.py)
     for o in parsed:
         blob = " ".join([o["subject"] or "", " ".join(o["case_numbers"]), " ".join(o["judges"]),
                          " ".join(o["categories"]), o["procedure"] or "", o["bench"] or "", o["bench_en"] or "",
                          o["site_case_type"] or "", o["site_outcome"] or "", " ".join(o["principle_tags"]),
                          " ".join(i["name"] for i in o["institutions"]),
-                         o["full_text"]])
+                         o["full_text"], brackets.english(o["full_text"])])
         o["search_blob"] = norm(blob).lower()
         vals = [json.dumps(o[c], ensure_ascii=False) if c in JSON_FIELDS else o.get(c) for c in COLS]
         con.execute("INSERT OR REPLACE INTO cases(%s) VALUES (%s)" % (",".join(COLS), ",".join("?" * len(COLS))), vals)
@@ -929,7 +972,7 @@ def store(con, o):
     blob = " ".join([o["subject"] or "", " ".join(o["case_numbers"]), " ".join(o["judges"]),
                      " ".join(o["categories"]), o["procedure"] or "", o["bench"] or "", o["bench_en"] or "",
                      o["site_case_type"] or "", o["site_outcome"] or "", " ".join(o["principle_tags"]),
-                     " ".join(i["name"] for i in o["institutions"]), o["full_text"]])
+                     " ".join(i["name"] for i in o["institutions"]), o["full_text"], brackets.english(o["full_text"])])
     o["search_blob"] = norm(blob).lower()
     vals = [json.dumps(o[c], ensure_ascii=False) if c in JSON_FIELDS else o.get(c) for c in COLS]
     con.execute("INSERT OR REPLACE INTO cases(%s) VALUES (%s)" % (",".join(COLS), ",".join("?" * len(COLS))), vals)

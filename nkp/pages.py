@@ -197,7 +197,7 @@ def describe_cases(ids, brief=False):
     out = {}
     for i in ids:
         r = by_id[i]
-        ref = nkp_ref({"nkp_year": r["year"], "nkp_issue": r["issue"], "decision_no": r["dn"]})
+        ref = nkp_ref({"nkp_year": r["year"], "nkp_issue": r["issue"], "decision_no": r["dn"]}) if r["dn"] else "सर्वोच्च अदालतको वेबसाइट"
         out[i] = {"title": names.get(i) or "", "ref": ref, "path": case_path(i)}
     return out
 
@@ -247,10 +247,11 @@ def _cache_key():
     # the code this process is running (fingerprinted when it started), not the files on disk now: a process still
     # running older code (one not restarted after an update) must not file its pages under the newer code's key
     parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
-    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "reader.css", "reader.js", "home.css", "donate.css")]
-    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "citecontext.py")]   # how sections and parties are read
+    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "citecontext.py", os.path.join("scweb", "shown.py"))]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
+    parts.append(_content(os.path.join(HERE, "printed_brackets.json")))      # brackets read off the printed magazine
     parts.append(site_url())
     return "|".join(parts)
 
@@ -410,6 +411,9 @@ def cut(text, n=155):
 
 
 def nkp_ref(c):
+    if c.get("sc"):                     # not published in NKP: the case number and date stand for it
+        return " · ".join(x for x in ["मुद्दा नं. " + ", ".join(ne(n) for n in c["case_numbers"]) if c.get("case_numbers") else "",
+                                      "मिति " + ne(c["decision_date_bs"]) if c.get("decision_date_bs") else ""] if x) or "सर्वोच्च अदालत"
     if not c.get("nkp_year"):
         return "नि.नं. %s" % ne(c.get("decision_no") or "")
     return "ने.का.प. %s, अङ्क %s, नि.नं. %s" % (ne(c["nkp_year"]), ne(c.get("nkp_issue") or ""), ne(c.get("decision_no") or ""))
@@ -514,56 +518,87 @@ _ISSUE = re.compile(r"(निर्णय|निरूपण|निरुपण|
 _ISSUE_ITEM = re.compile(r"^\(?\s*([0-9०-९]{1,2}|[कखगघङचछजझ])\s*[\).।:]\s*\S")   # (1) 1. 1) "1 ।" (क)
 _SENT_END = re.compile(r"।(?![0-9०-९])")   # not "?" ("… हो होइन ? भन्ने सम्बन्धमा …" runs on), not a date's 2039।3।7
 _ISSUE_LEAD = re.compile(r"(हेर्दा|गर्दा|देख्दा|सुनी)\s*,?\s+")      # "… बहस सुनी मिसिल अध्ययन गरी हेर्दा | <the question>"
+# the question put as a question: "मिले नमिलेको", "हो होइन", "छ छैन", "जारी हुनुपर्ने हो वा होइन", "देहायका प्रश्न"
+_ISSUE_ASKS = re.compile(r"(हो\s*[,?]?\s*(?:वा\s*|कि\s*|अथवा\s*)?होइन|छ\s*[,?]?\s*(?:वा\s*|कि\s*)?छैन|(?:वा|कि)\s*(?:न[\u0900-\u097f]|होइन|छैन)|"
+                         r"मिले\s*[,-]?\s*(?:वा\s*)?न\s*मिले|[\u0900-\u097f]+ने\s*[,-]?\s*(?:वा\s*)?न[\u0900-\u097f]+ने|के\s*(?:कस्तो|कति|रहेछ|हो)|"
+                         r"कसो|प्रश्न(?!लाई|ले)|\?|ने\s*(?:देखिने\s*)?हो(?![\u0900-\u097f])|[्]छ\s*(?:वा|कि)|कुन\s|"
+                         r"(?:भन्ने|सो|सोही)\s*(?:समेतको?\s*|समेतका\s*|मुख्य\s*)?(?:सम्बन्धमा|सम्वन्धमा|विषयमा|नै\s*निर्णय|बारेमा|तर्फ|निर्णय))")
+# someone else's words the judgement is only recounting, told by how the paragraph ends: "… भन्ने माननीय न्यायाधीश श्री …को राय ।",
+# "… भन्ने यस अदालतको मिति … को आदेश ।", "… बहस गर्नुभयो ।" (2026-12-16, नि.नं. 8820: an earlier bench's opinion was taken)
+_RECITED = re.compile(r"(?:भन्ने|भनी).{0,260}(?:राय|आदेश|फैसला|निर्णय)\s*[।.]?\s*$")
+_RECITED_PLEA = re.compile(r"(?:भन्ने|भनी).{0,260}(?:जवाफ|जिकिर|जिकीर|निवेदन|निवेदनपत्र|फिराद|फिरादपत्र|पुनरावेदन|पुनरावेदनपत्र|"
+                           r"प्रतिउत्तर|प्रतिउत्तरपत्र|अभियोगपत्र|अभियोग\s*पत्र|फिराद\s*पत्र|पुनरावेदन\s*पत्र|निवेदन\s*पत्र|प्रतिवेदन|दाबी|दावी|बहस)"
+                           r"\s*(?:(?:समेत\s*)?(?:प्रस्तुत\s*)?गर्नु\s*(?:भयो|भएको\s*(?:छ|हो|थियो))|रहेछ|रहेको|रहेको\s*देखिन्छ|रहेको\s*छ)?\s*[।.]?\s*$")
+# an order about when to hear the case ("छिटो निर्णय गर्नुपर्ने देखिँदा अग्राधिकार दिई पेश गर्नु"), not a question
+_ISSUE_SPEED = re.compile(r"(चाँडो|चाडो|चांडो|छिटो|शीघ्र|शिघ्र|अग्राधिकार|पेसी\s*तोक|पेशी\s*तोक|(?:बृहत|वृहत|बृहद्|पूर्ण)\s*इजलास(?:बाट|मा)\s*(?:निर्णय|निरू|निरु|पेस|पेश))")
 _ISSUE_BACK = re.compile(r"^\s*(सोही|सो|यसै|त्यसै|त्यस|उक्त|यसमा\s+सोही)\s")
 
 
 def issues(lines, secs):
     """[(line, start, end)]: the sentence where the bench states the question(s) it will decide, and the numbered
     questions that follow it, if any. Only after the judgement's आदेश/फैसला heading and before the signatures; never
-    a party's argument ("… भनी बहस …"). The first statement only (later ones restate it)."""
+    a party's argument ("… भनी बहस …"), and never what the judgement is only recounting: an earlier bench's opinion
+    or order, a pleading (_RECITED). The first statement that puts a question ("मिले नमिलेको", "हो होइन", numbered
+    questions); with none, the first statement there is (later ones restate it)."""
     main = next((x[0] for x in secs if x[1] == "main"), None)
     if main is None:
         return []
     stop = next((x[0] for x in secs if x[1] == "close"), len(lines))
+    weak = []
     for i in range(main + 1, stop):
-        line = lines[i]
-        for m in _ISSUE.finditer(line):
-            a = 0
-            for e in _SENT_END.finditer(line, 0, m.start()):
-                a = e.end()
-            nxt = _SENT_END.search(line, m.end())
-            b = nxt.end() if nxt else len(line)
-            colon = min([x for x in (line.find(c, m.end()) for c in (":", "ः", "–", " -", "यो-", "छ-")) if x != -1] or [-1])
-            if colon != -1 and (not nxt or colon < nxt.start()):
-                b = colon + 1
-            if _ISSUE_BACK.match(line[a:]) and a > 0:      # "सोही विषयमा निर्णय …": the question is the sentence before
-                prev = [e.end() for e in _SENT_END.finditer(line, 0, max(0, a - 2))]
-                a = prev[-1] if prev else 0
-            leads = [x.end() for x in _ISSUE_LEAD.finditer(line, a, m.start())]
-            if leads and m.start() - leads[-1] >= 25:   # start at the question itself, after "… अध्ययन गरी हेर्दा"
-                a = leads[-1]
-            sent = line[a:b]
-            if "भनी" in line[m.end():b] or "भन्ने जिकिर" in sent or "बहस" in line[m.end():b]:
-                continue                              # someone's argument, not the bench's own question
-            if len(sent.strip()) < 25:
+        for m in _ISSUE.finditer(lines[i]):
+            out = _issue_at(lines, i, m, stop)
+            if not out:
                 continue
-            while a < b and line[a] == " ":
-                a += 1
-            out = [(i, a, b)]
-            # numbered questions after "देहायका / निम्न … :" (on the lines below, or on the rest of this line)
-            if sent.rstrip().endswith((":", "ः", "–", "-")) or re.search(r"(देहाय|निम्न|निम्नानुसार|तपसिल)", sent):
-                rest = line[b:].strip()
-                if rest:
-                    out.append((i, b, len(line)))
-                    out[0] = (i, a, len(line))
-                    out = out[:1]
-                j = i + 1
-                while j < stop and len(out) < 9 and _ISSUE_ITEM.match(lines[j].strip()) and len(lines[j]) < 900:
-                    k = len(lines[j]) - len(lines[j].lstrip())
-                    out.append((j, k, len(lines[j].rstrip())))
-                    j += 1
-            return out
-    return []
+            a, b = out[0][1], out[0][2]
+            sent, tail = lines[i][a:b], lines[i][max(b - 1, len(lines[i]) - 420):]
+            asks = len(out) > 1 or _ISSUE_ASKS.search(sent)
+            if _ISSUE_SPEED.search(lines[i][max(a, m.start() - 60):b]) and not asks:
+                continue
+            if len(out) == 1 and (_RECITED.search(tail) or (not asks and _RECITED_PLEA.search(tail))):
+                continue
+            if asks:
+                return out
+            weak = weak or out
+    return weak
+
+
+def _issue_at(lines, i, m, stop):
+    """issues() for one match of _ISSUE on line i: [(line, start, end), …], or None when it is someone's argument."""
+    line = lines[i]
+    a = 0
+    for e in _SENT_END.finditer(line, 0, m.start()):
+        a = e.end()
+    nxt = _SENT_END.search(line, m.end())
+    b = nxt.end() if nxt else len(line)
+    colon = min([x for x in (line.find(c, m.end()) for c in (":", "ः", "–", " -", "यो-", "छ-")) if x != -1] or [-1])
+    if colon != -1 and (not nxt or colon < nxt.start()):
+        b = colon + 1
+    if _ISSUE_BACK.match(line[a:]) and a > 0:      # "सोही विषयमा निर्णय …": the question is the sentence before
+        prev = [e.end() for e in _SENT_END.finditer(line, 0, max(0, a - 2))]
+        a = prev[-1] if prev else 0
+    leads = [x.end() for x in _ISSUE_LEAD.finditer(line, a, m.start())]
+    if leads and m.start() - leads[-1] >= 25:   # start at the question itself, after "… अध्ययन गरी हेर्दा"
+        a = leads[-1]
+    sent = line[a:b]
+    if "भनी" in line[m.end():b] or "भन्ने जिकिर" in sent or "बहस" in line[m.end():b]:
+        return None                              # someone's argument, not the bench's own question
+    if len(sent.strip()) < 25:
+        return None
+    while a < b and line[a] == " ":
+        a += 1
+    out = [(i, a, b)]
+    # numbered questions after "देहायका / निम्न … :" (on the lines below, or on the rest of this line)
+    if sent.rstrip().endswith((":", "ः", "–", "-")) or re.search(r"(देहाय|निम्न|निम्नानुसार|तपसिल)", sent):
+        rest = line[b:].strip()
+        if rest:
+            out = [(i, a, len(line))]
+        j = i + 1
+        while j < stop and len(out) < 9 and _ISSUE_ITEM.match(lines[j].strip()) and len(lines[j]) < 900:
+            k = len(lines[j]) - len(lines[j].lstrip())
+            out.append((j, k, len(lines[j].rstrip())))
+            j += 1
+    return out
 
 
 # where the court takes up each numbered question ("पहिलो प्रश्नतर्फ विचार गर्दा", "प्रश्न नं. 2 को सम्बन्धमा") and its
@@ -573,7 +608,24 @@ _ORD = ["पहिलो", "दोस्रो|दोश्रो|दोस्�
         "आठौं|आठौँ", "नवौं|नवौँ"]
 _DEV = "०१२३४५६७८९"
 _FINAL = re.compile(r"(ठहर्छ|ठहर्दछ|ठहर्‍याइएको\s*छ|ठहर्याइएको\s*छ|ठहर्‍याइदिएको\s*छ|आदेश\s*जारी\s*हुने|खारेज\s*हुने|सदर\s*हुने|"
-                    r"उल्टी\s*हुने|बदर\s*हुने|जारी\s*गरिदिएको\s*छ|खारेज\s*गरिदिएको\s*छ|बदर\s*गरिदिएको\s*छ)")
+                    r"उल्टी\s*हुने|बदर\s*हुने|जारी\s*गरिदिएको\s*छ|खारेज\s*गरिदिएको\s*छ|बदर\s*गरिदिएको\s*छ|"
+                    r"ठर्हछ|ठहर्‍छ)")
+# the same in other words ("… फैसला सदर हुन्छ", "परमादेश जारी गरिएको छ"): used when _FINAL finds no order of this bench's
+# own, so that "… बदर हुने ठहर्छ । … परमादेश जारी गरिएको छ ।" still shows the decision and not the direction after it
+_FINAL2 = re.compile(r"(?:सदर|बदर|उल्टी|खारेज)\s*(?:हुन्छ|गरिन्छ|गरिएको\s*छ|गरी\s*दिएको\s*छ)|जारी\s*(?:गरिएको|गरी\s*दिएको)\s*छ")
+# weaker words that also close old judgements ("… ठहर्याएको मिलेको देखिएन", "दावी पुग्न सक्दैन"): used only when all that
+# _FINAL and _FINAL2 find is another court's decision told again
+_CLOSING = re.compile(r"(?:(?:मनासि[बव]|मुनासि[बव]|मिलेको|मिलेकै)\s*(?:नै\s*)?(?:छैन|छ(?![ऀ-ॿ])|देखिन्छ|देखिँदैन|देखिएन|देखियो)"
+                      r"|(?:पुग्न|लाग्न)\s*(?:सक्दैन|सक्तैन|सकिएन|मिलेन|मिल्दैन|परेन|पर्दैन|देखिएन))")
+# "… खारेज हुने ठहर्छ भन्ने समेत सप्तरी अपीलको फैसला ।", "… भन्ने मा.न्या.को राय ।": somebody else's words, whole sentence
+_QUOTED_ON = re.compile(r"\s*(?:ठहर्छ|ठर्हछ|ठहर्दछ|ठहरी)?\s*[\"”’']?\s*(?:भन्ने|भनी|भनि)")
+_TOLD_SENT = re.compile(r"(?:भन्ने|भनी|भनि).{0,400}(?:फैसला|आदेश|राय|निर्णय|इन्साफ|पर्चा)\s*(?:रहेछ|रहेको)?\s*[।.]?\s*$")
+# the case comes before this bench: what the earlier courts decided is told before it
+_HEARD = re.compile(r"(?:पे[शस]\s*(?:भई|भै|हुन\s*आए|भएको)|रोहवर|बहस\s*(?:समेत\s*)?सुनी|निर्णयतर्फ)")
+# sent on for decision ("… संयुक्त इजलासमा पेश गर्नू ।"): an order too, when it comes after everything _FINAL finds
+_SENT_ON = re.compile(r"इजलास(?:मा|समक्ष)\s*(?:नियमानुसार\s*)?पे[शस]\s*गर्नू?(?=\s*।)")
+# "… केही उल्टी हुने ठहर भएको स्थितिमा", "… सदर हुने भनी": another court's decision told again (2026-12-16, नि.नं. 8820)
+_TOLD_AGAIN = re.compile(r"\s*(?:ठहर\s*)?(?:गरी|गरि|भनी|भनि|भन्ने|गरेको|भएको|भई|भै|ठहर्याएको|ठहर्‍याएको|ठहराएको|ठहर्याई|ठहर्‍याई|ठहराई)")
 
 
 def _answer_rx(k):
@@ -613,18 +665,52 @@ def holding(lines, secs, iss):
         j = next((j for j in range(after, stop) if rx.search(lines[j])), None)
         if j is not None:
             answers[k] = j
-    order = None
-    for j in range(stop - 1, after - 1, -1):
-        ms = list(_FINAL.finditer(lines[j]))
-        if ms:
-            m = ms[-1]
-            ends = _sentence_ends(lines[j])
-            a = max([x for x in ends if x <= m.start()], default=0)
-            b = min([x for x in ends if x > m.end()], default=len(lines[j]))
-            while a < b and lines[j][a] == " ":
-                a += 1
-            order = (j, a, b)
-            break
+    def last(hits):
+        """The last sentence, from the end of the judgement back, with a match of hits(line)."""
+        for j in range(stop - 1, after - 1, -1):
+            ms = hits(lines[j])
+            if ms:
+                m = ms[-1]
+                ends = _sentence_ends(lines[j])
+                a = max([x for x in ends if x <= m.start()], default=0)
+                if a and re.match(r"\s*(?:देखि|हुँदा|हुंदा)", lines[j][a:]):     # a stray "।" inside the sentence
+                    a = max([x for x in ends if x < a], default=0)
+                b = min([x for x in ends if x > m.end()], default=len(lines[j]))
+                while a < b and lines[j][a] == " ":
+                    a += 1
+                return (j, a, b)
+        return None
+
+    def told(l, m):
+        """Is this match inside another court's (or a judge's) decision that the judgement only tells again?"""
+        if _QUOTED_ON.match(l, m.end()):
+            return True
+        ends = _sentence_ends(l)
+        s = max([x for x in ends if x <= m.start()], default=0)
+        e = min([x for x in ends if x > m.end()], default=len(l))
+        return bool(_TOLD_SENT.search(l[s:e]))
+
+    order = last(lambda l: [m for m in _FINAL.finditer(l) if not told(l, m)])
+    heard = next((j for j in range(stop - 1, after - 1, -1) if _HEARD.search(lines[j])), after)
+    retold = last(lambda l: [m for m in _FINAL.finditer(l) if told(l, m)])
+    own = last(lambda l: [m for m in _FINAL.finditer(l) if not told(l, m) and not _TOLD_AGAIN.match(l, m.end())])
+    if order and own and own[0] == order[0]:
+        order = own                      # the same paragraph also has the court's own words
+    if not order or order[0] < heard or order != own:
+        # nothing, or only what was decided before this bench heard the case: its own order comes after that, perhaps
+        # in other words; when all there is is told again, no final order is shown (2026-12-16)
+        for rx in (_FINAL2, _CLOSING):
+            if rx is _CLOSING and not (retold and (not order or order < retold)) and not (order and order != own and order[0] < heard):
+                break
+            hit = last(lambda l: [m for m in rx.finditer(l) if not told(l, m) and not _TOLD_AGAIN.match(l, m.end())])
+            if hit and (hit == order or (hit[0] >= heard and (not order or hit > order))):
+                order = hit
+                break
+        else:
+            order = None
+    sent_on = last(lambda l: list(_SENT_ON.finditer(l)))
+    if sent_on and (sent_on > order if order else retold):
+        order = sent_on
     return {"answers": answers, "order": order}
 
 
@@ -811,8 +897,91 @@ def pdf_name(c):
     return "-".join(bits)
 
 
+def render_scan(c):
+    """A judgement from the Supreme Court's website: the court's title, its scanned pages, and what links to it."""
+    from nkp.scweb import shown
+    cid, sc, path, ref = c["id"], c["sc"], case_path(c["id"]), nkp_ref(c)
+    ix = index()
+    n = sc.get("pages") or 0
+    date = E(ne(c["decision_date_bs"])) if c.get("decision_date_bs") else ""
+    if date and c.get("decision_date_ad"):
+        date += ' <span class="en" lang="en">(%s)</span>' % E(c["decision_date_ad"])
+    machine = ' <span class="unc" title="Read by a program from the scanned pages, so some may be missing or wrong. Check the pages.">read by machine</span>'
+    facts = "".join([
+        _fact("मुद्दा नं.", "Case no.", ", ".join(E(ne(x)) for x in c.get("case_numbers") or [])),
+        _fact("मिति", "Decided", date),
+        _fact("न्यायाधीश", "Judges", ", ".join('<a href="/search?q=%s">%s</a>' % (_q(j), E(j)) for j in c["judges"]) + machine if c.get("judges") else ""),
+        _fact("इजलास", "Bench", E(c["bench"]) + machine if c.get("bench") else ""),
+        _fact("स्रोत", "Source", '<a href="%s" target="_blank" rel="noopener">supremecourt.gov.np</a> <span class="en" lang="en">(not in Nepal Kanoon Patrika as far as NajirKosh can tell, so it has no नि.नं.)</span>' % E(c["url"])),
+        _fact("पृष्ठ", "Pages", ne(n) if n else ""),
+    ])
+    refs = [k["decision_no"] for k in c.get("cited") or [] if ix["by_dn"].get(k["decision_no"])]
+    names = subjects([ix["by_dn"][d][0] for d in refs])
+    lis = "".join('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a></li>' % (
+        dn_path(d), ix["by_dn"][d][0], ne(d), E(names.get(ix["by_dn"][d][0]) or "")) for d in refs)
+    laws = "".join("<li>%s</li>" % E(a) for a in c.get("acts") or [])
+    aside = ""
+    if lis:
+        aside += ('<section class="vw-list"><h2><span lang="ne">उद्धृत नजिरहरू</span> <span class="en" lang="en">Precedents it cites</span>%s</h2><ul>%s</ul></section>' % (machine, lis))
+    if laws:
+        aside += ('<section class="vw-list"><h2><span lang="ne">कानूनहरू</span> <span class="en" lang="en">Laws it names</span>%s</h2><ul>%s</ul></section>' % (machine, laws))
+    summ = (c.get("principles") or [{}])[0].get("text") or ""
+    summ_html = ('<section class="vw-scsum"><h2><span lang="ne">अदालतको वेबसाइटमा लेखिएको सार</span> <span class="en" lang="en">The court website\'s own summary</span></h2>'
+                 '<p lang="ne">%s</p></section>' % E(summ)) if summ else ""
+    read = shown.text(cid)
+    if sc.get("local"):
+        pages_html = "".join('<figure id="p-%d"><div class="pg"><img loading="lazy" width="1300" height="1838" src="/court-pdf/%d/%d.jpg" alt="Page %d of the court\'s scanned judgement"></div>'
+                             '<figcaption lang="ne">पृष्ठ %s / %s</figcaption></figure>' % (i, cid, i, i, ne(i), ne(n)) for i in range(1, n + 1))
+    else:
+        pages_html = '<p><a class="btn primary" href="%s" target="_blank" rel="noopener">Read the court\'s PDF ↗</a></p>' % E(c["url"])
+    body = pages_html
+    if any(read):
+        text_html = "".join('<section class="st-page" id="t-%d"><h3 lang="ne">पृष्ठ %s</h3>%s</section>' % (
+            i, ne(i), "".join("<p>%s</p>" % E(x) for x in ps) or '<p class="st-none" lang="en">No text could be read on this page.</p>')
+            for i, ps in enumerate(read, 1))
+        # the pages are here: the button swaps the two in place (static/viewer.js). Otherwise it opens the court's own PDF
+        swap = ('<button class="btn primary" type="button" id="scanswap" aria-controls="scanpages scantext" hidden>Show the text</button>' if sc.get("local")
+                else '<a class="btn primary" href="%s" target="_blank" rel="noopener">Show the PDF ↗</a>' % E(c["url"]))
+        # the pages come first (2026-12-17); static/viewer.js fetches what to mark on them from /api/court-marks
+        body = ('<div class="st-bar" lang="en">%s<label class="pg-sw" id="pgsw" hidden title="Laws, sections, cited judgements and questions for decision marked on the pages"><input type="checkbox" id="pgmarks" checked> Highlights</label><span id="dict-slot"></span><button class="btn small" type="button" id="pgtoc" hidden>Contents</button><span class="fs hidden" id="fs" role="group" aria-label="Text size"><button type="button" data-fs="-1" title="Smaller text" aria-label="Smaller text">A−</button><button type="button" data-fs="1" title="Larger text" aria-label="Larger text">A+</button></span></div>'
+                '<div id="scantext"%s><p class="vw-note st-note" role="note" lang="en"><b>Scanned text read by AI; it could be wrong.</b> '
+                'Check it with the PDF before relying on it or quoting it. […] marks what could not be read.</p><div class="scantext" lang="ne">%s</div></div>'
+                '%s' % (swap, " hidden" if sc.get("local") else "", text_html, '<div id="scanpages">%s</div>' % pages_html if sc.get("local") else ""))
+    cite_text = ((c.get("party_line") or "") + ", " if c.get("party_line") else "") + "सर्वोच्च अदालत, " + ref
+    head = f"""<article class="judgement scan" data-case="{cid}" data-no="">
+<header class="vw-head">
+  <p class="eyebrow"><span lang="ne">सर्वोच्च अदालत, नेपाल</span> · <span lang="en">Supreme Court website</span></p>
+  <h1>{E(c.get('subject') or '')}</h1>
+  <p class="vw-cite">{E(ref)}</p>
+  <div class="vw-actions">
+    <a class="btn primary" href="{E(c['url'])}" target="_blank" rel="noopener"><span lang="ne">अदालतको PDF</span> <span lang="en" class="en">The court's PDF</span> ↗</a>
+    <a class="btn" href="/search#focus=case:{cid}&amp;case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
+    <button class="btn" type="button" id="copycite" data-cite="{E(cite_text)}" hidden><span lang="en">Copy citation</span></button>
+  </div>
+</header>
+<dl class="vw-facts">{facts}</dl>
+{summ_html}
+<div class="vw-grid">
+<section class="vw-text vw-scan" aria-labelledby="h-text">
+  <h2 id="h-text"><span lang="ne">फैसला</span> <span class="en" lang="en">The judgement</span></h2>
+  {body}
+  <p class="vw-source" lang="en">The PDF is the one published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">supremecourt.gov.np</a>. NajirKosh searches the scanned text; quote only from the PDF.</p>
+</section>
+<aside class="vw-side">{aside}</aside>
+</div>
+</article>
+<script defer src="/static/pdfnotes.js?v={_asset_v('pdfnotes.js')}"></script>"""
+    desc = cut(summ or c.get("subject") or "")
+    work = {"@context": "https://schema.org", "@type": "CreativeWork", "name": c.get("subject") or ref, "identifier": ref,
+            "url": site_url() + path, "inLanguage": "ne", "author": COURT, "isBasedOn": c["url"]}
+    return frame(path, "%s | %s | नजिरकोश NajirKosh" % (cut(c.get("party_line") or c.get("subject") or "", 70), ref), desc, head,
+                 crumbs=[("सर्वोच्च अदालतको वेबसाइट", path)], ld=[work], og_type="article")
+
+
 def render_case(c, row_to_case=None):
     """The whole judgement viewer page for one full case record (app.row_to_case(..., full=True))."""
+    if c.get("sc"):
+        return render_scan(c)
     ix = index()
     cid, dn = c["id"], c.get("decision_no")
     path = case_path(cid)
@@ -820,6 +989,8 @@ def render_case(c, row_to_case=None):
     ref = nkp_ref(c)
     flags = c.get("flags") or {}
     text_html, first_cite, first_law, heads, secs = _annotated(c)
+    if c.get("brackets_fixed"):          # brackets.shown() writes a colon and a space for स्
+        text_html = re.sub("([:-]) {2,}", r"\1 ", text_html)
     glance_html = _glance_box(_annotated.glance, c.get("site_outcome") or "")
 
     # headnote principles: not shown on this page (2026-12-08); still used for the page description below
@@ -856,6 +1027,8 @@ def render_case(c, row_to_case=None):
         _fact("मुद्दा", "Case type", ctype),
         _fact("मुद्दा नं.", "Case no.", nums),
     ])
+    facts += _fact("अदालतको प्रति", "Court's own copy", " · ".join(
+        '<a href="%s" target="_blank" rel="noopener">PDF, supremecourt.gov.np ↗</a>' % E(u) for u in c.get("court_pdf") or []))
     out = _fact("परिणाम", "Outcome", E(c.get("site_outcome") or ""))
     if out and 'gl-out' in glance_html:     # shown in "Holding at a glance" instead; still printed (that box isn't)
         out = out.replace("<div>", '<div class="fact-dup">', 1)
@@ -977,7 +1150,7 @@ def render_case(c, row_to_case=None):
     <div class="fulltext">{text_html}</div>
   </div>
   {nv}
-  <p class="vw-source" lang="en">Text as published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">nkp.gov.np</a>.<span class="vw-annnote"> Annotations are NajirKosh's own aids, not the court's words.</span></p>
+  <p class="vw-source" lang="en">Text as published by the Supreme Court of Nepal on <a href="{E(c['url'])}" target="_blank" rel="noopener">nkp.gov.np</a>{', with the English words and punctuation its page garbles put right' if c.get('brackets_fixed') else ''}.<span class="vw-annnote"> Annotations are NajirKosh's own aids, not the court's words.</span></p>
   {next_html}
 </section>
 <aside class="vw-side">{aside}</aside>
@@ -1273,6 +1446,10 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
                 cid = ids[0]
         want = case_path(cid)
         if not want:
+            from .scweb import shown
+            to = shown.moved(cid) if shown.is_sc(cid) else None      # NKP has published it since
+            if to and case_path(to):
+                return redirect(case_path(to), 301)
             abort(404)
         if request.path != want:
             return redirect(want, 301)
@@ -1392,7 +1569,7 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
         else:
             out.update({"locked": False, "statutes": have["statutes"], "dictionary": have["dictionary"]})
             out["reader"] = {"resume": True, "progress": True, "notes": True}      # the local app and the free edition: everything
-        out["addons"] = [u for u in (f() for f in VIEWER_ADDONS) if u]
+        out["addons"] = list(dict.fromkeys(u for u in (f() for f in VIEWER_ADDONS) if u))   # each once: "python app.py" loads app.py a second time (payload.py), which registers them again
         out["v"] = {n: _asset_v(n) for n in ("dictionary.js", "dictionary.css", "statutes.js", "statutes.css")}
         resp = jsonify(out)
         resp.headers["Cache-Control"] = "no-store, private"

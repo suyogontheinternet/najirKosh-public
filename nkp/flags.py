@@ -17,6 +17,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from datetime import date
 
 from . import db
 from .bench import SITE_BENCH, conflict, family
@@ -94,7 +95,7 @@ def record_flags(rows):
     for r in rows:
         d = norm(r["decision_date_bs"] or "")
         m = re.match(r"(\d{4})\D+(\d{1,2})\D+(\d{1,2})", d)
-        if d and not (m and 2000 <= int(m[1]) <= 2085 and 1 <= int(m[2]) <= 12 and 1 <= int(m[3]) <= 32):
+        if d and not (m and 2000 <= int(m[1]) <= date.today().year + 57 and 1 <= int(m[2]) <= 12 and 1 <= int(m[3]) <= 32):
             flags.setdefault(r["id"], {})["date"] = "impossible"
         elif m and r["nkp_year"] and int(m[1]) > r["nkp_year"]:
             flags.setdefault(r["id"], {})["date"] = "after_publication"

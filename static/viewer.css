@@ -341,3 +341,75 @@ a.ft-cite:hover { background: color-mix(in srgb, var(--nn-bg) 85%, transparent);
 .vw-card .kp { font-family: var(--serif); color: var(--ink-2); font-size: 12.5px; line-height: 1.5; margin-top: 4px; display: -webkit-box;
   -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 @media print { .vw-card { display: none !important; } }
+
+/* judgements from the Supreme Court's website: the court's scanned pages (nkp/pages.py render_scan) */
+.scan .vw-head h1 { font-size: clamp(20px, 2.6vw, 28px); line-height: 1.5; }
+.vw-scsum { border-left: 3px solid var(--rule); padding: 2px 0 2px 16px; margin: 18px 0; max-width: 78ch; }
+.vw-scsum h2 { font-size: 15px; margin: 0 0 6px; }
+.st-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0; z-index: 3; background: var(--paper); padding: 10px 0; margin-bottom: 8px; border-bottom: 1px solid var(--rule); }
+.st-note { margin: 12px 0 18px; border-left-color: var(--red, #9E3A1A); }
+.scantext { font-family: var(--serif); font-size: calc(16.5px * var(--fs, 1)); line-height: 2; overflow-wrap: anywhere; }
+.scantext p { margin: 0 0 12px; }
+.scantext h3 { font-size: 13px; font-weight: 500; color: var(--ink-3); text-align: center; border-top: 1px solid var(--rule); padding-top: 8px; margin: 22px 0 12px; }
+[hidden].pg-sw { display: none; }
+.st-page, .vw-scan figure { scroll-margin-top: 70px; }
+.st-none { color: var(--ink-3); font-size: 14px; }
+@media print { .st-bar { display: none; } }
+.vw-scan figure { margin: 0 0 22px; }
+.vw-scan img { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--rule); }
+/* marks on the scanned pages (viewer.js markPages): the page stays white in either theme, so the colours are fixed */
+.pg { position: relative; }
+.pm { position: absolute; display: block; mix-blend-mode: multiply; border-radius: 2px; }
+.pm.ft-law, a.pm-cite { cursor: pointer; text-decoration: none; padding: 0; }
+.pm.ft-law::after, a.pm-cite::after { content: "" !important; position: absolute; inset: -5px -3px; }    /* easier to hit, above all on a phone */
+.pm-act { background: rgba(31, 122, 122, .16); border-bottom: 2px solid #1f7a7a !important; }
+.pm-sec { background: rgba(43, 98, 190, .16); border-bottom: 2px solid #2b62be !important; }
+.pm-sec.guess { border-bottom-style: dotted !important; }
+.pm-unclear { border-bottom: 1.5px dashed #2b62be; cursor: help; }
+.pm-cite { background: rgba(200, 150, 20, .22); border-bottom: 2px solid #a87808; }
+.pm-q { background: rgba(255, 214, 64, .5); z-index: 0; }
+.pm.ft-law, .pm-cite, .pm-unclear { z-index: 1; }
+.pm.ft-law:hover, .pm.ft-law.on, a.pm-cite:hover { background: rgba(43, 98, 190, .36); }
+.pm-tag { width: max-content; max-width: 66px; text-align: right;
+  font: 600 clamp(8px, 1.1vw, 11px)/1.25 var(--grotesk); color: #222; background: #ffe27a; padding: 1px 4px; border-radius: 2px; }
+#scanpages.plain .pm, #scanpages.plain .pg-key { display: none; }
+.pg-sw { display: inline-flex; align-items: center; gap: 6px; font: 13px var(--grotesk); color: var(--ink-2); cursor: pointer; margin-left: auto; }
+.pg-key { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font: 12.5px var(--grotesk); color: var(--ink-2); margin: 4px 0 12px; }
+.pg-key .k::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-right: 5px; border-radius: 2px; background: rgba(255, 214, 64, .9); }
+.pg-key .k-act::before { background: #1f7a7a; } .pg-key .k-sec::before { background: #2b62be; }
+.pg-key .k-cite::before { background: #a87808; }
+.pg-key .pg-why { flex-basis: 100%; color: var(--ink-3); }
+/* the reader's own highlights and notes on the pages (static/pdfnotes.js) */
+.pg { container-type: inline-size; }
+.pg img { user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.pm { user-select: none; -webkit-user-select: none; }
+.pg-words { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.pg-words span { position: absolute; overflow: hidden; white-space: pre; color: transparent; pointer-events: auto; cursor: text; font-family: var(--serif);
+  user-select: text; -webkit-user-select: text; -webkit-touch-callout: none; }
+.pg-words ::selection { background: transparent; color: transparent; }
+.pn, .pn-live { position: absolute; mix-blend-mode: multiply; pointer-events: none; border-radius: 1px; }
+.pn { z-index: 1; pointer-events: auto; }
+.pn-live { z-index: 1; background: rgba(90, 150, 240, .38); }
+.pn.c-yellow { background: rgba(242, 200, 60, .62); } .pn.c-green { background: rgba(110, 200, 130, .55); }
+.pn.c-blue { background: rgba(110, 165, 235, .5); } .pn.c-pink { background: rgba(238, 130, 170, .5); }
+.pn-go, .pn-new { position: absolute; z-index: 4; border: 1px solid #333; color: #222; cursor: pointer; padding: 0; line-height: 1; text-align: center; font-family: var(--grotesk); }
+.pn-end { width: 18px; height: 18px; font-size: 11px; transform: translate(-50%, -20%); border-radius: 3px; }
+.pn-pin { width: 24px; height: 24px; font-size: 13px; transform: translate(-50%, -50%); border-radius: 50% 50% 50% 2px; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+:is(.pn-go, .pn-new).c-yellow { background: #F2D477; } :is(.pn-go, .pn-new).c-green { background: #9FD3A8; }
+:is(.pn-go, .pn-new).c-blue { background: #A9C8EC; } :is(.pn-go, .pn-new).c-pink { background: #EEB4C8; }
+.pn.pulse, .pn-go.pulse { outline: 2px solid #111; outline-offset: 2px; }
+.pinning .pg, .pinning .pg * { cursor: crosshair !important; }
+.pg-pin[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.pg-pin { white-space: nowrap; }
+@media (pointer: coarse) { .pn-end { width: 24px; height: 24px; font-size: 13px; } .pn-pin { width: 30px; height: 30px; } }
+@media print { .pm, .pg-key, .pg-words, .pn, .pn-go, .pn-live, .pn-new { display: none !important; } }    /* not in the PDF until Suyog says so */
+.vw-scan figcaption { font-size: 13px; color: var(--ink-3); text-align: center; padding-top: 4px; }
+#scanswap { white-space: nowrap; }
+@media (max-width: 480px) { .st-bar { gap: 8px; flex-wrap: wrap; } .st-bar .pg-sw { margin-left: 0; gap: 4px; font-size: 12px; } #scanswap, .pg-pin { padding-left: 8px; padding-right: 8px; font-size: 12px; } }
+#pgtoc { display: none; white-space: nowrap; }
+@media (max-width: 900px) { #pgtoc:not([hidden]) { display: inline-block; } }
+.pg-poor { display: block; font: 12.5px/1.45 var(--grotesk); color: var(--gold); margin-top: 3px; }
+.rd-selbar:has(.sb-unsure) { flex-wrap: wrap; max-width: 400px; }
+.rd-selbar .sb-unsure { flex-basis: 100%; font: 12px/1.4 var(--grotesk); color: var(--gold); padding: 2px 4px; }
+.scan .vw-toc li .meta { white-space: nowrap; }
+@media print { .pg-poor { display: none; } }

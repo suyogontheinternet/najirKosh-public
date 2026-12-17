@@ -15,9 +15,9 @@ import fitz  # PyMuPDF
 DEV = str.maketrans("०१२३४५६७८९", "0123456789")
 # files typed in the old Preeti font: ! @ # $ % ^ & * ( ) are the digits 1-9, 0, "=" the full stop, s v u 3 क ख ग घ
 PREETI = str.maketrans("!@#$%^&*()", "1234567890")
-PREETI_LETTER = {"s": "क", "v": "ख", "u": "ग", "3": "घ", "": ""}
-PREETI_RE = re.compile(r"^([!@#$%^&*()]{1,3})([svu3]?)\s*=(?![!@#$%^&*()])")
-PREETI_ALONE = re.compile(r"^([!@#$%^&*()]{1,3})([svu3]?)$")   # the "=" left out: only taken as the next number
+PREETI_LETTER = {"s": "क", "v": "ख", "u": "ग", "3": "घ", "ª": "ङ", "r": "च", "": ""}
+PREETI_RE = re.compile(r"^([!@#$%^&*()]{1,3})([svu3ªr]?)\s*=(?![!@#$%^&*()])")
+PREETI_ALONE = re.compile(r"^([!@#$%^&*()]{1,3})([svu3ªr]?)$")   # the "=" left out: only taken as the next number
 PREETI_YEAR = re.compile(r"(?<![!@#$%^&*()])[@!][!@#$%^&*()]{3}(?![!@#$%^&*()])")
 # "@)^#÷!)÷!": Preeti's "÷" is the "/" between the parts of a date (2026-12-08: was "." only, so a 12-row list of
 # amendments dated that way was read as sections 1-12, the अन्तरिम संविधान's "धारा 12" among them)
@@ -76,10 +76,11 @@ def page_lines(page):
     return out
 
 
-def main_size(doc):
+def main_size(doc, structure=None):
     """The size that separates the text from the footnotes. lawcommission.gov.np sets its text at 12pt; some
-    files (the Ministry of Law's among them) at 10pt with 8pt footnotes."""
-    key = getattr(doc, "name", None)
+    files (the Ministry of Law's among them) at 10pt with 8pt footnotes; a 'numbered' file (see numbered_marks)
+    at 14.5pt with 12pt footnotes."""
+    key = (getattr(doc, "name", None), structure == "numbered")
     if key in _MAIN_CACHE:
         return _MAIN_CACHE[key]
     count = {}
@@ -87,7 +88,7 @@ def main_size(doc):
         for x, y, size, t, m in page_lines(doc[pn]):
             count[round(size)] = count.get(round(size), 0) + len(t)
     common = max(count, key=count.get) if count else 12
-    out = MAIN_SIZE if common >= 11.5 else common * 0.9
+    out = MAIN_SIZE if common >= 11.5 and structure != "numbered" else common * 0.9
     _MAIN_CACHE[key] = out
     return out
 
@@ -126,6 +127,55 @@ def footnotes(lines, top, main=MAIN_SIZE):
     return out
 
 
+# the same ordinals as typed in Preeti: पहिलो, दोस्रो, तेस्रो, चौथो, पाँचौं, छैठौं, सातौं, आठौं, नवौं, दशौं
+PREETI_ORDINALS = [("klxnf", 1), ("bf];|f", 2), ("t];|f", 3), ("rf}yf", 4), ("kfFrf", 5), ("5}7f", 6), (";ftf", 7), ("cf7f", 8),
+                   ("gjf}", 9), ("bzf}", 10), ("5f}7f", 6), ("P3f/f", 11)]   # "5f}7f": a typing slip for छैठौं in doc 761
+
+
+def mark_pictures(page):
+    """Footnote numbers drawn as small pictures, as boxes in reading order: (in the text, at the footnotes).
+    A footnote's own number stands at the left edge with the small footnote text right after it."""
+    h = page.rect.height
+    if not page.get_images():
+        return [], []
+    boxes = [fitz.Rect(i["bbox"]) for i in page.get_image_info()]
+    boxes = [b for b in boxes if HEADER_Y < b.y0 < h - 40 and b.height < 12 and b.width < 25]
+    spans = [s for b in page.get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"] if s["text"].strip()]
+    # a few of the numbers (६ and २५२ in doc 761) are ordinary small text instead
+    boxes += [fitz.Rect(s["bbox"]) for s in spans if s["font"].upper().startswith("FONTASY_") and s["size"] < 9.5
+              and s["text"].strip().isdigit() and HEADER_Y < s["bbox"][1] < h - 40]
+    notes = [(s["bbox"][1], s["bbox"][0]) for s in spans if s["size"] < 12.5 and s["bbox"][1] > h * 0.4]
+    foot = [b for b in boxes if b.x0 < 115 and b.height < 8.5 and any(-2 < y - b.y0 < 6 and 5 < x - b.x0 < 50 for y, x in notes)]
+    foot = [b for b in foot if not any(abs(a.y0 - b.y0) < 2 and a.x0 < b.x0 for a in foot)]   # one number a line; a blank picture may follow it
+    end = min([b.y0 - 3 for b in foot] + [h - 105])   # lower down it is the page number or a blank picture
+    text = [b for b in boxes if b not in foot and b.y0 < end]
+    return sorted(text, key=lambda b: (round(b.y0 / 4), b.x0)), sorted(foot, key=lambda b: b.y0)
+
+
+def numbered_marks(doc):
+    """A file (supremecourt.gov.np's court rules, 2026-12-16) whose amendment footnotes are numbered १, २, ३ … through
+    the whole file, each number drawn as a small picture, so the text layer has none of them. The n-th picture in the
+    text belongs to the n-th footnote (a footnote may be printed on the page after its mark). Same shape as
+    find_sections' page_marks; when the two counts differ no footnote can be trusted, and every mark stays undated."""
+    per_page, notes = [], []
+    for page in doc:
+        text, foot = mark_pictures(page)
+        per_page.append([b.y0 for b in text])
+        rows = [(s["bbox"][1], s["text"]) for b in page.get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]
+                if s["text"].strip() and s["size"] < 12.5]
+        for i, b in enumerate(foot):
+            end = foot[i + 1].y0 - 1 if i + 1 < len(foot) else page.rect.height - 70
+            t = " ".join(x for y, x in sorted(rows) if b.y0 - 1 <= y < end)
+            # "पहिलो संशोधनद्वारा थप भै चौथो संशोधनद्वारा संशोधित": the latest one is what dates the text
+            notes.append(max((n for w, n in PREETI_ORDINALS if w in t), default=None))
+    ok = sum(map(len, per_page)) == len(notes)
+    out, k = [], 0
+    for ys in per_page:
+        out.append([(y, str(k + i + 1), None, notes[k + i] if ok else None) for i, y in enumerate(ys)])
+        k += len(ys)
+    return out
+
+
 def amend_dates(first_page_text):
     out = []
     found = DATE_RE.findall(first_page_text)
@@ -141,11 +191,11 @@ def amend_dates(first_page_text):
     return out
 
 
-def find_sections(doc, jumps=True):
+def find_sections(doc, jumps=True, structure=None):
     starts, last = [], 0
     in_sched = False
     ambiguous = set()   # indexes of starts read from "Nि." (ख or झ, see SEC_AMBIG)
-    main = main_size(doc)
+    main = main_size(doc, structure)
     page_marks = []   # per page: list of (y, glyph, year) for marks in the main text
     for pn, page in enumerate(doc):
         lines = page_lines(page)
@@ -177,7 +227,7 @@ def find_sections(doc, jumps=True):
             rep = re.fullmatch(r"(.{2,6}?)\1+", t) if len(t) <= 24 else None
             if rep:   # bold made by printing the number several times over ("@=@=@=@=")
                 t = rep.group(1)
-            if re.match(r"^\d{1,3}[!@#$%^&*()]{1,3}[svu3]?\s*=", t):
+            if re.match(r"^\d{1,3}[!@#$%^&*()]{1,3}[svu3ªr]?\s*=", t):
                 t = re.sub(r"^\d+", "", t)   # a footnote number set in ASCII before a Preeti section number ("75##=")
             m = SEC_RE.match(t) or SEC_ALONE.match(t)
             amb = None if m else SEC_AMBIG.match(t)
@@ -282,13 +332,13 @@ def find_mahal(doc):
 SCHED_RX = re.compile(r"^(?:अ\S{0,2}ुसू\S{0,2}|cg';\"rL)\s*[–\-—]*\s*[0-9०-९!@#$%^&*()]{0,3}\s*$")
 
 
-def heads(doc):
+def heads(doc, structure=None):
     """[(page, y)] of chapter headings ("परिच्छेद–९", "भाग ३") and schedule headings ("अनुसूची–१"): a section
     ends at the next of these even when the next section comes later (2026-12-08: निजामती सेवा ऐन दफा ५८ ran on
     into परिच्छेद–९'s heading and title, the next section being the first of that chapter)."""
     from .match import CHAP_RX
     out = []
-    main = main_size(doc)
+    main = main_size(doc, structure)
     for pn, page in enumerate(doc):
         lines = page_lines(page)
         top = footnote_top(lines, page.rect.height, main)
@@ -309,8 +359,14 @@ def index_doc(con, doc_id, path, kind=None, structure=None):
         starts, page_marks = find_mahal(doc)
         hs = []
     else:   # with and without big jumps over repealed sections; the reading that finds more wins
-        starts, page_marks = max(find_sections(doc, True), find_sections(doc, False), key=lambda x: len(x[0]))
-        hs = heads(doc)
+        starts, page_marks = max(find_sections(doc, True, structure), find_sections(doc, False, structure), key=lambda x: len(x[0]))
+        hs = heads(doc, structure)
+        pictures = numbered_marks(doc)
+        if structure == "numbered":
+            page_marks = pictures
+        elif any(m[3] for pm in pictures for m in pm):   # dated: as many numbers in the text as footnotes
+            # सर्वोच्च अदालत नियमावली २०४९ and जिल्ला अदालत नियमावली २०५२ (from page 27): the same picture numbers
+            page_marks = [a + b for a, b in zip(page_marks, pictures)]
     con.execute("DELETE FROM sections WHERE doc_id=?", (doc_id,))
     n_pages = doc.page_count
     for i, (label, pn, y, note) in enumerate(starts):

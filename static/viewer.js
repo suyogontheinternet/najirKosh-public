@@ -69,6 +69,154 @@
     fsBox.addEventListener("click", bumpFs);
   }
 
+  // a judgement from the court's website: one button swaps the scanned text and the PDF's pages, staying on the same page
+  const swap = $("scanswap");
+  if (swap) {
+    const txt = $("scantext"), pdf = $("scanpages");
+    const set = (toPdf, keep) => {
+      const from = [...(toPdf ? txt : pdf).querySelectorAll("[id^='t-'], [id^='p-']")];
+      const at = from.filter((e) => e.getBoundingClientRect().top <= 160).pop();
+      txt.hidden = toPdf; pdf.hidden = !toPdf;
+      const sw = $("pgsw"); if (sw) sw.style.visibility = toPdf ? "" : "hidden";
+      if (fsBox) fsBox.style.visibility = toPdf ? "hidden" : "";
+      swap.textContent = toPdf ? "Show the text" : "Show the PDF";
+      const to = keep && at && $((toPdf ? "p-" : "t-") + at.id.slice(2));
+      if (to) to.scrollIntoView();
+    };
+    swap.hidden = false;
+    swap.onclick = () => set(pdf.hidden, true);
+    const byHash = () => {          // #pdf or #p-7 opens on the PDF, #t-7 on the text
+      const m = location.hash.match(/^#(?:p(?:df|-\d+)|(t)-\d+)$/);
+      if (!m) return;
+      set(!m[1]);
+      ($(location.hash.slice(1)) || swap).scrollIntoView();
+    };
+    set(!new URLSearchParams(location.search).get("hl"));    // the PDF first; words to find (?hl=) are marked in the text
+    byHash();
+    markPages(pdf);
+    window.addEventListener("hashchange", byHash);
+  }
+
+  // what NajirKosh found in the scanned text, marked on the court's own pages (nkp/scweb/marks.py): laws and sections open
+  // like those in a text judgement, citations lead to the judgement, the questions for decision are tinted
+  async function markPages(pdf) {
+    const art = document.querySelector("article.judgement");
+    const j = await fetch("/api/court-marks/" + art.dataset.case).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!j) return;
+    ready.then(() => scanContents(pdf, j.contents || []));
+    for (const p of j.poor || []) {
+      const c = document.querySelector(`#p-${p} figcaption`);
+      if (c) c.insertAdjacentHTML("beforeend", ` <span class="pg-poor" lang="en">This page couldn't be read clearly from the scan: words, marks and look-ups on it may be wrong or missing.</span>`);
+    }
+    if (!Object.keys(j.pages || {}).length) return;
+    const ne = (x) => String(x).replace(/[0-9]/g, (d) => "०१२३४५६७८९"[d]);
+    for (const [p, list] of Object.entries(j.pages)) {
+      const box = document.querySelector(`#p-${p} .pg`);
+      if (!box) continue;
+      for (const m of list) m.r.forEach(([l, t, w, h], i) => {
+        const law = m.t === "act" || m.t === "sec";
+        const e = document.createElement(m.t === "cite" && m.href ? "a" : "span");
+        e.className = "pm pm-" + m.t + (law ? " ft-law " + m.t : "") + (m.g ? " guess" : "");
+        e.style.cssText = `left:${l}%;top:${t}%;width:${w}%;height:${h}%`;
+        if (law) {
+          e.dataset.law = m.t === "act" ? "act" : "prov"; e.dataset.v = m.v; if (m.g) e.dataset.guess = m.g;
+          e.title = ne(m.v) + (m.g ? " (uncertain: NajirKosh's reading, please confirm)" : "");
+          e.setAttribute("role", "button"); e.setAttribute("aria-label", e.title);
+          if (!i) e.tabIndex = 0; else e.setAttribute("aria-hidden", "true");
+        } else if (m.t === "cite") {
+          e.title = "नि.नं. " + ne(m.dn) + (m.href ? "" : ": not in NajirKosh yet");
+          if (m.href) { e.href = m.href; e.setAttribute("aria-label", e.title); if (i) e.tabIndex = -1; }
+          if (m.href && m.id) { e.dataset.card = m.id; if (matchMedia("(hover: hover)").matches) e.removeAttribute("title"); }   // its card shows instead
+        } else if (m.t === "unclear") e.title = ne(m.v) + ": which law this belongs to is not clear, so it is not linked";
+       
+        box.append(e);
+      });
+      const at = list.filter((m) => m.t === "q").flatMap((m) => m.r);      // one label in the margin for a page's questions
+      if (at.length) {
+        const g = document.createElement("span");
+        g.className = "pm pm-tag"; g.lang = "en"; g.textContent = "Questions for decision";
+        g.style.cssText = `right:${101.2 - Math.min(...at.map((r) => r[0]))}%;top:${Math.min(...at.map((r) => r[1]))}%`;
+        box.append(g);
+      }
+    }
+    const on = $("pgmarks"), sw = $("pgsw");
+    sw.hidden = false;
+    const show = () => { pdf.classList.toggle("plain", !on.checked); localStorage.setItem("najirkosh-pgmarks", on.checked ? "on" : "off"); };
+    on.checked = localStorage.getItem("najirkosh-pgmarks") !== "off";
+    on.onchange = show; show();
+    const key = document.createElement("p");
+    key.className = "pg-key"; key.lang = "en";
+    key.innerHTML = `<span class="k k-act">Act</span><span class="k k-sec">Section</span>${JSON.stringify(j.pages).includes('"cite"') ? '<span class="k k-cite">Cited judgement</span>' : ""}${(j.questions || []).length ? '<span class="k k-q">Question for decision</span>' : ""}`
+      + `<span class="pg-why">Click a law to read it. Found by AI in the scanned text, so some may be missed or wrong.</span>`;
+    pdf.prepend(key);
+    // the side column: the questions, each a click away
+    const side = document.querySelector(".vw-side"), rows = [];
+    const li = (x) => `<li><a href="#p-${x.page}" data-pg="${x.page}"><span class="mq" lang="ne">${esc(x.text.length > 150 ? x.text.slice(0, 150) + "…" : x.text)}</span> <span class="meta" lang="en">page ${ne(x.page)}</span></a></li>`;
+    const qs = (j.questions || []).filter((x) => x.page);
+    const machine = ' <span class="unc" title="Read by a program from the scanned pages, so some may be missing or wrong. Check the pages.">read by machine</span>';
+    if (qs.length) rows.push(`<section class="vw-list pg-qs"><h2><span lang="ne">निर्णयका प्रश्न</span> <span class="en" lang="en">Questions for decision</span>${machine}</h2><ul>${qs.map(li).join("")}</ul></section>`);
+    if (side) { const toc = side.querySelector(".vw-mynotes") || side.querySelector(".vw-toc"); toc ? toc.insertAdjacentHTML("afterend", rows.join("")) : side.insertAdjacentHTML("afterbegin", rows.join("")); }
+    side && side.addEventListener("click", (e) => {
+      const a = e.target.closest("a[data-pg]"); if (!a) return;
+      e.preventDefault();
+      if (pdf.hidden) swap.click();
+      const pg = $("p-" + a.dataset.pg), m = pg.querySelector(".pm-q");
+      (m || pg).scrollIntoView({ block: m ? "center" : "start" });
+    });
+  }
+
+  // the Contents of a scanned judgement: its parts, found in the scanned text (nkp/scweb/marks.py _contents). At the side on
+  // wide screens, behind the Contents button on narrow ones, where the side column lies below all the pages. For the same
+  // readers as a text judgement's outline (me.reader.progress).
+  function scanContents(pdf, list) {
+    const side = document.querySelector(".vw-side"), btn = $("pgtoc"), txt = $("scantext");
+    if (!side || !btn) return;
+    const ne = (x) => String(x).replace(/[0-9]/g, (d) => "०१२३४५६७८९"[d]);
+    if (list.length > 1 && (ME.reader || {}).progress) {
+      const nav = document.createElement("nav");
+      nav.className = "vw-toc"; nav.setAttribute("aria-labelledby", "h-toc");
+      nav.innerHTML = `<h2 id="h-toc"><span lang="ne">विषयसूची</span> <span class="en" lang="en">Contents</span> <span class="unc" title="Found by a program in the scanned text, so a part may be missing or in the wrong place. Check the pages.">read by machine</span></h2>
+        <ol>${list.map((x, k) => `<li class="k-${x.kind}" data-i="${k}"><a href="#p-${x.page}">${x.label ? `<span class="own" lang="ne">${esc(ne(x.label))}</span>` : `<span lang="ne">${x.ne}</span> <span class="en" lang="en">${x.en}</span>`} <span class="meta" lang="en">page ${ne(x.page)}</span></a></li>`).join("")}</ol>
+        <p class="vw-tocnote meta" lang="en">Parts with an English name are NajirKosh's labels; the rest are the judgement's own headings.</p>`;
+      side.prepend(nav);
+      const items = [...nav.querySelectorAll("li")];
+      const yOf = (x) => {
+        const e = pdf.hidden ? $("t-" + x.page) : document.querySelector(`#p-${x.page} .pg`);
+        if (!e) return 0;
+        const r = e.getBoundingClientRect();
+        return r.top + scrollY + (pdf.hidden ? 0 : r.height * (x.top || 0) / 100);
+      };
+      nav.addEventListener("click", (e) => {
+        const li = e.target.closest("li"); if (!li) return;
+        e.preventDefault();
+        const x = list[+li.dataset.i];
+        setTimeout(() => scrollTo({ top: Math.max(0, yOf(x) - 110) }), 0);       // after the sheet has closed
+      });
+      let raf = 0;
+      const cur = () => {
+        raf = 0;
+        let k = 0;
+        list.forEach((x, i) => { if (x.kind !== "issue" && yOf(x) <= scrollY + innerHeight * 0.33) k = i; });
+        items.forEach((li, i) => li.classList.toggle("cur", i === k));
+      };
+      addEventListener("scroll", () => { if (!raf) raf = requestAnimationFrame(cur); }, { passive: true });
+      cur();
+    }
+    const home = side.parentElement;
+    let sheet = null;
+    const close = () => { if (sheet) { home.append(side); sheet.remove(); sheet = null; document.body.classList.remove("vp-sheet-open"); } };
+    btn.hidden = !side.children.length;
+    btn.onclick = () => {
+      sheet = document.createElement("div");
+      sheet.className = "vp-sheet"; sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-label", "Contents");
+      sheet.innerHTML = `<div class="vp-sheethead"><b>Contents</b><button type="button" aria-label="Close">×</button></div>`;
+      sheet.append(side); document.body.append(sheet); document.body.classList.add("vp-sheet-open");
+      sheet.querySelector("button").onclick = close;
+      sheet.addEventListener("click", (e) => { if (e.target.closest("a")) setTimeout(close, 0); });
+    };
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+  }
+
   // while reading: text size and paper/ink stay within reach in a small, quiet group at the lower left, shown once the
   // ones at the top have scrolled away and only while the judgement is on screen (not printed)
   const ftext = document.querySelector(".fulltext");
@@ -86,7 +234,7 @@
 
   // ?hl=word|word (from "Show in full judgement" in the map): mark each place in the text, step through them
   const hl = new URLSearchParams(location.search).get("hl");
-  const ft = document.querySelector(".fulltext");
+  const ft = document.querySelector(".fulltext, .scantext");
   if (hl && ft) {
     const DIG = "०१२३४५६७८९";
     const part = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[0-9०-९]/g, (d) => {
@@ -193,7 +341,7 @@
     for (const u of m.addons || []) { const s = document.createElement("script"); s.src = u; s.defer = true; document.body.appendChild(s); }
   });
   function loadDictionary(m) {
-    if (!document.querySelector(".fulltext")) return;
+    if (!document.querySelector(".fulltext, .judgement.scan")) return;
     if (m.locked) window.NAJIRKOSH_LAWS_LOCKED = true;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/static/dictionary.css?v=" + (m.v["dictionary.css"] || 0);
     document.head.appendChild(l);
@@ -489,7 +637,7 @@
 })();
 
 // Case card: hovering (or focusing) a judgement in the side lists ("Precedents it cites", "Later judgements citing it")
-// shows its card: number, subject, type, parties, reference and date, outcome, its first headnote (as stored), and how
+// or a cited judgement marked on a scanned page shows its card: number, subject, type, parties, reference and date, outcome, its first headnote (as stored), and how
 // many later judgements cite it. Mouse and keyboard only; on touch screens the link just opens the case.
 (() => {
   if (!window.matchMedia("(hover: hover)").matches) return;
@@ -519,7 +667,8 @@
   };
   const place = (a) => {
     const r = a.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
-    let x = r.left - w - 14;                      // to the left of the side list, over the margin, not the text being read
+    // beside a side list: to its left, over the margin, not the text being read; a citation on a scanned page: under or over its line
+    let x = a.matches(".pm-cite") ? -1 : r.left - w - 14;
     if (x < 8) x = Math.min(window.innerWidth - w - 8, r.left);
     let y = Math.max(8, Math.min(r.top - 12, window.innerHeight - h - 8));
     if (x === Math.min(window.innerWidth - w - 8, r.left)) y = r.bottom + 6 + h > window.innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6;
@@ -533,10 +682,16 @@
       draw(d); card.hidden = false; place(a); card.classList.add("on");
     }, 220);
   };
-  const hide = () => { clearTimeout(showT); hideT = setTimeout(() => { card.classList.remove("on"); card.hidden = true; cur = null; }, 160); };
-  const pick = (e) => e.target.closest && e.target.closest("a[data-card]");
-  document.addEventListener("mouseover", (e) => { const a = pick(e); if (a && a !== cur) { cur = a; show(a); } });
-  document.addEventListener("mouseout", (e) => { const a = pick(e); if (a && !a.contains(e.relatedTarget) && !card.contains(e.relatedTarget)) hide(); });
+  const hide = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(() => { card.classList.remove("on"); card.hidden = true; cur = null; }, 160); };
+  // on a scanned page the words to select lie over the marks (static/pdfnotes.js), so the citation is looked up under the pointer
+  const pick = (e) => e.target.closest && (e.target.closest("a[data-card]")
+    || (e.type === "mouseover" && e.target.closest("#scanpages .pg") && document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.matches("a.pm-cite[data-card]"))) || null);
+  document.addEventListener("mouseover", (e) => {
+    const a = pick(e);
+    if (a) { clearTimeout(hideT); if (a !== cur || card.hidden) { cur = a; show(a); } }
+    else if (cur && cur.matches(".pm-cite") && !card.contains(e.target)) hide();
+  });
+  document.addEventListener("mouseout", (e) => { const a = pick(e); if (a ? !a.contains(e.relatedTarget) && !card.contains(e.relatedTarget) : cur && !e.relatedTarget) hide(); });
   document.addEventListener("focusin", (e) => { const a = pick(e); if (a) { cur = a; show(a); } });
   document.addEventListener("focusout", (e) => { if (pick(e)) hide(); });
   card.addEventListener("mouseenter", () => clearTimeout(hideT));

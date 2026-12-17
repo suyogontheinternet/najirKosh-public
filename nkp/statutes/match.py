@@ -107,7 +107,8 @@ def docs(con):
     key = tuple(key)
     if _DOCS["key"] != key:
         rows = con.execute("SELECT * FROM docs WHERE file IS NOT NULL AND indexed_at IS NOT NULL"
-                           " AND (sections_found > 0 OR structure = 'scanned')").fetchall()
+                           " AND (sections_found > 0 OR structure = 'scanned')"
+                           " AND COALESCE(structure, '') <> 'original'").fetchall()   # 'original': see original()
         out = []
         for r in rows:
             name, year = split_title(r["title"])
@@ -116,6 +117,36 @@ def docs(con):
             out.append({"row": r, "name": name, "year": year, "n": norm(name), "f": fold(name)})
         _DOCS.update(key=key, docs=out)
     return _DOCS["docs"]
+
+
+def original(con, doc, label):
+    """(doc row, section row, day it was repealed) of a section the current file no longer has, from the law as first
+    published in the gazette (structure 'original'), or None."""
+    from .extra import entry
+    for r in con.execute("SELECT * FROM docs WHERE structure='original' AND file IS NOT NULL AND indexed_at IS NOT NULL").fetchall():
+        name, year = split_title(r["title"])
+        if fold(name) == doc["f"] and year == doc["year"]:
+            row = con.execute("SELECT * FROM sections WHERE doc_id=? AND label=?", (r["id"], label)).fetchone()
+            e = entry(r)
+            if row and e:
+                return r, row, bs_tuple(e["repealed_on"])
+    return None
+
+
+def order_dates(text, name, word, label):
+    """The dates of the orders in which a judgement cites a section: "…नियमावली, 2073 को नियम 64 बमोजिम … भन्ने उच्च
+    अदालत पाटनको मिति 2074।2।25 को आदेश". [] unless every place that cites it gives such a date."""
+    base, year = split_title(name)
+    text = (text or "").translate(DEV)
+    rx = re.compile(re.escape(base.strip()) + r"\s*,?\s*" + str(year) + r"\s*(?:को|का)?\s*" + word + r"\s*" + re.escape(label) + r"(?![\dक-ह])")
+    out = []
+    for m in rx.finditer(text):
+        after = re.split(r"\n(?!\s*आदेश)", text[m.end():m.end() + 400])[0]
+        d = re.search(r"मिति\s*(\d{4}\D\d{1,2}\D\d{1,2})(?!\d)[^।]{0,60}?आदेश", after)
+        if not d or re.search(r"(?<!\d)\s*।(?!\s*\d)", after[:d.start()]):   # another sentence
+            return []
+        out.append(bs_tuple(d.group(1)))
+    return [x for x in out if x]
 
 
 def newest(cands):
@@ -173,6 +204,11 @@ def find_doc(con, act):
     name, year = split_act(act)
     if name.endswith(" नियम") or name.endswith("सम्बन्धी नियम"):   # a नियमावली written "…सम्बन्धी नियम, 2050" (TU's own title)
         name += "ावली"
+    # words before a court's own rules stuck to the name ("छलफलको लागि पुनरावेदन अदालत नियमावली", "२०२ नं. तथा …"): no
+    # law is called that, so the name starts at the court (2026-12-16)
+    court = re.search(r"\s((?:पुनरावेदन|उच्च|जिल्ला|सर्वोच्च) अदालत नियमावली)$", name)
+    if court and year:
+        name = court.group(1)
     al = alias(name, year)
     if al:
         doc, notes = find_doc(con, "%s, %d" % (al[0], al[1]))
@@ -249,14 +285,17 @@ GUESS = {"ref": "The judgement writes only \"उक्त / सोही …क�
          # nkp/mahal.py (2026-12-12)
          "mahal-ref-far": "The judgement writes only \"सोही / उक्त / ऐ. महलको\" here, and the महल was last named in an earlier "
                           "paragraph; NajirKosh reads it as that महल. Please confirm in the judgement.",
+         "mahal-ref-bare": "The judgement writes only \"उक्त / सोही / ऐ. N नं.\" here, without naming the महल; NajirKosh reads it as "
+                           "the महल cited just before it. Please confirm in the judgement.",
          "mahal-short": "The judgement names this महल in a shortened or different form; NajirKosh matched it to the only "
                         "महल heading that fits. Please confirm in the judgement."}
 
 
-def resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None, guess=None):
+def resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None, guess=None, text=None):
     """general: for the section's own page, not one judgement: no decision date to compare the text with.
-    guess: the judgement-reader's code when the section's law or kind is NajirKosh's reading (GUESS)."""
-    res = _resolve(con, prov, decided_bs, const_flag, with_crops, general, decided_ad)
+    guess: the judgement-reader's code when the section's law or kind is NajirKosh's reading (GUESS).
+    text: the judgement, to see when the order that cites a since-repealed section was made."""
+    res = _resolve(con, prov, decided_bs, const_flag, with_crops, general, decided_ad, text)
     if guess:
         why = GUESS.get(guess, "Which law this belongs to is NajirKosh's reading, not the judgement's words: please confirm in the judgement.")
         if res.get("status") == "found":
@@ -265,7 +304,7 @@ def resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, genera
     return res
 
 
-def _resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None):
+def _resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, general=False, decided_ad=None, text=None):
     act, sep, sec = prov.partition(" — ")
     if not sep:
         return unavailable("no section number is given")
@@ -288,6 +327,8 @@ def _resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, gener
         return unavailable("%s is numbered by महल and नं., and the judgement's citation (\"%s\") names no महल" % (r["title"], sec), doc=doc_info(r))
     if not m:
         return unavailable("the section number couldn't be read from \"%s\"" % sec)
+    if re.match(r"\s*\S+\s*\d+\.\d", sec):      # "नियम 10.1" is not नियम 10
+        return unavailable("the judgement cites %s by chapter and number, and the official file NajirKosh has of \"%s\" doesn't number its rules that way" % (sec, r["title"]), doc=doc_info(r))
     if mahal:
         name, num, letter, sub = m.group(1).strip(), m.group(2).translate(DEV), m.group(3) or "", (m.group(4) or "").strip()
         key, name, note = find_mahal(con, r["id"], name)
@@ -320,6 +361,31 @@ def _resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, gener
         return unavailable("the citation says %s, but \"%s\" is %s, which is numbered differently" % (word, r["title"], {
             "constitution": "a constitution (धारा)", "act": "an act (दफा)", "regulation": "a regulation (नियम)"}[have]), doc=doc_info(r))
     row = con.execute("SELECT * FROM sections WHERE doc_id=? AND label=? ORDER BY ord LIMIT 1", (r["id"], label)).fetchone()
+    old = None if row or mahal else original(con, doc, label)
+    if old:
+        o, row, gone = old
+        dec = bs_tuple(decided_bs)
+        if dec and dec < (doc["year"] or 0, 1, 1):
+            return unavailable("this law is from %d, after the decision (%s), so it isn't the law the court applied" % (doc["year"], fmt_bs(dec)), doc=doc_info(r))
+        said = "%s %s was repealed on %s, so the current file no longer has it. The text shown is the law as first published in the Nepal Gazette" % (word, label, fmt_bs(gone))
+        if dec and dec < gone:
+            info.append(said + ", which was in force when this case was decided (%s)." % fmt_bs(dec))
+        elif dec:
+            made = sorted(set(order_dates(text, o["title"], word, label)))
+            if made and made[-1] < gone:
+                info.append(said + ". This case was decided after the repeal (%s), but it cites the %s for an order made on %s, when it was in force." % (
+                    fmt_bs(dec), word, ", ".join(map(fmt_bs, made))))
+            elif made:
+                flags.append(said + ". This case cites it for an order made on %s, after the repeal: check which text the court applied." % (
+                    ", ".join(fmt_bs(x) for x in made if x >= gone)))
+            else:
+                flags.append(said + ". This case was decided after the repeal (%s): check which text the court applied." % fmt_bs(dec))
+        elif general:
+            info.append(said + ".")
+        else:
+            flags.append(said + ". The decision date isn't known: check which text the court applied.")
+        return dict(status="found", certain=not flags, flags=flags, info=info, doc=doc_info(o), cited=prov, word=word,
+                    section=label, unit="", sub=sub, crops=crops(o, row, []) if with_crops else [])
     if not row:
         return unavailable("%s %s wasn't found in the official file of \"%s\"" % (word, num + letter + (" नं." if mahal else ""), r["title"]), doc=doc_info(r))
     # which version: the file is the current text; say so when it changed after the decision
@@ -352,8 +418,10 @@ def _resolve(con, prov, decided_bs=None, const_flag=None, with_crops=True, gener
         elif unknown:
             flags.append("This section carries an amendment footnote that NajirKosh couldn't date; check it on the page.")
         elif later_law:
-            flags.append("The law was amended after the decision (%s). The section shows no amendment mark, but check the footnotes on the page." % (
-                ", ".join(fmt_bs(x) for x in later_law)))
+            own = sorted({x["year"] for x in marks if x.get("year")})
+            flags.append(("The law was amended after the decision (%s). " + (
+                "This section's own amendment footnotes (%s) are from before the decision, but check them on the page." % ", ".join(map(str, own)) if own
+                else "The section shows no amendment mark, but check the footnotes on the page.")) % ", ".join(fmt_bs(x) for x in later_law))
     elif amends and general:
         info.append("The text shown is the law as it stands in the official file, with its amendments (%s). "
                     "A judgement decided before an amendment may have applied different words." % ", ".join(fmt_bs(x) for x in amends))
@@ -370,11 +438,17 @@ def doc_info(r):
     return {"id": r["id"], "title": r["title"], "kind": r["kind"], "kind_ne": KIND_NE.get(r["kind"], ""), "source": r["source"],
             "pdf_url": pdf, "content_url": r["content_url"], "uploaded": r["uploaded"],
             "fetched_at": r["fetched_at"], "sha256": r["sha256"], "repealed": bool("repealed" in r.keys() and r["repealed"]), "amend_dates": json.loads(r["amend_dates"] or "[]"),
-            "source_label": r["source_label"] or SOURCE_LABEL.get(r["source"], r["source"]), "note": r["note"], "sheet": r["sheet"] or 1}
+            "source_label": r["source_label"] or SOURCE_LABEL.get(r["source"], r["source"]), "note": r["note"], "sheet": r["sheet"] or 1,
+            "first_published": r["structure"] == "original"}
 
 
 SOURCE_LABEL = {"lawcommission.gov.np": "lawcommission.gov.np (Nepal Law Commission)",
                 "moljpa.gov.np": "moljpa.gov.np (Ministry of Law, Justice and Parliamentary Affairs)"}
+
+
+def side(r):
+    """The blank margin cut off left and right of a page; the small gazette pages have their numbers near the edge."""
+    return 20 if r["structure"] == "original" else 36
 
 
 def crops(r, row, marks):
@@ -383,29 +457,35 @@ def crops(r, row, marks):
     from . import parse
     from .extra import page_box
     doc = fitz.open(store.PDF_DIR + "/" + r["file"])
-    box = page_box(r) if r["structure"] == "manual" else None
+    box = page_box(r) if r["structure"] in ("manual", "original") else None
+    numbered = r["structure"] == "numbered"
     out = []
     last = min(row["page_end"], row["page"] + 4)
     for p in range(row["page"], last + 1):
         page = doc[p]
         lines = parse.page_lines(page)
-        foot = parse.footnote_top(lines, page.rect.height, parse.main_size(doc))
+        foot = parse.footnote_top(lines, page.rect.height, parse.main_size(doc, r["structure"])) if not box else None
         bottom = foot if foot else page.rect.height - 62
-        y0 = row["y0"] - 5 if p == row["page"] else parse.HEADER_Y
+        y0 = row["y0"] - 5 if p == row["page"] else 62 if numbered else parse.HEADER_Y   # 62: below that file's running title
         if box:   # a hand-marked scan: no text lines, so the page's own text area
             bottom = box[1]
             y0 = row["y0"] - 5 if p == row["page"] else box[0]
         y1 = row["y_end"] - 3 if p == row["page_end"] else bottom
         y1 = min(y1, bottom)
         inside = [ln[1] for ln in lines if y0 <= ln[1] < y1 and (ln[3] or ln[4])]
-        if inside:   # no empty paper below the last line
+        if numbered and not inside:
+            continue   # the section ended on the page before
+        if inside and not box:   # no empty paper below the last line
             y1 = min(y1, max(inside) + 24)
         if y1 - y0 > 8:
-            out.append({"page": p, "y0": round(y0, 1), "y1": round(y1, 1), "part": "text", "w": round(page.rect.width - 72, 1)})
+            out.append({"page": p, "y0": round(y0, 1), "y1": round(y1, 1), "part": "text", "w": round(page.rect.width - 2 * side(r), 1)})
         if foot and marks:
             has = [ln for ln in lines if ln[4] and parse.HEADER_Y < ln[1] < foot and y0 <= ln[1] <= y1]
+            pics, pic_notes = parse.mark_pictures(page)   # footnote numbers drawn as pictures
+            if numbered or (pic_notes and not has):
+                has = [b for b in pics if y0 <= b.y0 <= y1]
             if has:
-                out.append({"page": p, "y0": round(foot, 1), "y1": round(page.rect.height - 68, 1), "part": "footnotes", "w": round(page.rect.width - 72, 1)})
+                out.append({"page": p, "y0": round(foot, 1), "y1": round(max(ln[1] for ln in lines if ln[1] >= foot and ln[1] < page.rect.height - 68) + 18 if numbered else page.rect.height - 68, 1), "part": "footnotes", "w": round(page.rect.width - 2 * side(r), 1)})
     return out
 
 
@@ -417,13 +497,13 @@ def render(doc_id, page, y0, y1):
     if os.path.exists(path):
         return open(path, "rb").read()
     con = store.connect()
-    r = con.execute("SELECT file FROM docs WHERE id=?", (doc_id,)).fetchone()
+    r = con.execute("SELECT file, structure FROM docs WHERE id=?", (doc_id,)).fetchone()
     con.close()
     if not r or not r["file"]:
         return None
     doc = fitz.open(os.path.join(store.PDF_DIR, r["file"]))
     pg = doc[page]
-    clip = fitz.Rect(36, max(0, y0), pg.rect.width - 36, min(pg.rect.height, y1))
+    clip = fitz.Rect(side(r), max(0, y0), pg.rect.width - side(r), min(pg.rect.height, y1))
     png = pg.get_pixmap(matrix=fitz.Matrix(2.2, 2.2), clip=clip, alpha=False).tobytes("png")
     os.makedirs(store.IMG_DIR, exist_ok=True)
     with open(path, "wb") as f:

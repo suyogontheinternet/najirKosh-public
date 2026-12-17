@@ -12,18 +12,19 @@ def register(bp):
         prov = (request.args.get("prov") or "").strip()
         if not prov:
             abort(400)
-        decided = decided_ad = None
+        decided = decided_ad = text = None
         cid = request.args.get("case", type=int)
         if cid:
             con = db.connect()
-            r = con.execute("SELECT decision_date_bs, decision_date_ad FROM cases WHERE id=?", (cid,)).fetchone()
+            r = con.execute("SELECT decision_date_bs, decision_date_ad, full_text FROM cases WHERE id=?", (cid,)).fetchone()
             con.close()
             decided = r[0] if r else None
             decided_ad = r[1] if r else None
+            text = r[2] if r else None
         con = store.connect()
         try:
             res = match.resolve(con, prov, decided, request.args.get("const"), general=not cid, decided_ad=decided_ad,
-                                guess=request.args.get("guess"))
+                                guess=request.args.get("guess"), text=text)
         finally:
             con.close()
         res["decided_bs"] = decided

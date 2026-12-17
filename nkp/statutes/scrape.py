@@ -223,7 +223,7 @@ def download_all(con):
 
 def index_all(con, again=False):
     from . import parse
-    q = "SELECT id, file, kind, structure FROM docs WHERE file IS NOT NULL AND COALESCE(structure, '') NOT IN ('scanned', 'manual')" + ("" if again else " AND indexed_at IS NULL")
+    q = "SELECT id, file, kind, structure FROM docs WHERE file IS NOT NULL AND COALESCE(structure, '') NOT IN ('scanned', 'manual', 'original')" + ("" if again else " AND indexed_at IS NULL")
     todo = con.execute(q).fetchall()
     log("files to index:", len(todo))
     for d in todo:

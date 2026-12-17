@@ -36,7 +36,7 @@ window.najirKoshStatutes = (core) => {
       <div class="st-src">Exactly as in the official file (an image of the page, not retyped).<br>
         Source: <a href="${esc(pdf)}" target="_blank" rel="noopener">${esc(d.source_label || d.source)} — ${esc(d.title)} (PDF, page ${NE(pdfPage)}) ↗</a>
         ${d.content_url ? ` · <a href="${esc(d.content_url)}" target="_blank" rel="noopener">its page ↗</a>` : ""}<br>
-        ${d.source === "supplied" ? `${esc(d.note || "")}<br>` : d.source !== "lawcommission.gov.np" ? `lawcommission.gov.np doesn't list this law, so the copy on ${esc(d.source)} is shown.${d.note ? " " + esc(d.note) : ""}${sheet > 1 ? " The file is printed two pages to a sheet; NajirKosh shows one page of it." : ""}<br>` : ""}
+        ${d.source === "supplied" ? `${esc(d.note || "")}<br>` : d.source !== "lawcommission.gov.np" ? `${d.first_published ? `lawcommission.gov.np has only the amended law, without this section, so the first version on ${esc(d.source)} is shown.` : `lawcommission.gov.np doesn't list this law, so the copy on ${esc(d.source)} is shown.`}${d.note ? " " + esc(d.note) : ""}${sheet > 1 ? " The file is printed two pages to a sheet; NajirKosh shows one page of it." : ""}<br>` : ""}
         Version: ${d.uploaded ? `the file put on the site ${esc(d.uploaded)}` : "the file on the site when downloaded"}${d.amend_dates.length ? `; dates on its first page (enacted, then amended): ${fmtDates(d.amend_dates)}` : ""}.
         Downloaded ${esc((d.fetched_at || "").slice(0, 10))}.</div>`;
   }

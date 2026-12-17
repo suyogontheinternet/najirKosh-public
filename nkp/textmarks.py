@@ -5,7 +5,8 @@ Computed at request time from the stored text; the database is not changed.
 import re
 
 from . import citecontext
-from .extract import CITE_RX, CITE_LOOSE_RX, PROV_RX, MAHAL_RX, prov_num
+from . import brackets
+from .extract import CITE_RX, CITE_LOOSE_RX, PROV_RX, prov_refs, pick_num, MAHAL_RX, SEC_LETTER, prov_num
 
 
 # number first: "निर्णय नं. 4404 ने.का.प. 2048 अङ्क 11" (about 6,000 citations the year-first patterns miss)
@@ -35,6 +36,7 @@ def unnumbered_spans(lines, cites):
 
 
 def citation_spans(lines):
+    lines = brackets.reading("\n".join(lines)).split("\n")      # "नि.नं. 65070" read as "6507)"
     out = []
     for i, line in enumerate(lines):
         ctext = line.replace("।", ".")         # some pages write ने।का।प। नि।नं।
@@ -57,19 +59,36 @@ def citation_spans(lines):
 
 # the 2nd, 3rd … numbers after a section: "दफा 23, 36 र 38", "धारा 19(2) र (3)" (not "दफा 5 र 2064 सालमा")
 _SEP = r"\s*(?:,|र|तथा|वा|एवं|एवम्|अथवा)\s*"
-_LNUM = r"(?:\d{1,3}[क-ह]?(?:\s*\(\s*[\dक-ह]{1,3}\s*\))?(?!\d)|\(\s*[\dक-ह]{1,3}\s*\))"
-LIST_MORE_RX = re.compile(r"(?:" + _SEP + _LNUM + r")+(?!\s*(?:साल|वर्ष|बर्ष|गते|महिना|दिन|जना|प्रतिशत|रुपैयाँ|रू)|\s*[/।.-]\s*\d)")
-_LITEM_RX = re.compile(r"\(\s*([\dक-ह]{1,3})\s*\)|(\d{1,3}[क-ह]?)(?:\s*\(\s*([\dक-ह]{1,3})\s*\))?")
+_LNUM = r"(?:\d{1,3}" + SEC_LETTER + r"(?:\s*\(\s*[\dक-ह]{1,3}\s*\)){0,3}(?!\d)|\(\s*[\dक-ह]{1,3}\s*\))"
+# a खण्ड after the sub-section ("दफा 9(1)(ग), 11 र 12") doesn't end the list (2026-12-16)
+LIST_MORE_RX = re.compile(r"(?:\s*\([क-ह]{1,2}\d?\))*(?:" + _SEP + _LNUM + r")+(?!\s*(?:साल|वर्ष|बर्ष|गते|महिना|दिन|जना|प्रतिशत|रुपैयाँ|रू)|\s*[/।.-]\s*\d)")
+_LITEM_RX = re.compile(r"\(\s*([\dक-ह]{1,3})\s*\)|(\d{1,3}" + SEC_LETTER + r")(?:\s*\(\s*([\dक-ह]{1,3})\s*\))?")
+
+
+# the same after a rule numbered chapter.rule: "नियम 7.1, 7.4 र 7.3", "नियम 10.1(6) तथा 10.6(7)" (2026-12-17)
+_DNUM = r"(?:\d{1,2}(?:\.\d{1,2})+(?![\d।/])(?:\s*\(\s*[\dक-ह]{1,3}\s*\)){0,3}|\(\s*[\dक-ह]{1,3}\s*\))"
+DEC_MORE_RX = re.compile(r"(?:\s*\([क-ह]{1,2}\d?\))*(?:" + _SEP + r"(?:नियम\s*)?" + _DNUM + r")+")
+_DITEM_RX = re.compile(r"\(\s*([\dक-ह]{1,3})\s*\)|(\d{1,2}(?:\.\d{1,2})+)(?:\s*\(\s*([\dक-ह]{1,3})\s*\))?")
 
 
 def list_numbers(line, end, first):
     """[(start, end, number)] for the numbers that continue a section list at `end`; `first` = its first number."""
-    m = LIST_MORE_RX.match(line, end)
+    if "." in first:
+        return _list(DEC_MORE_RX, _DITEM_RX, line, end, first)
+    return _list(LIST_MORE_RX, _LITEM_RX, line, end, first)
+
+
+def _list(more, item, line, end, first):
+    m = more.match(line, end)
     if not m:
         return []
     base = first.split("(")[0]
     out = []
-    for x in _LITEM_RX.finditer(line, m.start(), m.end()):
+    for x in item.finditer(line, m.start(), m.end()):
+        if x.group(1) and line[:x.start()].rstrip().endswith(")"):
+            continue                   # the (ग) of "9(1)(ग)": a खण्ड, not the next number of the list
+        if x.group(2):
+            base = x.group(2)          # "धारा 46 तथा 133(2) र (3)": the last (3) is of 133
         n = "%s(%s)" % (base, x.group(1)) if x.group(1) else x.group(2) + ("(%s)" % x.group(3) if x.group(3) else "")
         out.append((x.start(), x.end(), n))
     return out
@@ -150,7 +169,9 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
     under the constitution it was read as. variants: [(name as extracted, name shown)]: the shown name is a
     tidied one ("नेपाल कानून व्यवसायी परिषद् ऐन, २०५०") that the text may not spell out, so the extracted
     spellings are looked for too (2026-12-12, नि.नं. 10715)."""
+    from . import brackets
     from .constitution import CANON
+    lines = brackets.reading("\n".join(lines)).split("\n")      # "12920" read as "12(2)"; every position stays the same
     by_line = {}
     for ln, s, e, name, basis, _ in const_spans or []:
         by_line.setdefault(ln, []).append((s, e, name))
@@ -201,13 +222,14 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
         used_by_line.setdefault(i, []).append((s, e))
     for i, line in enumerate(lines):
         used = used_by_line.get(i, [])
-        for m in PROV_RX.finditer(line):
-            if any(m.start() < ue and m.end() > us for us, ue in used):
+        for ref in prov_refs(line):
+            start, end, kind, num, _ = ref
+            if any(start < ue and end > us for us, ue in used):
                 continue
-            kind, num = m.group(1), prov_num(m)
-            act = linker.link(starts[i] + m.start(), starts[i] + m.end(), kind)
+            act = linker.link(starts[i] + start, starts[i] + end, kind)
+            end, num = pick_num(ref, act)
             if not act:
-                out.append({"line": i, "start": m.start(), "end": m.end(), "kind": "sec",
+                out.append({"line": i, "start": start, "end": end, "kind": "sec",
                             "name": "%s %s" % (kind, num), "unclear": True})
                 continue
             guess = linker.guess
@@ -217,11 +239,11 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
             if name not in provset:
                 base = "%s — %s %s" % (act, kind, num.split("(")[0])
                 name = base if base in provset else name
-            sp = {"line": i, "start": m.start(), "end": m.end(), "kind": "sec", "name": name}
+            sp = {"line": i, "start": start, "end": end, "kind": "sec", "name": name}
             if guess:
                 sp["guess"] = guess
             out.append(sp)
-            for s, e, n in list_numbers(line, m.end(), num):
+            for s, e, n in list_numbers(line, end, num):
                 more = dict(sp, start=s, end=e, name="%s — %s %s" % (act, kind, n))
                 out.append(more)
     # मुलुकी ऐन by महल and नं. (nkp/mahal.py): lists, "सोही महलको", "चोरीको 1 नं", "अ.बं. 202 नं"
@@ -241,8 +263,8 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
             out.append({"line": li, "start": ls, "end": le, "kind": "sec", "name": "मुलुकी ऐन — महल %s नं." % num,
                         "unclear": True})
             continue
-        sp = {"line": li, "start": ls, "end": le, "kind": "sec", "name": mahal.prov_name(name, num)}
-        if basis in ("short", "ref-far"):
+        sp = {"line": li, "start": ls, "end": le, "kind": "sec", "name": mahal.prov_name(mahal.TITLE.get(key, name), num)}
+        if basis in ("short", "ref-far", "ref-bare"):
             sp["guess"] = "mahal-" + basis
         out.append(sp)
     out.sort(key=lambda x: (x["line"], x["start"]))

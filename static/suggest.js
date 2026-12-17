@@ -1,6 +1,7 @@
 /* NajirKosh — the search box's shared parts, used by both the search page (app.js) and the welcome page (home.js),
    so a query typed on either page is read the same way and gets the same suggestions:
      NKSuggest.parseYears(q, bounds)  the decision-year part of a query ("2079", "2060-2070", "since 2075", …)
+     NKSuggest.thisYear()             the running BS year
      NKSuggest.yrLabel(from, to)      "Decided 2079" and the like
      NKSuggest.chipsHTML(r, raw, o)   the suggestion chips for an /api/suggest answer
    Each chip carries data-t (what it is) and data-v (its value); each page decides what a click does. */
@@ -13,9 +14,14 @@
 
   // ---- decision-year filter (BS): "2079", "२०७९", "2060-2070", "२०६०–२०७०", "2060 to 2070", "२०६० देखि २०७० सम्म",
   // "since 2075", "before 2070", "year 2079 बलात्कार". A bare 4-digit number is read as a year only when it lies inside
-  // `bounds` ({min, max} decision years of the data; null when not known yet).
+  // `bounds` ({min, max} decision years of the data; null when not known yet) or is as late as the running year.
   const YW = "(?:year|years|yr|decided(?:\\s+in)?|in|साल|वर्ष|सन्|फैसला\\s*मिति)";
   const cut = (s, m) => (s.slice(0, m.index) + " " + s.slice(m.index + m[0].length)).replace(/\s+/g, " ").trim();
+  // the running BS year, by Nepal's clock (the year turns around 14 April)
+  function thisYear() {
+    const d = new Date(Date.now() + 345 * 60000), m = d.getUTCMonth();      // UTC+5:45
+    return d.getUTCFullYear() + (m > 3 || (m === 3 && d.getUTCDate() >= 14) ? 57 : 56);
+  }
   function parseYears(q, b) {
     const s = ASCII(q).replace(/\s+/g, " ").trim();
     const ok = (y) => y >= 1990 && y <= 2100;
@@ -30,7 +36,7 @@
     m = s.match(new RegExp(`(?:^|\\s)${YW}\\s*(\\d{4})(?:\\s*(?:साल|को))?(?=\\s|$)`, "i"));
     if (m && ok(+m[1])) return { from: +m[1], to: +m[1], rest: cut(s, m) };
     m = s.match(/^(\d{4})\s*(?:साल|को\s*साल)?$/);
-    if (m && b && +m[1] >= b.min && +m[1] <= b.max) return { from: +m[1], to: +m[1], rest: "", bare: true };
+    if (m && b && +m[1] >= b.min && +m[1] <= Math.max(b.max, thisYear())) return { from: +m[1], to: +m[1], rest: "", bare: true };
     return null;
   }
   const isYearOnly = (v) => /^\d{4}$/.test(ASCII(v).trim());
@@ -65,5 +71,5 @@
   // what is sent to /api/suggest for the box's text (Devanagari digits as ASCII, lower case); "" when too short to ask
   const suggestQuery = (raw) => { const q = ASCII(String(raw || "").trim()).toLowerCase(); return q.length < 2 ? "" : q; };
 
-  window.NKSuggest = { parseYears, yrLabel, chipsHTML, suggestQuery };
+  window.NKSuggest = { parseYears, thisYear, yrLabel, chipsHTML, suggestQuery };
 })();

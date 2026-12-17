@@ -127,6 +127,8 @@
       : "As written on nkp.gov.np, but it is later than the year this decision was published");
   };
   const volUnc = (c) => ((c.flags || {}).volume ? unclear("As recorded from nkp.gov.np, but this is not a possible volume number") : "");
+  // a section that says what a case is about: not a generic act's, nor the procedure rules of अदालती बन्दोबस्त (अ.बं.)
+  const tellingLaw = (p) => p.includes("महल") ? !p.includes("अदालती बन्दोबस्तको महल") : !GENERIC_ACTS.some((g) => p.startsWith(g));
   const GENERIC_ACTS = ["न्याय प्रशासन ऐन", "सर्वोच्च अदालत नियमावली", "प्रमाण ऐन", "मुलुकी ऐन", "सरकारी मुद्दासम्बन्धी ऐन",
                         "पुनरावेदन अदालत नियमावली", "मुलुकी फौजदारी कार्यविधि संहिता", "मुलुकी देवानी कार्यविधि संहिता",
                         "केही नेपाल कानूनलाई", "नेपाल कानून व्याख्यासम्बन्धी ऐन"];
@@ -262,7 +264,7 @@
       $("keylist").innerHTML = rows.map((c) => `
         <li class="quick${one ? " one" : ""}" data-key="${c.id}" tabindex="0">
           <div class="kt">${nn(c.decision_no)} ${esc(one ? c.subject : trunc(c.subject, 60))}</div>
-          <div class="kr">${nkpRef(c)}${c.decision_date_bs ? ` · ${NE(c.decision_date_bs.slice(0, 4))}` : ""}</div>
+          <div class="kr">${nkpRef(c)}${c.decision_date_bs && !c.sc ? ` · ${NE(c.decision_date_bs.slice(0, 4))}` : ""}</div>
           ${c.party_line ? `<div class="kparty">${esc(c.party_line)}</div>` : ""}
           ${c.key_principle ? `<div class="kp${one ? " open" : ""}">${esc(c.key_principle)}</div>` : ""}
           ${one && c.decision_no ? `<a class="btn small qread" href="/case/${c.decision_no}">Read the full judgement ↗</a>` : ""}
@@ -481,7 +483,8 @@
     let s = ASCII(lawQuery(q)).replace(/^(?:नेपालको\s+)?संविधान\s+(\d{1,3}[क-ह]?)\s*$/, "संविधान धारा $1");
     // "मुलुकी अपराध संहिता 219": a bare section number after a law name
     s = s.replace(/^(.*(?:ऐन|संहिता))\s*,?\s+(\d{1,3}[क-ह]?(?:\s*\([^)]*\))?)\s*$/, "$1 दफा $2");
-    const m = s.match(/(दफा|धारा|नियम)\s*([0-9]+[क-ह]?(?:\s*\([^)]*\))?)/);
+    s = s.replace(/^(.*नियमावली)\s*,?\s+(\d{1,3}(?:\.\d{1,2})*[क-ह]?(?:\s*\([^)]*\))?)\s*$/, "$1 नियम $2");
+    const m = s.match(/(दफा|धारा|नियम)\s*([0-9]+(?:\.[0-9]+)*[क-ह]?(?:\s*\([^)]*\))?)/);
     if (!m) return null;
     const kind = m[1], num = m[2].replace(/\s+/g, "");
     const actWords = s.slice(0, m.index).replace(/[,।]/g, " ").split(/\s+/).filter((w) => (w.length > 2 || w === "ऐन") && w !== "को");   // (ऐन kept: "मुलुकी ऐन" is not every मुलुकी code)
@@ -545,6 +548,7 @@
     if (_yb.src === CASES) return _yb.v;
     let min = Infinity, max = -Infinity;
     for (const c of CASES) { const y = decYear(c); if (y) { if (y < min) min = y; if (y > max) max = y; } }
+    max = Math.max(max, NKSuggest.thisYear());      // always up to the running year, also before its first judgement is in
     _yb = { src: CASES, v: { min, max } };
     return _yb.v;
   }
@@ -582,6 +586,7 @@
   }
   function initYearSlider() {
     let t = null;
+    $("f-to").placeholder = `${NKSuggest.thisYear()}/12/30`;
     const apply = () => {
       clearTimeout(t);
       const b = yearBounds(); if (!b) return;
@@ -701,6 +706,7 @@
   // ---- "Read as": the parts of one typed line. Years, acts, sections, benches and outcomes are read here;
   // judges and "X v. Y" parties by /api/parse (it has the name lists). What is left is the topic.
   const parseCache = new Map();
+  const SHORT_LAW = /(?:^|\s)[\u0900-\u0963\u0971-\u097f]{1,5}\s*[.।]\s*[\u0900-\u097f]/;
   const BENCH_WORDS = [
     [/\b(?:extended|larger)\s+full\s+bench\b|वृहद\s*पूर्ण\s*इजलास/i, "वृहद पूर्ण इजलास"], [/\bfull\s+bench\b|पूर्ण\s*इजलास/i, "पूर्ण इजलास"],
     [/\bspecial\s+bench\b|विशेष\s*इजलास/i, "विशेष इजलास"], [/\bjoint\s+bench\b|संयुक्त\s*इजलास/i, "संयुक्त इजलास"],
@@ -723,6 +729,10 @@
     if (parseCache.has(key)) return parseCache.get(key);
     const parts = [];
     let s = ASCII(raw).replace(/\s+/g, " ").trim();
+    if (SHORT_LAW.test(s)) {      // "नि.से.नि. नियम 7.1": the law's name written out by the server
+      const r = await fetch("/api/lawname?q=" + encodeURIComponent(s)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      if (r && r.q) s = ASCII(r.q);
+    }
     const yr = parseYears(s);
     if (yr) { parts.push({ id: "date", k: "date", from: yr.from, to: yr.to, bare: yr.bare, kind: "Decided", label: yrLabel(yr.from, yr.to).replace(/^Decided\s*/, ""), sure: true }); s = yr.rest; }
     // a section: the whole line ("मुलुकी अपराध संहिता 219"), or inside it ("rape दफा 219 of मुलुकी अपराध संहिता")
@@ -730,7 +740,7 @@
     if (pmAll) { parts.push({ id: "section", k: "section", text: s, pm: pmAll, kind: "Section", label: ASCII(lawQuery(s)).replace(/\s+/g, " ").trim(), sure: true }); s = ""; }
     else if (s) {
       const s2 = ASCII(lawQuery(s)).replace(/\s+/g, " ").trim();
-      let sec = s2.match(/(दफा|धारा|नियम)\s*([0-9]+[क-ह]?(?:\s*\([^)]*\))?)/);
+      let sec = s2.match(/(दफा|धारा|नियम)\s*([0-9]+(?:\.[0-9]+)*[क-ह]?(?:\s*\([^)]*\))?)/);
       const act = actBases().find(([b]) => s2.includes(b));
       if (!sec && act) {      // a bare number right after the law's name: "criminal code 219 murder"
         const at = s2.indexOf(act[0]) + act[0].length, m = s2.slice(at).match(/^\s*,?\s*([0-9]{1,3}[क-ह]?(?:\s*\([^)]*\))?)(?=\s|$)/);
@@ -1040,7 +1050,7 @@
     const had = hasParts();
     searchSeq++; busyN = 0; busy(0);              // a search still on its way is dropped
     searchDrop = { q: "", set: new Set() }; STACK = []; stackIds = null;
-    hideReadAs();
+    hideReadAs(); $("byrecent").checked = false;
     clearTopic();
     syncClear(); $("q").focus();
     if (had) toast("Search cleared", "Undo", () => window.history.back());
@@ -1192,6 +1202,7 @@
 
   $("go").onclick = () => doSearch();
   $("q").addEventListener("input", suggest);
+  $("byrecent").onchange = async () => { if (!fullReady) await FULL; goTop(); };
   $("q-principles").onchange = () => { if ($("q").value.trim()) doSearch({ how: "same" }); };
   $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
 
@@ -1365,7 +1376,10 @@
       return cand.get(dn);
     };
     for (const c of topicCases) for (const k of c.cited) { const x = get(k.decision_no); x.topic++; x.citers.push(c.id); }
-    for (const c of topicCases) if (c.decision_no) get(c.decision_no);   // the topic's own cases compete too
+    for (const c of topicCases) {   // the topic's own cases compete too; one without a नि.नं. (the Supreme Court's website) stands by its id
+      if (c.decision_no) get(c.decision_no);
+      else cand.set("c:" + c.id, { dn: null, c, ref: {}, topic: 0, citers: [] });
+    }
     // a searched topic's own precedents come first: citations inside the topic count most, a case whose subject,
     // case type or headnote itself names the searched words gets a boost, and fame across the whole database
     // only breaks ties (it used to let a habeas corpus landmark lead a बहुविवाह search)
@@ -1375,7 +1389,7 @@
     for (const x of cand.values()) {
       x.all = citeAll.get(x.dn) || 0;
       const bench = x.c ? BENCH_BONUS[x.c.bench_en] || 0 : 0;
-      const year = x.c ? x.c.nkp_year : x.ref.year;
+      const year = x.c ? x.c.nkp_year || decYear(x.c) : x.ref.year;
       const rec = year ? Math.max(0, Math.min(1, (year - 2030) / 55)) * 0.5 : 0;
       x.own = !!(terms.length && x.c && (() => { const a = about(x.c); return terms.some((t) => a.includes(t)); })());
       // a judgement that itself contains the searched words outweighs one that is only cited by them
@@ -1384,11 +1398,18 @@
       x.key = x.c ? x.c.id : "x:" + x.dn;
       out.push(x);
     }
-    out.sort((a, b) => b.score - a.score || (b.dn - a.dn));
+    out.sort((a, b) => b.score - a.score || (b.dn - a.dn) || (a.c && b.c ? newerFirst(a.c, b.c) : 0));
     return out;
   }
+  // "Most recent" under the search box: the list and the map take the newest decisions of the search, not the most cited
+  const recentOn = () => $("byrecent").checked;
+  const newerFirst = (a, b) => { const x = decDate(a), y = decDate(b); return x < y ? 1 : x > y ? -1 : b.id - a.id; };
   const precTitle = (x) => (x.c ? x.c.subject : `Precedent नि.नं. ${NE(x.dn)}`);
+  // a judgement from the Supreme Court's website: not in NKP, so its case number and date stand for it
+  const scRef = (c) => [(c.case_numbers || []).length ? `मुद्दा नं. ${NE(c.case_numbers.join(", "))}` : "", c.decision_date_bs ? `मिति ${NE(c.decision_date_bs)}` : ""].filter(Boolean).join(", ") || "सर्वोच्च अदालत";
+  const scMark = (c) => (c && c.sc ? `<span class="scmark" title="From the Supreme Court's website (supremecourt.gov.np), not Nepal Kanoon Patrika: scanned pages, no नि.नं.">Supreme Court website</span>` : "");
   function nkpRef(c, ref) {
+    if (c && c.sc) return scRef(c);
     if (c) return `ने.का.प. ${NE(c.nkp_year || "")}, अङ्क ${NE(c.nkp_issue || "")}, नि.नं. ${NE(c.decision_no || "")}`;
     return `${ref.year ? `ने.का.प. ${NE(ref.year)}, ${ref.issue ? `अङ्क ${NE(ref.issue)}, ` : ""}` : ""}नि.नं. ${NE(ref.decision_no)}`;
   }
@@ -1396,6 +1417,7 @@
   function keyMeta(x) {
     if (!x.c) return `${x.ref.year ? `ने.का.प. ${NE(x.ref.year)}${x.ref.issue ? "/" + NE(x.ref.issue) : ""} · ` : ""}not downloaded yet`;
     const c = x.c;
+    if (c.sc) return `${scMark(c)} ${NE(scRef(c))}`;
     return [c.decision_date_bs ? NE(c.decision_date_bs.slice(0, 4)) : "", esc(benchNe(c) || ""), c.nkp_year ? `ने.का.प. ${NE(c.nkp_year)}${c.nkp_issue ? "/" + NE(c.nkp_issue) : ""}` : ""].filter(Boolean).join(" · ");
   }
   const firstPrinciple = (c) => (c && c.key_principle ? trunc(c.key_principle, 150) : "");
@@ -1415,6 +1437,7 @@
     keyCluster = cl || null;
     if (!cl) viewKeys = { ranked, n };
     $("keytitle").textContent = cl ? `Key precedents in cluster “${trunc(cl.label, 40)}”`
+      : recentOn() ? (topicActive() ? `Most recent for ${trunc(topicLabel(), 50)}` : "Most recent judgements")
       : topicActive() ? `Key precedents for ${trunc(topicLabel(), 50)}` : "Most-cited precedents overall";
     $("keyreset").classList.toggle("hidden", !cl);
     const where = cl ? "cluster" : "topic";
@@ -1422,13 +1445,13 @@
       <li class="${x.c ? "" : "ext"}" data-key="${x.key}" tabindex="0" title="Cited by ${x.topic} case(s) in this ${where}, ${x.all} in the whole database. Click to read.">
         <div class="kt">${nn(x.dn)} ${x.c ? esc(trunc(x.c.subject, 60)) : ""}</div>
         ${x.c ? aboutLine(x.c) : ""}
-        <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && benchNe(x.c) ? ` · ${esc(benchNe(x.c))}` : ""}</div>
+        <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs && !x.c.sc ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && benchNe(x.c) ? ` · ${esc(benchNe(x.c))}` : ""}</div>
         <div class="km"><i class="fam" style="background:${x.c ? catColour(x.c.categories[0] || "") : "transparent"}"></i>${keyMeta(x)}</div>
-        <div class="kc"><span>cited in ${where}</span><span class="dots"></span><b>${NE(x.topic)}</b></div>
+        <div class="kc${!cl && recentOn() && x.c ? " kdate" : ""}">${!cl && recentOn() && x.c ? `<span>decided</span><span class="dots"></span><b>${NE(decDate(x.c).replace("/00/00", "")) || "?"}</b>` : `<span>cited in ${where}</span><span class="dots"></span><b>${NE(x.topic)}</b>`}</div>
         ${x.c && x.c.party_line ? `<div class="kparty${genericSubject(x.c.subject) ? " kgen" : ""}">${esc(x.c.party_line)}</div>` : ""}
         ${x.c ? (x.c.key_principle ? `<div class="kp" title="Click to expand">${esc(x.c.key_principle)}${x.c.kp_unmatched ? " (not matched word for word to the page)" : ""}</div>` : "") : `<div class="kr">not downloaded yet — click to ${EXT.fetchButton ? "fetch it" : "see who cites it"}</div>`}
       </li>`);
-    if (ranked.length > n) items.push(`<li class="more" data-more="1" tabindex="0"><span>Show more precedents</span></li>`);
+    if (ranked.length > n) items.push(`<li class="more" data-more="1" tabindex="0"><span>Show more ${!cl && recentOn() ? "judgements" : "precedents"}</span></li>`);
     $("keylist").innerHTML = items.join("") || `<li class="more">${cl ? "The cases in this cluster cite no precedents we could detect." : "No cases match this topic."}</li>`;
     for (const li of $("keylist").children) li.onkeydown = (e) => { if (e.key === "Enter") li.click(); };
     for (const kp of $("keylist").querySelectorAll(".kp")) kp.onclick = (e) => { e.stopPropagation(); kp.classList.toggle("open"); };
@@ -1523,7 +1546,7 @@
     allCapped = 0;
     if (vis.length > ALL_CAP) {
       allCapped = vis.length;
-      vis = vis.slice().sort((a, b) => ((citeAll.get(b.decision_no) || 0) - (citeAll.get(a.decision_no) || 0)) || (b.pub_order - a.pub_order)).slice(0, ALL_CAP);
+      vis = vis.slice().sort((a, b) => recentOn() ? newerFirst(a, b) : ((citeAll.get(b.decision_no) || 0) - (citeAll.get(a.decision_no) || 0)) || (b.pub_order - a.pub_order)).slice(0, ALL_CAP);
     }
     const hide = $("hide").checked || filterActive();   // a filter always hides what doesn't match
     const visSet = new Set(vis.map((c) => c.id));
@@ -2727,7 +2750,7 @@
   // Copy links: every case's own nkp.gov.np page (the full_detail address it was downloaded from), one per line,
   // ready to paste as website sources in NotebookLM. Only real full_detail links; anything else is skipped.
   const NOTEBOOKLM_MAX = 50;   // sources per notebook on NotebookLM's free plan (paid plans allow more)
-  const realLink = (c) => /^https:\/\/nkp\.gov\.np\/full_detail\/\d+$/.test(c.url || "");
+  const realLink = (c) => /^https:\/\/nkp\.gov\.np\/full_detail\/\d+$/.test(c.url || "") || !!(c.sc && /^https:\/\/supremecourt\.gov\.np\/./.test(c.url || ""));
   // the Copy links button opens a checklist of the cluster's cases (all ticked) under the buttons; Copy copies the ticked ones
   function toggleLinkPicker(cs, lb, box) {
     const open = box.classList.toggle("hidden") === false;
@@ -2959,7 +2982,7 @@
     const h = d.snap;
     mode = h.mode; focus = h.focus; WOPEN.clear();
     for (const [k, x] of Object.entries(FILTERS)) $(x.el).value = h.f[k];
-    $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
+    $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn; $("byrecent").checked = !!h.recent;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
     if (h.stack) { STACK = h.stack.slice(); stackIds = h.stackIds; }
     G.picked = new Set(d.picked); syncFactorBoxes();
@@ -3330,7 +3353,7 @@
     const inter = (x, y) => x.filter((v) => y.includes(v)), out = [];
     const j = inter(c1.judges, c2.judges);
     if (j.length) out.push(`<span class="tc-ck">Same judge</span> ${j.slice(0, 3).map(esc).join(", ")}`);
-    const ps = inter(c1.provisions, c2.provisions).filter((p) => p.includes("महल") || !plainGeneric(p));
+    const ps = inter(c1.provisions, c2.provisions).filter(tellingLaw);
     const as = ps.length ? [] : inter(c1.acts, c2.acts).filter((a) => !plainGeneric(a));
     if (ps.length) out.push(`<span class="tc-ck">Shared law</span> ${ps.slice(0, 2).map((p) => esc(lawShort(p))).join(" · ")}`);
     else if (as.length) out.push(`<span class="tc-ck">Shared law</span> ${as.slice(0, 2).map((a) => esc(shortAct(a))).join(" · ")}`);
@@ -3436,11 +3459,11 @@
         L("why", `${NE(c.members.length)} case(s) in this view drawn to this value`);
     }
     if (n.kind === "case") {
-      const c = n.c, x = rankIndex.get(c.decision_no);
+      const c = n.c, x = rankIndex.get(c.id);
       const date = c.decision_date_bs ? `${NE(c.decision_date_bs)}${c.decision_date_ad ? ` <small>${c.decision_date_ad}</small>` : ""}` : "";
       const meta = [kindOf(c), c.site_outcome].filter(Boolean).map(esc).join(" · ");
       const js = c.judges.length > 2 ? c.judges.map(surname) : c.judges;
-      const laws = c.provisions.filter((p) => p.includes("महल") || !GENERIC_ACTS.some((g) => p.startsWith(g))).slice(0, 3);
+      const laws = c.provisions.filter(tellingLaw).slice(0, 3);
       const lawsTxt = (laws.length ? laws.map(lawShort) : c.acts.filter((a) => realAct(a) && !GENERIC_ACTS.some((g) => a.startsWith(g))).slice(0, 2).map(shortAct)).map(esc).join(" · ");
       const topic = x ? x.topic : 0, all = citeAll.get(c.decision_no) || 0;
       const why = [`cited by ${NE(topic)} in this topic`, `${NE(all)} overall`, `cites ${NE(c.cited.length)}`]
@@ -3654,7 +3677,8 @@
     let ranked = rankPrecedents(vis);
     fewHits = !!searchIds && vis.length <= FEW_HITS;
     if (filterActive()) { const vs = new Set(vis.map((c) => c.id)); ranked = ranked.filter((x) => x.c && vs.has(x.c.id)); }
-    rankIndex = new Map(ranked.map((x) => [x.dn, x]));
+    if (recentOn()) { const vs = new Set(vis.map((c) => c.id)); ranked = ranked.filter((x) => x.c && vs.has(x.c.id)).sort((a, b) => newerFirst(a.c, b.c)); }
+    rankIndex = new Map(ranked.map((x) => [x.key, x]));
     const n = $("topn").value === "all" ? 15 : +$("topn").value;
     renderKeyList(ranked, Math.max(10, Math.min(n, 30)));
     buildColors(vis.length ? vis : CASES);
@@ -3700,9 +3724,10 @@
     else if (mode === "focus") title = focus.type === "case" ? `Focus: <b>${esc(trunc(byId.get(focus.key).subject, 40))}</b> — its judges, laws, institutions and citations`
       : `Focus: <b>${esc(trunc(focus.key, 50))}</b> (${ENT[focus.type].label}) — its cases and related ${focus.type === "act" ? "sections & judges" : "judges & laws"}`;
     else if (mode === "all" && clFocus) title = `Focus: cluster <b>${esc(trunc(clFocus.label, 50))}</b> — its ${NE(vis.length)} cases`;
-    else if (mode === "all") title = allCapped ? `Showing the <b>${NE(ALL_CAP)} most-cited</b> of ${NE(allCapped)} ${topicActive() ? "matching " : ""}cases · narrow with search or filters to see the rest`
+    else if (mode === "all") title = allCapped ? `Showing the <b>${NE(ALL_CAP)} ${recentOn() ? "most recent" : "most-cited"}</b> of ${NE(allCapped)} ${topicActive() ? "matching " : ""}cases · narrow with search or filters to see the rest`
       : `Showing <b>all ${vis.length}</b> ${topicActive() ? "matching " : ""}cases`;
     else if (fewHits) title = `Showing the <b>${NE(vis.length)} matching case(s)</b> for ${esc(trunc(topicLabel(), 50))}`;
+    else if (recentOn()) title = `Showing the <b>${Math.min(n, ranked.length)} most recent judgements</b> ${topicActive() ? `for ${esc(trunc(topicLabel(), 50))} · ${vis.length} case(s) in this topic` : "across all downloaded judgements"}`;
     else title = `Showing the <b>top ${Math.min(n, ranked.length)} precedents</b> ${topicActive() ? `for ${esc(trunc(topicLabel(), 50))}` : "across all downloaded judgements"} · ${vis.length} case(s) in this topic`;
     $("viewtitle").innerHTML = title + (DRILL.length ? ` · <button class="linkbtn crumb" data-up="1" title="Back to the clusters this one came from">↑ up a level</button>` : "");
     $("viewtitle").title = $("viewtitle").textContent;   // the whole title on hover when it is cut to one line
@@ -3842,7 +3867,7 @@
     for (const [k, x] of Object.entries(FILTERS)) f[k] = $(x.el).value;
     const ctr = Graph.centerAt();
     return {
-      mode, focus, f, prov: $("f-prov").value, from: $("f-from").value, to: $("f-to").value, topn: $("topn").value,
+      mode, focus, f, prov: $("f-prov").value, from: $("f-from").value, to: $("f-to").value, topn: $("topn").value, recent: recentOn(),
       q: $("q").value, searchIds, searchTerms, searchLabel, info: $("searchinfo").textContent, stack: STACK.slice(), stackIds,
       pos: new Map(Graph.graphData().nodes.map((n) => [n.id, { x: n.x, y: n.y }])),
       zoom: Graph.zoom(), center: ctr ? { x: ctr.x, y: ctr.y } : null, clFocusPrev: clFocus,
@@ -3861,7 +3886,7 @@
     if (!h) { if (mode === "focus") { mode = $("topn").value === "all" ? "all" : "top"; focus = null; refresh(); } return; }
     mode = h.mode; focus = h.focus; WOPEN.clear();
     for (const [k, x] of Object.entries(FILTERS)) $(x.el).value = h.f[k];
-    $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn;
+    $("f-prov").value = h.prov; $("f-from").value = h.from; $("f-to").value = h.to; $("topn").value = h.topn; $("byrecent").checked = !!h.recent;
     $("q").value = h.q; searchIds = h.searchIds; searchTerms = h.searchTerms; searchLabel = h.searchLabel; $("searchinfo").textContent = h.info;
     if (h.stack) { STACK = h.stack.slice(); stackIds = h.stackIds; }
     // the Group by factors and sliders that view had (older snapshots: the factors from before a cluster)
@@ -4382,10 +4407,10 @@
       setTimeout(() => {
         if (loaded || seq !== selSeq) return;   // already loaded, or something else was picked
         showPanel(`
-          <div class="nnhead">${nn(lc0.decision_no, "big")}</div>
+          <div class="nnhead">${nn(lc0.decision_no, "big")}${scMark(lc0)}</div>
           <h2>${esc(lc0.subject)}</h2>
           <div class="abouttags">${aboutTags(lc0).map((t) => aboutChip(t, false)).join("")}</div>
-          <div class="meta"><b>${nkpRef(lc0)}</b> · ${NE(lc0.decision_date_bs || "")}</div>
+          <div class="meta"><b>${nkpRef(lc0)}</b>${lc0.sc ? "" : ` · ${NE(lc0.decision_date_bs || "")}`}</div>
           <div class="loadingline">Loading the judgement…</div>`);
       }, 60);
     }
@@ -4418,9 +4443,9 @@
     const summary = `
       <dl class="kv">
         <dt>Outcome</dt><dd>${esc(c.site_outcome || "—")}</dd>
-        <dt>Bench</dt><dd>${c.bench_type ? `<span class="badge clickable" data-filter="bench" data-v="${esc(c.bench_type)}" title="nkp.gov.np's इजलास type. Click for all cases of this bench type">${esc(c.bench_type)}</span>` : esc(c.bench || "—")}${benchUnc(c)}${c.bench_type && c.bench && c.bench.replace(/\s/g, "") !== benchNe(c).replace(/\s/g, "") ? `<span class="aswritten">as written in the judgement: ${esc(c.bench)}</span>` : ""}</dd>
+        <dt>Bench</dt><dd>${c.bench_type ? `<span class="badge clickable" data-filter="bench" data-v="${esc(c.bench_type)}" title="${c.sc ? "The bench named on the first scanned page" : "nkp.gov.np's इजलास type"}. Click for all cases of this bench type">${esc(c.bench_type)}</span>` : esc(c.bench || "—")}${benchUnc(c)}${c.bench_type && c.bench && c.bench.replace(/\s/g, "") !== benchNe(c).replace(/\s/g, "") ? `<span class="aswritten">as written in the judgement: ${esc(c.bench)}</span>` : ""}</dd>
         <dt>Decided</dt><dd>${NE(c.decision_date_bs || "?")} BS${c.decision_date_ad ? ` · ${c.decision_date_ad} AD` : ""}${dateUnc(c)}</dd>
-        <dt>Published</dt><dd>ने.का.प. ${NE(c.nkp_year || "")}, ${esc(c.nkp_month_name || "")}, अङ्क ${NE(c.nkp_issue || "")} (भाग ${NE(c.nkp_volume || "")})${volUnc(c)}</dd>
+        <dt>Published</dt><dd>${c.sc ? `Supreme Court website (not found in ने.का.प.)` : `ने.का.प. ${NE(c.nkp_year || "")}, ${esc(c.nkp_month_name || "")}, अङ्क ${NE(c.nkp_issue || "")} (भाग ${NE(c.nkp_volume || "")})${volUnc(c)}`}${(c.court_pdf || []).map((u) => ` · <a href="${esc(u)}" target="_blank" rel="noopener">the court's own PDF ↗</a>`).join("")}</dd>
         <dt>Case no.</dt><dd>${c.case_numbers.map(esc).join(", ") || "—"}</dd>
         <dt>Case type</dt><dd>${c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(c.site_case_type)}" title="nkp.gov.np's मुद्दाको किसिम. Click for all cases of this type">${esc(c.site_case_type)}</span>` : ""}${procNe(c) && kindOf(c) !== c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(kindOf(c))}" title="${PROC_TIP}. Click for all cases of this type that came this way">${esc(procNe(c))}</span><span class="cmark" title="${PROC_TIP}">inferred</span>` : ""}${!c.site_case_type && !procNe(c) ? "—" : ""}</dd>
         <dt>Topics</dt><dd>${c.categories.map((x) => `<span class="badge clickable" data-filter="cat" data-v="${esc(x)}">${esc(x)}</span>`).join("") || "—"}${catUnc(c)}</dd>
@@ -4431,16 +4456,15 @@
       <div class="hint">Click a judge for their cases, co-bench judges and most-applied laws.</div>`;
     const insts = `<ul class="rows">${c.institutions.map((i) => `<li><span class="clickable" data-ent="inst" data-v="${esc(i.name)}">${esc(i.name)}<span class="sub">${esc(i.type)}</span></span><span class="n ${i.role === "petitioner" ? "role-p" : "role-r"}">${i.role}</span></li>`).join("") || "<li class='hint'>No institution identified among the parties.</li>"}</ul>${notes(c.institutions.map((i) => i.name))}`;
     showPanel(`
-      <div class="nnhead">${nn(c.decision_no, "big")}<button class="btn small focusbtn" data-focus="case|${c.id}" title="Focus in graph: this case with its judges, laws, institutions and citations">◎ Focus</button><a class="nkplink" href="${c.url}" target="_blank" rel="noopener" title="Open on nkp.gov.np">↗</a></div>
+      <div class="nnhead">${nn(c.decision_no, "big")}${scMark(c)}<button class="btn small focusbtn" data-focus="case|${c.id}" title="Focus in graph: this case with its judges, laws, institutions and citations">◎ Focus</button><a class="nkplink" href="${c.url}" target="_blank" rel="noopener" title="Open on ${c.sc ? "supremecourt.gov.np" : "nkp.gov.np"}">↗</a></div>
       <h2>${esc(c.subject)}</h2>
       ${recordNotes(c)}
-      ${c.not_verbatim ? `<p class="cnote">The original page for this judgement couldn't be matched, so the text below is the app's cleaned copy, not the exact nkp.gov.np wording. Check it on nkp.gov.np (↗).</p>` : ""}
+      ${c.not_verbatim && !c.sc ? `<p class="cnote">The original page for this judgement couldn't be matched, so the text below is the app's cleaned copy, not the exact nkp.gov.np wording. Check it on nkp.gov.np (↗).</p>` : ""}
       ${citeBar("c:" + c.id, citeOf(c), c.decision_no)}
       <div class="abouttags">${aboutTags({ ...c, about: c.about && c.about.length ? c.about : (lc && lc.about) || [] }).map((t) => aboutChip(t)).join("")}</div>
-      <div class="meta"><b>${nkpRef(c)}</b> · ${NE(c.decision_date_bs || "")}</div>
+      <div class="meta"><b>${nkpRef(c)}</b>${c.sc ? "" : ` · ${NE(c.decision_date_bs || "")}`}</div>
       ${partiesBlock(c)}
-      ${matchBlock(c)}
-      ${ratioBlock(c)}
+      ${c.sc ? scBlock(c) : matchBlock(c) + ratioBlock(c)}
       ${tabs([["sum", "Summary"], ["prec", `Precedents (${cites.length}↗ ${by.length}↙)`], ["judges", `Judges (${c.judges.length})`], ["laws", `Laws (${acts.size})`], ["inst", `Institutions (${c.institutions.length})`]])}
       ${pane("sum", summary, true)}
       ${pane("prec", `<h3>This case cites (${cites.length})</h3><ul class="rows">${cites.join("") || "<li>—</li>"}</ul><h3>Cited by downloaded cases (${by.length})</h3><ul class="rows">${by.join("") || "<li>—</li>"}</ul>`)}
@@ -4452,6 +4476,7 @@
   function partiesBlock(c) {
     const ps = c.parties_detail || [];
     // ~21 decisions: the page on nkp.gov.np has no party line at all (empty page, an order or note, judges only)
+    if (!ps.length && c.sc) return `<div class="parties none">The parties could not be read for this judgement. Check the court's PDF.</div>`;
     if (!ps.length) return `<div class="parties none">No parties on the source page — nkp.gov.np gives no party line for this decision (usually an empty page, an order or note, or a judges-only page). Check the full text below.</div>`;
     const writ = ps.every((p) => !p.orig);
     const col = (side) => {
@@ -4491,6 +4516,13 @@
     const cross = new Set(ps.map((p) => p.block)).size > 1;
     return `<div class="parties"><div class="ptitle">पक्ष · Parties${cross ? `<span class="rsrc">cross-appeals: each party is listed once, with all its roles</span>` : ""}</div>
       <div class="pgrid">${col("petitioner")}<div class="vs">वि.</div>${col("respondent")}</div></div>`;
+  }
+  // ---- a judgement from the court's website: its own summary and the way to the scanned pages; nothing machine-read is
+  // shown as text
+  function scBlock(c) {
+    const s = ((c.principles || [])[0] || {}).text;
+    return `${s ? `<div class="ratio"><div class="rlabel">The court website's own summary <button class="btn small copyratio" data-copy="${esc(`${s} (सर्वोच्च अदालत, ${nkpRef(c)})`)}" title="Copy it with the case number">Copy</button></div><div class="rtext">${esc(s)}</div></div>` : ""}
+      <p class="cnote">This judgement is published as ${c.sc.pages ? `${c.sc.pages} scanned pages` : "scanned pages"}. Search, judges, laws and precedents here come from scanned text read by AI, so some may be missing or wrong. Quote only from the PDF.</p>`;
   }
   const unmatchedNote = `<div class="aswritten unc">couldn't be matched word for word to the nkp.gov.np page: check the original</div>`;
   // ---- opened from a search: where the searched words appear in this judgement (the page's own text, marked),
@@ -4753,12 +4785,12 @@
       <div class="etype">How this judgement cites the ${type === "prov" ? "section" : "act"}</div>
       <h2>${esc(v)}</h2>
       <div class="meta">in <span class="clickable" data-case="${cid}">${c ? `${nn(c.decision_no)} ${esc(c.subject)}` : "this case"}</span> ·
-        ${r.mentions.length} passage(s)</div>
+        ${r.scan ? "scanned judgement" : `${r.mentions.length} passage(s)`}</div>
       <div class="actions">
         <button class="btn primary" data-ent="${type}" data-v="${esc(v)}">All ${n} case(s) citing this ${type === "prov" ? "section" : "act"} →</button>
         <button class="btn" data-focus="${type}|${esc(v)}">◎ Focus on it</button>
       </div>
-      ${items.join("") || `<div class="hint" style="margin-top:12px">No passage in the stored text mentions it under this spelling. It may be cited through a variant or an abbreviation — check the full text on the Summary tab.</div>`}`, false, null, "mentions");
+      ${r.scan ? `<p class="cnote">A program read this citation from the court's scanned pages, so it isn't quoted here and may be wrong. <a href="${esc(r.scan)}#pdf" target="_blank" rel="noopener">Check the PDF ↗</a></p>` : items.join("") || `<div class="hint" style="margin-top:12px">No passage in the stored text mentions it under this spelling. It may be cited through a variant or an abbreviation — check the full text on the Summary tab.</div>`}`, false, null, "mentions");
     // a section's page (with its official text) is its own Back step, in the panel and in the browser
     const top = panelStack[panelStack.length - 1];
     if (top && top.kind === "mentions") top.ms = mentionsSel;
@@ -4771,7 +4803,7 @@
   const partySide = (s) => String(s || "").trim().replace(/^.*जाहेरीले\s+/, "");
   function citeOf(c) {
     const parties = (c.party_line || "").split(" वि. ").filter((x) => x.trim()).map(partySide).join(" वि. ");
-    return (parties ? parties + ", " : "") + nkpRef(c);
+    return (parties ? parties + ", " : "") + (c.sc ? "सर्वोच्च अदालत, " : "") + nkpRef(c);
   }
   // the strip under a case's title
   function citeBar(key, cite, dn) { return `<div class="citebar" data-key="${key}" data-cite="${esc(cite)}" data-dn="${dn || ""}"></div>`; }
@@ -4833,6 +4865,7 @@
     if ($("f-prov").value) p.set("prov", $("f-prov").value);
     if ($("f-from").value) p.set("from", $("f-from").value);
     if ($("f-to").value) p.set("to", $("f-to").value);
+    if (recentOn()) p.set("sort", "recent");
     if ($("topn").value !== "15") p.set("n", $("topn").value);
     if (mode === "focus" && focus) p.set("focus", focus.type + ":" + focus.key);
     if (mentionsSel && mentionsSel.id === selected) { p.set("case", mentionsSel.cid); p.set("cites", mentionsSel.type + ":" + mentionsSel.v); }
@@ -4884,7 +4917,7 @@
       clFocus = null; DRILL.length = 0;
       searchIds = null; searchTerms = []; searchLabel = ""; $("q").value = "";
       if (!p.get("case") && !p.get("ext") && !p.get("ent") && !p.get("page") && !$("panel").classList.contains("hidden")) $("close").click();
-      $("q-principles").checked = p.get("scope") === "p";
+      $("q-principles").checked = p.get("scope") === "p"; $("byrecent").checked = p.get("sort") === "recent";
       STACK = []; combineStack();
       const qs = p.getAll("q").filter(Boolean), anyMode = p.get("match") === "any";   // (older addresses: match=any)
       let searched = false;

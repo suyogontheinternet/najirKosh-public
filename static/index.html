@@ -67,6 +67,7 @@ h.classList.add("arriving"); })();</script>
     <button id="fbtn" class="chip drop" aria-expanded="false" aria-controls="filters" title="Filter by act, section, judge, case type, bench and more">Filters<b id="fcount"></b></button>
     <button id="yrchip" class="chip drop" aria-expanded="false" aria-controls="filters" title="Decision year (फैसला मिति, BS)">साल · Year<b id="yrchip-val"></b></button>
     <label class="chip tog" title="Search only the headnotes / ratio decidendi of each judgement"><input type="checkbox" id="q-principles"> Ratio only</label>
+    <label class="chip tog" title="Show the newest decisions of your search first (or of all judgements, with no search) instead of the most cited"><input type="checkbox" id="byrecent"> Most recent</label>
   </div>
   <div id="filters" class="fdrawer hidden">
     <div class="fgrp">फैसला साल · Decided</div>
@@ -92,7 +93,7 @@ h.classList.add("arriving"); })();</script>
       <label>विषयवस्तु · About tag<select id="f-tag"></select></label>
       <div class="row2">
         <label>फैसला मिति देखि (BS)<input id="f-from" placeholder="2078/01/01"></label>
-        <label>सम्म<input id="f-to" placeholder="2082/12/30"></label>
+        <label>सम्म<input id="f-to" placeholder=""></label>
       </div>
     </details>
     <div class="ffoot"><button id="fclear" class="linkbtn" title="Clear the filters (keeps your search)">Clear filters</button><button id="fclose" class="linkbtn">Close</button></div>

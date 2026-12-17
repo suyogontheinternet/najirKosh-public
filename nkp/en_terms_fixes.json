@@ -1,0 +1,15 @@
+{
+  "_about": "Corrections to the English -> Nepali search table (nkp/english_build.py). add: pairs the sources miss (counted as sure); related: related terms, searched too but marked uncertain; drop: wrong pairs. Then rerun: .venv/Scripts/python.exe -m nkp.english_build",
+  "add": [
+    ["death", "मृत्यु"],
+    ["proportionality", "समानुपातिकता"],
+    ["doctrine of proportionality", "समानुपातिकता"],
+    ["principle of proportionality", "समानुपातिकता"],
+    ["assault", "हातपात"],
+    ["molestation", "हातपात"]
+  ],
+  "related": [
+    ["rape", "हातपात"]
+  ],
+  "drop": []
+}

@@ -7,7 +7,7 @@ import difflib
 import html
 import re
 
-from . import source
+from . import brackets, source
 from .extract import norm
 
 _ZW = "​‌‍﻿"
@@ -33,20 +33,75 @@ class Page:
         self.lines = src["lines"]
         self.clean = (clean_text or "").split("\n")
         self.aligned = len(self.lines) == len(self.clean)
-        self._text = self._h = None
+        self._text = self._h = self._ft = None
         self._at = {}
+        self._moved = {}
+        self.written = self.lines           # as the page has them; `lines` is what is shown
+        self.fixed = False                  # brackets the page has as the digits 9 and 0, hyphens, slashes and colons put back (nkp/brackets.py)
+        if self.aligned and clean_text and brackets.affected(clean_text):
+            self._fix_brackets(brackets.shown(clean_text).split("\n"))
+            self._repair(brackets.repairs(clean_text))
+
+    def _fix_brackets(self, read):
+        lines = []
+        for i, (a, b) in enumerate(zip(self.clean, read)):
+            line = list(self.lines[i])
+            if a != b:
+                at = self.offsets(i)
+                for k, (x, y) in enumerate(zip(a, b)):
+                    if x != y and at[k] < len(line) and line[at[k]] in "90९०(रस्":
+                        line[at[k]] = y
+            lines.append("".join(line))
+        self.lines, self.fixed = lines, lines != self.written      # same lengths: every position stays the same
+
+    def _repair(self, edits):
+        """English and marks the page garbled (tools/garbled_english.py). These change lengths, so self._moved[i] says
+        where each of the page's own characters of line i is in the shown line."""
+        by_line, start, k = {}, 0, 0
+        for i, c in enumerate(self.clean):
+            while k < len(edits) and edits[k][1] <= start + len(c):
+                a, b, new = edits[k]
+                by_line.setdefault(i, []).append((a - start, b - start, new))
+                k += 1
+            start += len(c) + 1
+        for i, todo in by_line.items():
+            old, at = self.lines[i], _offsets(self.written[i], self.clean[i])
+            new, moved, p = "", [], 0
+            for a, b, s in todo:
+                a, b = at[a], at[b - 1] + 1 if b > a else at[a]
+                moved += range(len(new), len(new) + a - p)
+                new += old[p:a]
+                moved += [len(new)] * (b - a - 1) + [len(new) + max(len(s), 1) - 1] * (b > a)
+                new += s
+                p = b
+            moved += range(len(new), len(new) + len(old) - p + 1)
+            self.lines[i], self._moved[i], self.fixed = new + old[p:], moved, True
+        self._at = {}                       # _fix_brackets() kept offsets into the unrepaired lines
+
+    def _searchable(self, n=None):
+        """Found by the page's own characters (the database has those), given back as shown."""
+        t = source.Text("\n".join(self.written[:n]))
+        t.original = "\n".join(self.lines[:n])
+        if self._moved:
+            move, base = [], 0
+            for i, l in enumerate(self.written[:n]):
+                m = self._moved.get(i)
+                move += [base + x for x in m] if m else range(base, base + len(l) + 1)
+                base += len(self.lines[i]) + 1
+            t._at = [move[x] for x in t._at]
+        return t
 
     @property
     def text(self):
         if self._text is None:
-            self._text = source.Text("\n".join(self.lines))
+            self._text = self._searchable()
         return self._text
 
     @property
     def head(self):
         """The opening of the judgement: judges, parties and headnotes (quick to search)."""
         if self._h is None:
-            self._h = source.Text("\n".join(self.lines[:80]))
+            self._h = self._searchable(80)
         return self._h
 
     # -------- single values
@@ -59,6 +114,10 @@ class Page:
             return out
         t = self.text
         out = t.exact(piece)
+        if out is None and self.fixed:      # a law name read with its brackets
+            if self._ft is None:
+                self._ft = source.Text("\n".join(self.lines))
+            out = self._ft.exact(piece)
         if out is None and len(piece) > 90:
             # something was left out of the middle (e.g. a bracket of garbled English): take the whole stretch
             a = t.span(piece[:40])
@@ -73,6 +132,10 @@ class Page:
         out = self.exact(piece)
         if out is not None:
             return out, True
+        if out is None and self.fixed:      # garbled case numbers stuck to the front of a headnote: "071(ऋच्(0046 मनसाय…"
+            bare = brackets.GARBLED_NUMBERS.sub("", piece or "")
+            if bare != piece:
+                return self.block(bare)
         parts = [p for p in re.split(r"(?<=[।\n])\s*", piece or "") if p.strip()]
         got = [self.exact(p.strip()) for p in parts]
         if parts and all(g is not None for g in got):
@@ -110,7 +173,8 @@ class Page:
     # -------- positions inside a line
     def offsets(self, i):
         if i not in self._at:
-            self._at[i] = _offsets(self.lines[i], self.clean[i])
+            at, m = _offsets(self.written[i], self.clean[i]), self._moved.get(i)
+            self._at[i] = [m[min(x, len(m) - 1)] for x in at] if m else at
         return self._at[i]
 
     def pos(self, i, c):

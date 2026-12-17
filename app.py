@@ -4,7 +4,7 @@ import os
 import re
 import shlex
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, redirect, request, send_from_directory
 
 from nkp import db
 from nkp.bench import display as bench_display
@@ -84,7 +84,8 @@ def row_to_case(r, full=False, written=True):
     c.pop("search_blob", None)
     c.pop("subject_norm", None)
     c["flags"] = json.loads(c.pop("record_flags", None) or "{}")
-    c["bench_type"] = bench_display(c.pop("bench_tag", None))   # nkp.gov.np's own इजलास tag + English
+    tag = c.pop("bench_tag", None)
+    c["bench_type"] = bench_display(tag or (c["bench"] if c["id"] >= 1000000 else None))   # nkp.gov.np's own इजलास tag (or the court scan's bench line) + English
     if not full:
         c.pop("full_text", None)
     from nkp import tags as _tags, constitution as _const
@@ -102,7 +103,14 @@ def row_to_case(r, full=False, written=True):
     c["institutions"] = _tags.clean_institutions(c.get("institutions") or [])
     c["principle_tags"] = _tags.clean_principle_tags(c.get("principle_tags") or [], _tags.principles_text(c.get("principles")))
     c["decision_date_bs"] = pad_bs(c.get("decision_date_bs"))
-    c["url"] = "https://nkp.gov.np/full_detail/%d" % c["id"]
+    from nkp.scweb import shown as _sc
+    if _sc.is_sc(c["id"]):          # a judgement from the Supreme Court's website: scanned pages, no text to show
+        c["sc"] = _sc.info(c["id"])
+        c["url"] = c["sc"]["url"] if c["sc"] else "https://supremecourt.gov.np/"
+    else:
+        c["url"] = "https://nkp.gov.np/full_detail/%d" % c["id"]
+        if full:
+            c["court_pdf"] = _sc.links(c["id"])
     parties = c.get("parties") or []
     if parties:
         a = name_from_party(parties[0]["name"])
@@ -467,6 +475,8 @@ def show_as_written(c, pg, rt):
                         a, sep, sec = m["name"].partition(" — ")
                         m["name"] = lab["act"].get(a, a) + sep + sec
         c["full_text"] = "\n".join(pg.lines)
+        if pg.fixed:
+            c["brackets_fixed"] = True      # nkp.gov.np has them as the digits 9 and 0 (nkp/brackets.py)
     else:
         c["not_verbatim"] = True
 
@@ -756,8 +766,17 @@ def case(cid):
     con = db.connect()
     r = con.execute("SELECT *, (SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases WHERE id=?", (cid,)).fetchone()
     if not r:
+        from nkp.scweb import shown as _sc
+        to = _sc.moved(cid) if _sc.is_sc(cid) else None     # nkp.gov.np has published it since: that one answers
+        if to:
+            return redirect("/api/case/%d" % to)
         abort(404)
     return jsonify(row_to_case(r, full=True))
+
+
+def case_link(cid):
+    from nkp import pages
+    return pages.case_path(cid)
 
 
 def passages_as_written(cid, clean_text, found):
@@ -785,6 +804,9 @@ def case_mentions(cid):
     act, section = request.args.get("act"), request.args.get("section")
     if not (act or section):
         abort(400)
+    from nkp.scweb import shown as _sc
+    if _sc.is_sc(cid):              # scanned pages: there is no text to quote a passage from
+        return jsonify({"mentions": [], "scan": case_link(cid)})
     c = row_to_case(r, full=True, written=False)
     lab = payload.labels() or {"act": {}}
     back = {v: k for k, v in lab["act"].items()}          # a label from the screen -> the standard name
@@ -793,6 +815,8 @@ def case_mentions(cid):
     if section:
         a, sep, sec = section.partition(" — ")
         section = back.get(a, norm(a)) + sep + norm(sec)
+    from nkp import brackets
+    c["full_text"] = brackets.reading(c.get("full_text") or "")     # "177910" is looked for as "177(1)"
     found = citecontext.mentions(c, act=act, section=section)
     return jsonify({"mentions": passages_as_written(cid, r["full_text"], found)})
 
@@ -1185,6 +1209,13 @@ JUDGE_CUES = {"by", "justice", "judge", "judges", "hon'ble", "honble", "न्�
 _VS = re.compile(r"\s+(?:v\.?|vs\.?|versus|विरुद्ध|वि\.)\s+", re.I)
 
 
+@app.route("/api/lawname")
+def lawname_api():
+    """The typed line with laws written short written out ("नि.से.नि. नियम 7.1"): nkp/lawfind.py SHORT and ABBR."""
+    from nkp import lawfind
+    return jsonify({"q": lawfind.write_out(request.args.get("q", "")[:300])})
+
+
 @app.route("/api/parse")
 def parse_api():
     q = norm(request.args.get("q", "")).strip()
@@ -1424,7 +1455,9 @@ def _open_browser_when_ready(port):
 
 
 laws.register(app)
+from nkp.scweb import shown as _scweb  # noqa: E402
 from nkp import pages as _pages      # the judgement viewer, browse pages, sitemap and robots.txt (for search engines)
+_scweb.register(app, row_to_case)
 _pages.register(app, row_to_case, footer=site_footer, donate=donate_button, hosted=HOSTED)
 from nkp import reading as _reading     # "Continue reading": where the reader got to in each judgement
 _reading.register(app, _pages.describe_cases)

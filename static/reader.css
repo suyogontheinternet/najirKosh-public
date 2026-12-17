@@ -107,9 +107,12 @@ mark.nt-hl.pulse { outline: 2px solid var(--ink); outline-offset: 1px; }
 .sw.on, .sw:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 /* touch screens: the selection bar and the note box sit at the foot of the screen (reader.js dock) */
 .rd-pop.docked { position: fixed; left: 8px !important; right: 8px; width: auto; max-width: none; z-index: 90; }
-.rd-selbar.touch { justify-content: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; }
-.rd-selbar.touch .sw { width: 34px; height: 34px; }
-.rd-selbar.touch button:not(.sw) { height: 38px; padding: 0 12px; font-size: 14px; }
+.rd-selbar.touch { flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px 7px; max-width: calc(100vw - 16px); box-sizing: border-box; }
+.rd-selbar.moving { opacity: 0; pointer-events: none; transition: opacity .1s; }
+.rd-selbar .sb-group { display: inline-flex; gap: 6px; align-items: center; padding-right: 6px; border-right: 1px solid var(--rule); }
+.rd-selbar.touch .sw { width: 28px; height: 28px; }
+.rd-selbar.touch button:not(.sw) { height: 36px; padding: 0 10px; font-size: 14px; white-space: nowrap; }
+.rd-selbar.touch .sb-group { gap: 5px; padding-right: 5px; }
 .rd-notepop.docked textarea { font-size: 16px; }      /* 16px: phones don't zoom into the box */
 .rd-notepop { width: 340px; max-width: calc(100vw - 16px); padding: 10px 12px; }
 .rd-notepop p { margin: 0 0 10px; line-height: 1.5; }

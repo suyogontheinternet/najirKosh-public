@@ -6,8 +6,13 @@ has its own file (hosted mode sets path_for), so notes follow the reader to any 
 A highlight is a stretch of the judgement's text, kept as character offsets into the text as the viewer shows it
 (static/reader.js counts the text of .fulltext, leaving out NajirKosh's own tags), with the words themselves (quote)
 so that a highlight still lands on the right words if the page's text shifts a little. A note is a highlight with words
-of the reader's own. Nothing here changes the judgement's text.
+of the reader's own.
+
+On a scanned judgement (static/pdfnotes.js) a highlight is kept as boxes on a page instead: page (from 1) and rects, a JSON
+list of [left, top, width, height] in % of the page; one box with no width is a pin, a note on a spot. start then only
+says where it stands in the judgement, for sorting. Nothing here changes the judgement's text.
 """
+import json
 import os
 import sqlite3
 import threading
@@ -42,17 +47,37 @@ def _con():
     con = sqlite3.connect((path_for and path_for()) or PATH, timeout=10)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    if "page" not in {r[1] for r in con.execute("PRAGMA table_info(notes)")}:      # a file from before notes on scanned pages
+        con.execute("ALTER TABLE notes ADD COLUMN page INTEGER")
+        con.execute("ALTER TABLE notes ADD COLUMN rects TEXT")
+        con.commit()
     return con
 
 
 def _row(r):
-    return {k: r[k] for k in ("id", "case_id", "start", "end", "quote", "colour", "note", "created", "updated")}
+    out = {k: r[k] for k in ("id", "case_id", "start", "end", "quote", "colour", "note", "created", "updated")}
+    if r["page"]:
+        out.update(page=r["page"], rects=json.loads(r["rects"] or "[]"))
+    return out
+
+
+def _moved():
+    """{scanned judgement: the nkp.gov.np one that has since replaced it}: its notes go along (static/reader.js finds the
+    highlighted words in the new text where it can; a pin is listed with its note)."""
+    con = db.connect()
+    try:
+        return dict(con.execute("SELECT id, moved_to FROM sc_docs WHERE moved_to IS NOT NULL").fetchall())
+    except sqlite3.OperationalError:
+        return {}
+    finally:
+        con.close()
 
 
 def for_case(case_id):
+    ids = [case_id] + [a for a, b in _moved().items() if b == case_id]
     with _lock:
         con = _con()
-        rows = [_row(r) for r in con.execute("SELECT * FROM notes WHERE case_id=? ORDER BY start", (case_id,))]
+        rows = [_row(r) for r in con.execute("SELECT * FROM notes WHERE case_id IN (%s) ORDER BY start" % ",".join("?" * len(ids)), ids)]
         con.close()
     return rows
 
@@ -62,6 +87,9 @@ def all_notes():
         con = _con()
         rows = [_row(r) for r in con.execute("SELECT * FROM notes ORDER BY updated DESC")]
         con.close()
+    moved = _moved()
+    for r in rows:
+        r["case_id"] = moved.get(r["case_id"], r["case_id"])
     return rows
 
 
@@ -80,23 +108,44 @@ def _clean(b):
     return colour, note
 
 
-def add(case_id, b):
+def _spot(b):
+    """(page, boxes) of a highlight or pin on a scanned page, checked; None when it makes no sense."""
     try:
-        start, end = int(b["start"]), int(b["end"])
-    except (KeyError, TypeError, ValueError):
+        page = int(b["page"])
+        rects = [[round(float(v), 2) for v in r] for r in b["rects"]]
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
+    if not 1 <= page <= 5000 or not 1 <= len(rects) <= 120 or any(len(r) != 4 or not all(0 <= v <= 100 for v in r) for r in rects):
+        return None
+    return page, rects
+
+
+def add(case_id, b):
+    page = rects = None
     quote = str(b.get("quote") or "")[:5000]
-    if start < 0 or end <= start or end - start > 20000 or not quote.strip():
-        return None
     colour, note = _clean(b)
+    if "page" in b:
+        spot = _spot(b)
+        if not spot or not (quote.strip() or note.strip()):
+            return None
+        page, rects = spot
+        start = page * 100000 + int(rects[0][1] * 100)
+        end = start + 1
+    else:
+        try:
+            start, end = int(b["start"]), int(b["end"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if start < 0 or end <= start or end - start > 20000 or not quote.strip():
+            return None
     now = int(time.time())
     with _lock:
         con = _con()
         if con.execute("SELECT COUNT(*) FROM notes WHERE case_id=?", (case_id,)).fetchone()[0] >= MAX_PER_CASE:
             con.close()
             return None
-        cur = con.execute("INSERT INTO notes (case_id, start, end, quote, colour, note, created, updated) VALUES (?,?,?,?,?,?,?,?)",
-                          (case_id, start, end, quote, colour, note, now, now))
+        cur = con.execute("INSERT INTO notes (case_id, start, end, quote, colour, note, created, updated, page, rects) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                          (case_id, start, end, quote, colour, note, now, now, page, json.dumps(rects) if rects else None))
         con.commit()
         r = con.execute("SELECT * FROM notes WHERE id=?", (cur.lastrowid,)).fetchone()
         con.close()
@@ -129,7 +178,8 @@ def remove(note_id):
 
 def register(app, describe):
     """/api/notes (every note, newest first, each with its judgement's title, reference and link: the My notes page),
-    /api/notes/case/<case id> (GET the judgement's highlights, POST a new one {start, end, quote, colour, note}),
+    /api/notes/case/<case id> (GET the judgement's highlights, POST a new one {start, end, quote, colour, note}, or on a
+    scanned page {page, rects, quote, colour, note}),
     /api/notes/<note id> (PUT {colour, note}, DELETE)."""
     from flask import abort, jsonify, request
 

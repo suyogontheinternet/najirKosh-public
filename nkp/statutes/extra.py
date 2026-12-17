@@ -7,6 +7,7 @@ another office's site. Each is shown with its own source and is used only for a 
     python -m nkp.statutes.scrape --extra     add or refresh them (also runs after each monthly check)
 """
 import hashlib
+import json
 import os
 
 import fitz
@@ -208,6 +209,35 @@ EXTRA = [
          pdf="https://portal.tu.edu.np/downloads/2025_01_20_12_43_45.pdf",
          note="Tribhuvan University's own printed copy, titled \"…सम्बन्धी नियम, २०५०\", with amendments up to 2080/03/12: "
               "the text in force when an older judgement was decided may differ."),
+    # 2026-12-16: the Supreme Court's own site (its pages /web/courtrules and /web/legalmaterials)
+    dict(title="पुनरावेदन अदालत नियमावली, २०४८", kind="regulation", structure="numbered", source="supremecourt.gov.np",
+         label="supremecourt.gov.np (Supreme Court of Nepal)", page="https://supremecourt.gov.np/web/courtrules",
+         pdf="https://supremecourt.gov.np/web/index.php/../assets/downloads/Appaliate_Nimawali.pdf",
+         note="The Supreme Court's printed copy, with the amendments up to 2067-04-03. The उच्च अदालत नियमावली, २०७३ "
+              "(2073-06-12) repealed these rules (its नियम १७१)."),
+    # The rules as first published. lawcommission.gov.np has the amended text, from which the first amendment
+    # (2075-05-01) took out the whole परिच्छेद ६, नियम ५१-६५: only those are marked here, and they are shown only when
+    # the current file has no such नियम (match._resolve).
+    dict(title="उच्च अदालत नियमावली, २०७३", kind="regulation", structure="original", source="supremecourt.gov.np",
+         label="supremecourt.gov.np (Supreme Court of Nepal): Nepal Gazette, खण्ड ६६ संख्या ३२, २०७३-०६-१२, as first published",
+         page="https://supremecourt.gov.np/web/courtrules", sheet=2, gutter=375,
+         pdf="https://supremecourt.gov.np/web/index.php/../assets/downloads/high_court_niyamawli.pdf",
+         note="A scan of the Nepal Gazette with no text to read: NajirKosh marked where नियम ५१-६५ start by hand.",
+         repealed_on="2075-05-01", top=50, bottom=544,
+         sections=[("51", 25, 235), ("52", 25, 321), ("53", 25, 393), ("54", 25, 422), ("55", 26, 423), ("56", 27, 325),
+                   ("57", 28, 52), ("58", 28, 167), ("59", 28, 349), ("60", 28, 394), ("61", 28, 451), ("62", 29, 54),
+                   ("63", 29, 126), ("64", 29, 398), ("65", 30, 243)],
+         end=(30, 318)),
+    dict(title="लेखापढी व्यवसायी सम्बन्धी नियमावली, २०५१", kind="regulation", structure="manual", source="supremecourt.gov.np",
+         label="supremecourt.gov.np (Supreme Court of Nepal): the Nepal Bar Council's signed copy",
+         page="https://supremecourt.gov.np/web/legalmaterials",
+         pdf="https://supremecourt.gov.np/court/public/media/2026_04/0f069413d5a3b98dc5cfb91439e1eb18.pdf",
+         note="A scan of the Bar Council's signed copy, amended up to 2083-01-09, with no text to read: NajirKosh marked where "
+              "each नियम starts, and which have amendment footnotes, by hand. The अनुसूची are not mapped.",
+         amended=["2058-09-14", "2083-01-09"], marks={"7": 2058, "*": 2083}, top=40, bottom=772,
+         sections=[("1", 0, 141), ("2", 0, 238), ("3", 0, 541), ("3क", 1, 341), ("3ख", 1, 683), ("3ग", 2, 357), ("4", 3, 47),
+                   ("5", 3, 293), ("5क", 4, 102), ("6", 4, 257), ("7", 5, 245)],
+         end=(5, 336)),
 ]
 SUPPLIED_DIR = os.path.join(store.DATA, "supplied")   # files given by hand, not downloaded (kept under data/, not in git)
 # Links checked and not added (2026-12-02):
@@ -216,9 +246,10 @@ SUPPLIED_DIR = os.path.join(store.DATA, "supplied")   # files given by hand, not
 #    failed on a spelling variant (बैंकिङ कसुर), now matched.
 
 
-def split_sheets(src_path, out_path):
+def split_sheets(src_path, out_path, gutter=None):
     """A booklet printed two pages to a sheet: each sheet becomes its left and right page. The page content is
-    not touched; each copy of the sheet is only cropped to one half."""
+    not touched; each copy of the sheet is only cropped to one half.
+    gutter: where to cut, when the fold isn't in the middle of the scan."""
     src = fitz.open(src_path)
     out = fitz.open()
     for pno in range(src.page_count):
@@ -227,7 +258,8 @@ def split_sheets(src_path, out_path):
     for i, p in enumerate(out):
         half = i % 2
         w, h = p.rect.width, p.rect.height   # as displayed
-        box = fitz.Rect(half * w / 2, 0, (half + 1) * w / 2, h) * p.derotation_matrix
+        cut = gutter or w / 2
+        box = fitz.Rect(cut if half else 0, 0, w if half else cut, h) * p.derotation_matrix
         p.set_cropbox(box.normalize())
     out.save(out_path)
 
@@ -239,16 +271,21 @@ def index_manual(con, doc_id, path, e):
     secs = e["sections"]
     for i, (label, pn, y) in enumerate(secs):
         pe, ye = secs[i + 1][1:] if i + 1 < len(secs) else e["end"]
+        yr = (e.get("marks") or {}).get(label, (e.get("marks") or {}).get("*"))   # year of its latest amendment footnote
         con.execute("INSERT INTO sections (doc_id, label, ord, page, y0, page_end, y_end, marks, note) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (doc_id, label, i, pn, y, pe, ye, "[]", None))
-    con.execute("UPDATE docs SET pages=?, indexed_at=?, amend_dates='[]', sections_found=?, error=NULL WHERE id=?",
-                (doc.page_count, __import__("datetime").datetime.now().isoformat(timespec="seconds"), len(secs), doc_id))
+                    (doc_id, label, i, pn, y, pe, ye, json.dumps([{"year": yr, "ord": None}] if yr else []), None))
+    con.execute("UPDATE docs SET pages=?, indexed_at=?, amend_dates=?, sections_found=?, error=NULL WHERE id=?",
+                (doc.page_count, __import__("datetime").datetime.now().isoformat(timespec="seconds"), json.dumps(e.get("amended") or []), len(secs), doc_id))
+
+
+def entry(doc_row):
+    return next((e for e in EXTRA if e.get("pdf") == doc_row["pdf_url"]), None)
 
 
 def page_box(doc_row):
     """(top, bottom) of the text on a page of a hand-marked scan, or None."""
     for e in EXTRA:
-        if e.get("structure") == "manual" and e["pdf"] == doc_row["pdf_url"]:
+        if e.get("structure") in ("manual", "original") and e["pdf"] == doc_row["pdf_url"]:
             return e["top"], e["bottom"]
     return None
 
@@ -264,7 +301,7 @@ def add_all(con, again=False):
         if e.get("local"):
             e.setdefault("pdf", "supplied:" + e["local"])
         name, year = split_title(e["title"])
-        if (fold(name), year) in have:
+        if (fold(name), year) in have and e.get("structure") != "original":
             scrape.log("extra: skipped", e["title"], "- already on the main sites as", have[(fold(name), year)])
             continue
         cur = con.execute("SELECT * FROM docs WHERE pdf_url=?", (e["pdf"],)).fetchone()
@@ -297,7 +334,7 @@ def add_all(con, again=False):
                 f.write(data)
             if e.get("sheet", 1) == 2:
                 split = path[:-4] + "_pages.pdf"
-                split_sheets(path, split)
+                split_sheets(path, split, e.get("gutter"))
                 name = os.path.basename(split)
             con.execute("UPDATE docs SET file=?, sha256=?, bytes=?, fetched_at=?, error=NULL, indexed_at=NULL WHERE id=?",
                         (name, hashlib.sha256(data).hexdigest(), len(data), scrape.now(), cur["id"]))
@@ -310,7 +347,7 @@ def add_all(con, again=False):
                 if "lawcommission.gov.np" in first else None
             if e.get("note"):
                 note = e["note"]
-            if e.get("structure") == "manual":
+            if e.get("structure") in ("manual", "original"):
                 index_manual(con, cur["id"], path, e)
                 con.execute("UPDATE docs SET note=? WHERE id=?", (note, cur["id"]))
             elif e.get("structure") == "scanned":

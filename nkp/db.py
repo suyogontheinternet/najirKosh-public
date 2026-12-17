@@ -65,6 +65,31 @@ CREATE TABLE IF NOT EXISTS progress (
 );
 """
 
+# a search for a decision number or a year: without these every row is read (~5 s on the server when the table isn't in memory)
+INDEXES = {"cases_decision_no": "cases(decision_no)", "cases_nkp_year": "cases(nkp_year)"}
+_indexed = set()
+
+
+def add_indexes(con, path):
+    """Once per start, when missing. The file keeps its time: the text is the same, so the caches built from it stay good."""
+    if path in _indexed:
+        return
+    _indexed.add(path)
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    missing = [n for n in INDEXES if n not in have]
+    if not missing:
+        return
+    try:
+        con.commit()
+        con.execute("BEGIN IMMEDIATE")          # nobody else writes between reading the time and setting it back
+        st = os.stat(path)
+        for n in missing:
+            con.execute("CREATE INDEX IF NOT EXISTS %s ON %s" % (n, INDEXES[n]))
+        con.commit()
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except (sqlite3.OperationalError, OSError):     # being written to, or read-only: searches work without them
+        con.rollback()
+
 
 def connect(path=DB_PATH):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -80,6 +105,7 @@ def connect(path=DB_PATH):
         # act_notes: {law: {"wrote", "why", "versions"}} for a law whose year the judgement never wrote (nkp/lawfind.py)
         if col not in cols:
             con.execute("ALTER TABLE cases ADD COLUMN %s TEXT" % col)
+    add_indexes(con, path)
     return con
 
 

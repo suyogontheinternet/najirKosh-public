@@ -46,9 +46,12 @@ def act_regex(act):
 
 def sections_regex(kind, num):
     base, _, sub = num.partition("(")
-    rx = r"%s\s*-?\s*%s(?![0-9])" % (kind, re.escape(base))
+    # the number may stand in brackets ("दफा (3क)"); नियम 10 is not नियम 10.1 (2026-12-17)
+    rx = r"(?<!उप)(?<!उप )%s\s*-?\s*(?:\(\s*%s\s*\)|%s(?![0-9]%s))" % (
+        kind, re.escape(base), re.escape(base), r"|\.\d{1,2}(?!\d)" if kind == "नियम" else "")
     if sub:
-        rx += r"\s*\(\s*%s\s*\)" % re.escape(sub.rstrip(")"))
+        x = re.escape(sub.rstrip(")"))         # "(3)", or "को उपनियम (3)" / "को उपदफा 3"
+        rx += r"(?:\.?\s*\(\s*%s\s*\)|\s*(?:को|का)\s*उप\s*(?:दफा|धारा|नियम)\s*\(?\s*%s(?![0-9])(?:\s*\))?)" % (x, x)
     return re.compile(rx)
 
 
@@ -92,6 +95,34 @@ def _context(line, start, end, width=170):
     return a, b
 
 
+def _finder_lines(case, lines, act):
+    """Per line: where the law finder reads `act`, and where it reads another law on the judgement's list. It knows
+    the laws written short ("नि.से.नि.को नियम 7.1"), which act_regex can't find (2026-12-17)."""
+    from . import lawfind
+    from .extract import canon
+
+    def key(name):
+        b, y = lawfind.split_year(name)
+        return canon(b), y
+    want, listed = key(act), {key(a) for a in case.get("acts") or []}
+    dy = re.match(r"(\d{4})", str(case.get("decision_date_bs") or ""))
+    here, others = [[] for _ in lines], [[] for _ in lines]
+    starts = [0]
+    for l in lines:
+        starts.append(starts[-1] + len(l) + 1)
+    i = 0
+    for s, e, name in lawfind.load().scan("\n".join(lines), int(dy.group(1)) if dy else case.get("nkp_year")).items:
+        while starts[i + 1] <= s:
+            i += 1
+        k = key(name)
+        sp = (s - starts[i], min(e - starts[i], len(lines[i])))
+        if k[0] == want[0] and (k[1] == want[1] or want[1] is None or k[1] is None):
+            here[i].append(sp)
+        elif k in listed:
+            others[i].append(sp)
+    return here, others
+
+
 def mentions(case, act=None, section=None):
     """Passages in a case's text that cite `act` (an act name) or `section` ("act — दफा 219")."""
     text = case.get("full_text") or ""
@@ -117,39 +148,45 @@ def mentions(case, act=None, section=None):
     sec_rx = sections_regex(kind, num) if kind in SECTION_KINDS and num else None
     mahal = re.match(r"(.+?)को महल (\S+?) नं\.?$", sec or "") if section else None
     if mahal:  # Muluki Ain chapter rule, e.g. "जबरजस्ती करणीको महलको 1 नं."
-        chap = act_regex(mahal.group(1)).pattern
-        n = re.escape(mahal.group(2))
-        rx = re.compile(r"(?:%s|ऐ\.?|सोही|उक्त)\s*(?:को\s*)?(?:महलको|महल)\s*%s(?![0-9])\s*(?:नं|नम्बर)" % (chap, n))
-        spans_by_line = [[(m.start(), m.end(), "sec") for m in rx.finditer(l)] for l in lines]
+        # found by the finder that made the list (nkp/mahal.py), so every way of writing it counts: "अ.वं. 184क."
+        from .mahal import spans_of
+        spans_by_line, starts = [[] for _ in lines], [0]
+        for l in lines:
+            starts.append(starts[-1] + len(l) + 1)
+        i = 0
+        for s, e in spans_of(text, mahal.group(1), mahal.group(2)):
+            while starts[i + 1] <= s:
+                i += 1
+            spans_by_line[i].append((s - starts[i], min(e - starts[i], len(lines[i])), "sec"))
         return _collect(lines, labels, spans_by_line, "sec")
 
     spans_all = []
     last_act_is_target = False
+    f_here, f_others = _finder_lines(case, lines, act)
     for i, line in enumerate(lines):
         spans = []
+        acts_at = [m.span() for m in act_rx.finditer(line)]
+        acts_at += [x for x in f_here[i] if not any(x[0] < e and x[1] > s for s, e in acts_at)]
+        acts_at.sort()
+        others_at = [mm.span() for rx in other_acts for mm in rx.finditer(line)]
+        others_at += [x for x in f_others[i] if not any(x[0] < e and x[1] > s for s, e in acts_at + others_at)]
         if sec_rx:
             for m in sec_rx.finditer(line):
                 before = line[max(0, m.start() - 160):m.start()]
-                am = list(act_rx.finditer(before))
-                others = [mm.end() for rx in other_acts for mm in rx.finditer(before)]
-                if am and (not others or am[-1].end() >= max(others)):
+                am = [x for x in acts_at if x[0] >= m.start() - 160 and x[1] <= m.start()]
+                others = [e for s, e in others_at if s >= m.start() - 160 and e <= m.start()]
+                if am and (not others or am[-1][1] >= max(others)):
                     spans.append((m.start(), m.end(), "sec"))
-                    spans.append((max(0, m.start() - 160) + am[-1].start(), max(0, m.start() - 160) + am[-1].end(), "act"))
+                    spans.append((am[-1][0], am[-1][1], "act"))
                 elif REFER_BACK.search(before) and last_act_is_target and not others:
                     spans.append((m.start(), m.end(), "sec"))
                 elif not am and not others and last_act_is_target and re.search(r"(?:ऐनको|संहिताको)\s*$", before[-20:]):
                     spans.append((m.start(), m.end(), "sec"))
         else:
-            spans = [(m.start(), m.end(), "act") for m in act_rx.finditer(line)]
+            spans = [(s, e, "act") for s, e in acts_at]
         # remember which act was named last, for "उक्त ऐनको दफा …" further on
-        for m in act_rx.finditer(line):
-            pos = m.end()
-            if not any(mm.start() > pos for rx in other_acts for mm in rx.finditer(line)):
-                last_act_is_target = True
-        if any(rx.search(line) for rx in other_acts):
-            last_tgt = max((m.end() for m in act_rx.finditer(line)), default=-1)
-            last_oth = max((mm.end() for rx in other_acts for mm in rx.finditer(line)), default=-1)
-            last_act_is_target = last_tgt > last_oth
+        if acts_at or others_at:
+            last_act_is_target = max((e for _, e in acts_at), default=-1) > max((e for _, e in others_at), default=-1)
         spans_all.append(spans)
     return _collect(lines, labels, spans_all, "sec" if sec_rx else "act")
 

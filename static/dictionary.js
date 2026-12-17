@@ -56,7 +56,16 @@
     if (y < m) y = Math.min(innerHeight - h - m, rect.bottom + 6);
     el.style.left = x + "px"; el.style.top = y + "px";
   }
+  // in a judgement's text the reader's selection bar (reader.js) offers the dictionary itself, beside the words, so
+  // the chip stays out of the way there: one control per selection, never two on top of each other
+  const readerOwns = () => {
+    if (!document.documentElement.classList.contains("rd-selbar-on")) return false;
+    const sel = window.getSelection(), n = sel && sel.anchorNode;
+    const el = n && (n.nodeType === 1 ? n : n.parentElement);
+    return !!(el && el.closest(".fulltext, .pg-words"));
+  };
   function maybeChip() {
+    if (readerOwns()) { chip.classList.add("hidden"); return; }
     const s = selectionText();
     if (!s) { chip.classList.add("hidden"); return; }
     selText = s.t; selRect = s.rect;
@@ -78,6 +87,9 @@
   // a tap acts at once: the tap itself may clear the selection (and so hide the chip) before its click arrives
   chip.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse") { e.preventDefault(); chipGo(); } });
   chip.addEventListener("click", chipGo);
+  // reader.js: look these words up, the box placed by the words (rect, in the viewport)
+  // scan: the words come from a scanned page (pdfnotes.js): {unsure: they may be misread}
+  window.najirKoshDictionary = { lookUp(text, rect, scan) { chip.classList.add("hidden"); open(rect); look(text, scan); }, isOpen: () => !pop.classList.contains("hidden") };
 
   // ------------------------------------------------------------------ the box
   let popRect = null;
@@ -174,7 +186,7 @@
 
   // ------------------------------------------------------------------ results
   let seq = 0;
-  async function look(q) {
+  async function look(q, scan) {
     q = (q || "").trim();
     if (!q) return;
     input.value = q;
@@ -182,7 +194,7 @@
     if (LOCKED) { body.innerHTML = lockedNote(q); return; }
     body.innerHTML = `<p class="dict-note">Looking up…</p>`;
     const r = await fetch("/api/dictionary?q=" + encodeURIComponent(q)).then((x) => x.json()).catch(() => null);
-    if (my === seq) render(r, q);
+    if (my === seq) render(r, q, scan);
   }
   async function showEntry(id) {
     const my = ++seq;
@@ -202,11 +214,13 @@
       ${e.unclear ? `<p class="dict-warn small">A character here could not be read from the PDF and is shown as [?]. Check the page.</p>` : ""}
       ${cite(e, src)}</article>`;
   }
-  function render(r, q) {
+  function render(r, q, scan) {
     if (!r) { body.innerHTML = `<p class="dict-warn">Couldn't reach the dictionary. Is NajirKosh still running?</p>`; return; }
     if (r.status === "unavailable") { body.innerHTML = `<p class="dict-warn">The dictionary hasn't been set up on this computer yet.</p>`; return; }
     const src = r.source || {};
     let h = "";
+    if (scan && scan.unsure) h += `<p class="dict-uncertain"><b>Not read clearly from the scan.</b> It was read as “${esc(q)}”, which may be wrong. Compare it with the page and correct it in the box above if needed.</p>`;
+    else if (scan && r.status === "none") h += `<p class="dict-note">This was read from a scanned page. If it differs from the page, correct it in the box above.</p>`;
     if (r.status === "none") {
       if (r.roman && r.roman.length) {
         // romanized Nepali: the dictionary is in Devanagari, so offer headwords that sound like it, never as the answer

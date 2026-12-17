@@ -13,7 +13,8 @@ from collections import Counter
 from . import bench, db
 from .extract import norm
 
-VERSION = "v29"
+VERSION = "v34"
+YEAR = re.compile(r"[0-9०-९]{4}")
 CACHE_DIR = os.path.join(os.path.dirname(db.DB_PATH), "cache")
 LEAN_JSON = ["case_numbers", "judges", "categories", "principle_tags", "acts", "provisions", "cited", "institutions"]
 LEAN_COLS = ["id", "decision_no", "subject", "nkp_volume", "nkp_year", "nkp_month_name", "nkp_issue", "pub_order",
@@ -81,6 +82,8 @@ def _build_labels(cases):
         lab[kind] = {n: w for n, w in old.get(kind, {}).items() if n in u and n in done}
         lab[kind].update(verbatim.common_wording({n: i for n, i in u.items() if n not in done}, kind,
                                                  sample=5 if kind == "act" else 12))
+        if kind == "act":       # a wording without the law's year ("नेपालको संविधान") could be any of several laws
+            lab[kind] = {n: w for n, w in lab[kind].items() if not YEAR.search(n) or YEAR.search(w)}
         lab["checked"][kind] = sorted(u)
     key = _db_key()
     _save("labels.json", key, json.dumps(lab, ensure_ascii=False).encode("utf-8"))
@@ -115,6 +118,8 @@ def build_cases(helpers, with_ratio):
     """Lean list of every case: only the fields the graph, filters, lists and cards need."""
     pad_bs, party_line, key_principle, short_party = helpers
     from . import ratio, tags, constitution
+    from .scweb import shown
+    sc_urls = shown.urls()
     about = tags.all_tags() if with_ratio else {}
     cres = constitution.all_results()
     amap = tags.act_map()
@@ -142,12 +147,15 @@ def build_cases(helpers, with_ratio):
         rflags = json.loads(c.pop("record_flags") or "{}")
         if rflags.get("date"):              # the year filter then goes by publication year
             c["date_unc"] = 1
-        c["bench_type"] = bench.display(r["bench_tag"])   # nkp.gov.np's own इजलास tag + English gloss
+        c["bench_type"] = bench.display(r["bench_tag"] or (c["bench"] if c["id"] >= 1000000 else None))   # nkp.gov.np's own इजलास tag + English gloss
         if rflags.get("bench"):             # the judgement's own bench line names another kind of bench
             c["bench_unc"] = 1
         c["principle_tags"] = tags.clean_principle_tags(c["principle_tags"], tags.principles_text(json.loads(r["principles"] or "[]")))
         c["decision_date_bs"] = pad_bs(c["decision_date_bs"])
-        c["url"] = "https://nkp.gov.np/full_detail/%d" % c["id"]
+        if shown.is_sc(c["id"]):            # from the Supreme Court's website (scanned pages)
+            c["sc"], c["url"] = 1, sc_urls.get(c["id"], "https://supremecourt.gov.np/")
+        else:
+            c["url"] = "https://nkp.gov.np/full_detail/%d" % c["id"]
         parties = json.loads(r["parties"] or "[]")
         if with_ratio:
             pd, _ = ratio.parties_detail({"full_text": r["head"], "parties": parties}, short_party)

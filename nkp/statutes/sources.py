@@ -28,6 +28,7 @@ SITES = [
     ("moid.gov.np", "Ministry of Physical Infrastructure and Transport", "the 2063 act on private investment in infrastructure", "used", "2026-12-04"),
     ("ncrc.gov.np", "National Child Rights Council", "बाल न्याय (कार्यविधि) नियमावली, २०६३", "used", "2026-12-04"),
     ("giwmscdnone.gov.np", "the government's shared file host (most sites above keep their PDFs here)", "अपाङ्ग संरक्षण तथा कल्याण ऐन, २०३९", "used", "2026-12-04"),
+    ("supremecourt.gov.np", "Supreme Court of Nepal", "court rules and codes at /web/courtrules and /web/legalmaterials (and the same list on each court's page, /court/<name>/legalmaterials): पुनरावेदन अदालत नियमावली, २०४८, the first उच्च अदालत नियमावली, २०७३, लेखापढी व्यवसायी नियमावली, २०५१; the rest NajirKosh already has, or are directives (निर्देशिका)", "used", "2026-12-16"),
     ("ag.gov.np", "Office of the Attorney General", "nothing useful", "checked", "2026-12-02"),
     ("repository.lawcommission.gov.np", "Nepal Law Commission", "an older archive of Law Commission files", "unreachable", "2026-12-02"),
     ("nepallawsociety.org", "Nepal Law Society (not a government site)", "संविधानसभा नियमावली, २०६५", "used, labelled as not official", "2026-12-04"),

@@ -407,7 +407,7 @@ def parties_detail(case, short_party):
         for i, p in enumerate(case["parties"]):
             appeal, orig = split_role(p.get("role", ""))
             ps.append({"role": p["role"], "appeal": appeal, "orig": orig, "name": p["name"],
-                       "side": side_of(appeal, "petitioner" if i == 0 else "respondent"), "block": 0})
+                       "side": p.get("side") or side_of(appeal, "petitioner" if i == 0 else "respondent"), "block": 0})
     if not ps:
         source = "none"
     # a role heading on its own ("पुनरावेदक", "विपक्षी") with the party's own line next ("प्रतिवादी: राजु खड्का"):
@@ -480,8 +480,11 @@ def fallback_ratio(text):
     return best if best_score >= 3 else None
 
 
+from .brackets import GARBLED_NUMBERS     # noqa: E402
+
+
 def clean_line(t, limit=150):
-    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+", " ", GARBLED_NUMBERS.sub("", t)).strip()
     first = _sentences(t)[0] if _sentences(t) else t
     if len(first) <= limit:
         return first
@@ -585,6 +588,27 @@ def all_ratios():
         _cache["data"] = data
         _cache["mtime"] = mtime
     return _cache["data"]
+
+
+def carry_over(before, rows):
+    """After a change that only added judgements without text (the court website's scans): the analysis of all the others
+    is still right, so move it to the database's new date instead of rebuilding it (minutes). `before` = the date of the
+    database before the change; rows = the new judgements, [{"id", "principles"}]."""
+    cdir = os.path.join(os.path.dirname(db.DB_PATH), "cache")
+    old = os.path.join(cdir, "ratio-v2-%d.json" % before)
+    new = os.path.join(cdir, "ratio-v2-%d.json" % os.path.getmtime(db.DB_PATH))
+    if old == new or not os.path.exists(old) or os.path.exists(new):
+        return False
+    with open(old, encoding="utf-8") as f:
+        saved = json.load(f)
+    for o in rows:
+        items = [{"i": i, "text": p["text"], "paras": p.get("paras", ""), "quoted": 0, "holding": 0}
+                 for i, p in enumerate(o["principles"])]
+        saved["data"][str(o["id"])] = {"principles": items, "primary": items[0] if items else None, "source": "headnote" if items else None}
+    with open(new + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(saved, f, ensure_ascii=False)
+    os.replace(new + ".tmp", new)
+    return True
 
 
 def windows_for(decision_no):
