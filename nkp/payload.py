@@ -13,7 +13,7 @@ from collections import Counter
 from . import bench, db
 from .extract import norm
 
-VERSION = "v34"
+VERSION = "v40"          # 2026-12-18: one name per law, amendment acts and staff rules named in full, misspelled names read
 YEAR = re.compile(r"[0-9०-९]{4}")
 CACHE_DIR = os.path.join(os.path.dirname(db.DB_PATH), "cache")
 LEAN_JSON = ["case_numbers", "judges", "categories", "principle_tags", "acts", "provisions", "cited", "institutions"]
@@ -55,7 +55,7 @@ def labels():
 
 
 def _build_labels(cases):
-    from . import verbatim
+    from . import treaty, verbatim
     lab = labels()
     if lab:
         return lab
@@ -84,6 +84,8 @@ def _build_labels(cases):
                                                  sample=5 if kind == "act" else 12))
         if kind == "act":       # a wording without the law's year ("नेपालको संविधान") could be any of several laws
             lab[kind] = {n: w for n, w in lab[kind].items() if not YEAR.search(n) or YEAR.search(w)}
+            # a treaty keeps its one name everywhere (nkp/treaty.py); the case says how it is written there
+            lab[kind] = {n: w for n, w in lab[kind].items() if n not in treaty.BY_NAME}
         lab["checked"][kind] = sorted(u)
     key = _db_key()
     _save("labels.json", key, json.dumps(lab, ensure_ascii=False).encode("utf-8"))
@@ -321,7 +323,7 @@ def _idle(quiet=2.0, most=60.0):
 def finish_in_background(helpers):
     """Build the ratio analysis and the complete index, then write them to the disk cache."""
     def work():
-        from . import ratio, searchindex, roman, tags, people
+        from . import casenum, ratio, searchindex, roman, tags, people
         english_map()               # warm the word lists so the first search does not wait for them
         st = ensure(helpers)
         # the name maps every opened judgement needs (from their disk cache; ~25 s only after the database changed)
@@ -336,6 +338,7 @@ def finish_in_background(helpers):
             party_index(helpers)        # ~5 s; otherwise the first keystroke would wait for it
             searchindex.build_blobs()   # compact search texts for ranking (~1 min, once per database version)
             searchindex.build_pairs()   # word-number pairs ("दफा 10"): ~1 s from disk, ~40 s once per database version
+            casenum.build()             # दर्ता नं. / रिट नं. / र.नं.: from disk, ~1 min once per database version
             _idle()                     # what searches don't need waits while someone is searching
             people.build(helpers)       # people named in the texts (from disk; ~1.5 min once per database version)
             _idle()
@@ -363,6 +366,7 @@ def finish_in_background(helpers):
         party_index(helpers)
         searchindex.build_blobs()
         searchindex.build_pairs()
+        casenum.build()
         people.build(helpers)
         _soundalike()
         _state["warm"] = True
@@ -374,6 +378,16 @@ def cases_list(helpers):
     if st["cases"] is None:
         st["cases"] = json.loads(gzip.decompress(st["cases_gz"]).decode("utf-8"))
     return st["cases"]
+
+
+_by_id = {"cases": None, "map": {}}
+
+
+def cases_by_id(helpers):
+    cases = cases_list(helpers)
+    if _by_id["cases"] is not cases:
+        _by_id.update({"map": {c["id"]: c for c in cases}, "cases": cases})
+    return _by_id["map"]
 
 
 _ent_cache = {"key": None, "items": [], "cites": None}

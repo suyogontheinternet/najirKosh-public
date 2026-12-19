@@ -457,6 +457,21 @@ def prov_refs(text):
     return sorted(out, key=lambda x: x[:2])
 
 
+# the same the other way round, as older judgements write it: "प्रधान न्यायालय ऐनको 30 दफा", "सोही ऐनको 21 दफाले" (2026-12-18)
+REV_REF_RX = re.compile(r"(ऐन|संहिता|नियमावली|विधान|सवाल|संविधान)(?:\s*,?\s*(?:19|20)\d\d)?\s*(?:को|का)\s+(?:को\s+)?"
+                        r"((\d{1,3}(?:(?!र)[क-ह](?![" + DEV + r"]))?)\s*(?:नं\.?\s*)?(दफा|धारा|नियम)(?!ावली)(?!\s*-?\s*\(?\d)"
+                        r"(?:\s*को\s*(?:\(\s*([\d" + DEV + r"]{1,3})\s*\)\s*उप\s*(?:दफा|धारा|नियम)|उप\s*(?:दफा|धारा|नियम)\s*\(\s*([\d" + DEV + r"]{1,3})\s*\)))?)")
+
+
+def rev_refs(line):
+    """[(start, end, kind, number, True for a सवाल's)] for every "…ऐनको 30 दफा"."""
+    out = []
+    for m in REV_REF_RX.finditer(line):
+        sub = m.group(5) or m.group(6)
+        out.append((m.start(2), m.end(2), m.group(4), m.group(3) + ("(%s)" % sub if sub else ""), m.group(1) == "सवाल"))
+    return out
+
+
 def pick_num(ref, law):
     """(end, number) of a prov_refs() item under this law. A नियमावली or विनियमावली numbers its rules 10.1; an act's
     "दफा 8.1" is दफा 8 (its sub-section 1), as before. With no law known, the word नियम decides."""
@@ -551,14 +566,26 @@ def extract_provisions(text, finder, decided=None, notes=None):
     """(provisions, acts). Laws are read by nkp/lawfind.py (with or without the year written; `decided` = the
     decision year, BS, picks the version when no year is written, and those picks go into `notes`).
     The older year-only finder is the fallback for names not on the known list."""
-    from . import brackets, lawfind, seclink
+    from . import brackets, lawfind, lawnames, seclink, treaty
     text = brackets.reading(text)      # a few judgements have "12(2)" as "12920"
     sc = lawfind.load().scan(text, decided)
     provs, acts = [], []
     last_act = None
 
-    def act_at(pos, kind):
-        a = sc.nearest(pos, kind=kind) or finder.nearest(text, pos)
+    treaties = treaty.find(text)
+
+    def act_at(pos, kind, num=""):
+        if kind == "धारा":
+            # "यातना विरूद्धको महासन्धिको धारा 13": the instrument right before it, or nothing when it isn't a known one;
+            # never the treaty or constitution named before that (2026-12-17, नि.नं. 11494)
+            got = treaty.article(text, pos, treaties)
+            if got is not None:
+                return got[0].name if got[0] and treaty.has_article(got[0], num) else None
+        a = sc.nearest(pos, kind=kind) or lawnames.right(finder.nearest(text, pos) or "")
+        if a in treaty.BY_NAME:
+            s, e, t = next((x for x in reversed(treaties) if x[1] <= pos and x[2].name == a), (0, pos, treaty.BY_NAME[a]))
+            if seclink.SENT_END_RX.search(text, e, pos) or not treaty.has_article(t, num):
+                return None            # named in an earlier sentence: whose धारा this is can't be told
         if not a and kind == "धारा" and re.search(r"संविधान", text[max(0, pos - 60):pos]):
             a = "नेपालको संविधान"
         return a
@@ -574,17 +601,30 @@ def extract_provisions(text, finder, decided=None, notes=None):
         elif re.search(r"(?:ऐ\.|सोही|उक्त|सो)\s*(?:ऐनको|संहिताको|नियमावलीको)\s*$", pre) and last_act:
             act = last_act
         else:
-            act = act_at(start, kind)
+            act = act_at(start, kind, num)
         if act and not seclink.fits(act, kind):     # a constitution has no दफा, an ऐन no नियम: don't guess
             act = None
         if act:
             last_act = act
             found.append((start, act, kind, pick_num(ref, act)[1]))
     for m in PROV_REV_RX.finditer(text):
-        act = sc.nearest(m.end(1) + 3) or finder.nearest(text, m.end(1) + 3)
+        act = sc.nearest(m.end(1) + 3) or lawnames.right(finder.nearest(text, m.end(1) + 3) or "")
         if act:
             num = m.group(2) + ("(%s)" % m.group(4) if m.group(4) else "")
             found.append((m.start(), act, m.group(3), num))
+    if treaties:
+        # a treaty's articles are the ones the judgement viewer links to it, so the two always agree: every number of
+        # "धारा 2, 3 र 5", and "… धारा 7 मा …, धारा 9 मा …" of the treaty under discussion (2026-12-18, नि.नं. 11494)
+        from . import textmarks
+        lines, at = text.split("\n"), [0]
+        for line in lines:
+            at.append(at[-1] + len(line) + 1)
+        laws = sorted({a for _, a, _, _ in found} | {t.name for _, _, t in treaties})
+        read = [(at[x["line"]] + x["start"], x["name"]) for x in textmarks.law_spans(lines, laws, [], None, None, decided)
+                if x["kind"] == "sec" and not x.get("unclear") and x["name"].partition(" — ")[0] in treaty.BY_NAME]
+        mine = {p for p, _ in read}
+        found = [f for f in found if f[1] not in treaty.BY_NAME and f[0] not in mine]
+        found += [(p, n.partition(" — ")[0], "धारा", n.partition(" — धारा ")[2]) for p, n in read]
     for _, act, kind, num in sorted(found):
         acts.append(act)
         provs.append("%s — %s %s" % (act, kind, num))
@@ -961,7 +1001,8 @@ def run(con=None):
         vals = [json.dumps(o[c], ensure_ascii=False) if c in JSON_FIELDS else o.get(c) for c in COLS]
         con.execute("INSERT OR REPLACE INTO cases(%s) VALUES (%s)" % (",".join(COLS), ",".join("?" * len(COLS))), vals)
     con.commit()
-    from . import flags
+    from . import flags, sections
+    sections.sync(con)               # the sections listed are the ones the judgement viewer links
     flags.apply(con)
     n = con.execute("SELECT COUNT(*) FROM cases").fetchone()[0]
     print("Stored %d cases." % n)
@@ -997,6 +1038,8 @@ def extract_ids(con, ids):
         store(con, o)
         out.append(o)
     con.commit()
+    from . import sections
+    sections.sync(con, [o["id"] for o in out])
     return out
 
 

@@ -52,6 +52,7 @@
   // o.fetchButton: the premium "fetch from NKP" is on
   const LAB = { judge: "Judge", act: "Act", inst: "Institution", cat: "Topic", tag: "About" };
   function chipsHTML(r, raw, o = {}) {
+    if (r.casenum) return caseNoChips(r.casenum);
     const x = r.exact, yr = o.yr || null, ent = yr ? "" : " <small>↵</small>";
     const yrChip = !yr ? "" : `<span class="chip exact" data-t="year" data-v="${esc(raw)}" title="Enter applies it; combines with your topics">Year filter: ${esc(yrLabel(yr.from, yr.to))}${yr.rest ? ` + “${esc(trunc(yr.rest, 24))}”` : ""} <small>↵</small></span>`;
     const exact = !x ? "" : x.type === "case"
@@ -68,8 +69,19 @@
     return yrChip + exact + issue + people + dev + parties + (r.cases || []).map((c) => `<span class="chip" data-t="case" data-v="${c.id}">${nn(c.decision_no)} ${esc(trunc(c.subject, 26))}</span>`).join("") +
       (r.entities || []).map((e) => `<span class="chip" data-t="${e.type}" data-v="${esc(e.v)}"><i>${LAB[e.type] || e.type}</i>${esc(trunc(e.v, 40))} <small>${e.n}</small>${e.r ? `<small class="rom">${esc(trunc(e.r, 40))}</small>` : ""}</span>`).join("");
   }
+  // दर्ता नं. / मुद्दा नं. / रिट नं. / र.नं. ("074-CI-0252", "सम्वत् २०५० सालको रिट नं. ३१८९", "र.नं. १९१५"): could this line
+  // be one? Only a first look, the server decides (/api/casenum, nkp/casenum.py)
+  const looksCaseNo = (raw) => {
+    const s = ASCII(raw).trim();
+    return s.length <= 70 && /\d/.test(s) && (/न(?:ं|ँ|म्|\s*[.:]?\s*\d)/.test(s) || /(?:^|[^a-z])(?:no|num|nam|number|n)(?![a-z])/i.test(s) ||
+      /(?:^|[\d\s(/_.-])(?:c[rif]|w[ohfsc]|n[f]|r[bcfe]|df|ms|fn|ap)[\s(/_.-]*\d/i.test(s) || /\d\s*[-–—(/]?\s*[\u0900-\u0963.]{1,9}\s*[-–—(/]\s*\d/.test(s));
+  };
+  // the judgements found for one, each with the number as its page writes it; own: it is the judgement's own number
+  const caseNoChips = (cn) => (cn.rows || []).slice(0, 6).map((r) => `<span class="chip" data-t="case" data-v="${r.id}" title="${esc((r.own ? "" : "Mentioned in the text: ") + r.before + r.as + r.after)}"><i>${r.own ? "Case no." : "Mentions"}</i>${esc(trunc(r.as, 44))} <small>${r.decision_no ? "नि.नं. " + NE(r.decision_no) + " · " : ""}${esc(trunc(r.subject, 24))}</small></span>`).join("") +
+    (cn.own + cn.men > 6 ? `<span class="chip" data-t="dev" data-v="${esc(cn.q)}" title="Search: every judgement with this number">all ${NE(cn.own + cn.men)} →</span>` : "");
+
   // what is sent to /api/suggest for the box's text (Devanagari digits as ASCII, lower case); "" when too short to ask
   const suggestQuery = (raw) => { const q = ASCII(String(raw || "").trim()).toLowerCase(); return q.length < 2 ? "" : q; };
 
-  window.NKSuggest = { parseYears, thisYear, yrLabel, chipsHTML, suggestQuery };
+  window.NKSuggest = { parseYears, thisYear, yrLabel, chipsHTML, suggestQuery, looksCaseNo };
 })();

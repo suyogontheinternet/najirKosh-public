@@ -16,7 +16,7 @@ import json
 import os
 
 from nkp.db import ROOT
-from . import match, store
+from . import match, store, treaties
 
 CSV = os.path.join(ROOT, "docs", "statutes-unavailable.csv")
 MD = os.path.join(ROOT, "docs", "missing-laws.md")
@@ -36,7 +36,9 @@ def collect():
             inf = (c.get("const_inf") or {}).get(act)
             key = (p, c.get("decision_date_bs"), inf, c.get("decision_date_ad") if "अनिश्चित" in act else None)
             if key not in memo:
-                memo[key] = match.resolve(con, p, c.get("decision_date_bs"), inf, with_crops=False, decided_ad=c.get("decision_date_ad"))
+                t = treaties.answer(con, p)      # a treaty (nkp/treaty.py) has its own texts
+                memo[key] = {"status": "found" if t["found"] else "unavailable",
+                             "reason": "" if t["found"] else t.get("problem") or "this law isn't in NajirKosh: " + t["parts"][-1]["reason"]} if t else match.resolve(con, p, c.get("decision_date_bs"), inf, with_crops=False, decided_ad=c.get("decision_date_ad"))
             r = memo[key]
             total += 1
             if r["status"] == "found":

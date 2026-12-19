@@ -10,6 +10,11 @@ OUT = os.path.join(os.path.dirname(store.DB_PATH), "..", "docs", "statute-source
 
 # (site, who runs it, what NajirKosh found there, status when last checked, date checked)
 SITES = [
+    ("treaties.un.org", "United Nations Treaty Collection", "certified English texts of treaties (UNTS volumes) and the list of who joined each, with dates and reservations", "used", "2026-12-17"),
+    ("legal.un.org", "United Nations, Office of Legal Affairs", "a clean copy of the Vienna Convention on the Law of Treaties", "used", "2026-12-17"),
+    ("www.un.org", "United Nations", "the Universal Declaration of Human Rights (English booklet)", "used", "2026-12-17"),
+    ("un.info.np", "UN Information Centre, Nepal", "a Nepali text of the Universal Declaration of Human Rights, /Net/NeoDocs/View/10516", "the download needs a sign-in", "2026-12-17"),
+    ("ohchr.org", "UN Human Rights Office", "the Universal Declaration in Nepali may be there", "refuses programs (403)", "2026-12-17"),
     ("lawcommission.gov.np", "Nepal Law Commission", "the main source: laws in force, by volume and A-Z, and /category/repealed-law/", "used", "2026-12-02"),
     ("moljpa.gov.np", "Ministry of Law, Justice and Parliamentary Affairs", "laws in force (/prevailing-laws); used only for laws lawcommission lacks", "used", "2026-12-02"),
     ("mof.gov.np", "Ministry of Finance", "आर्थिक ऐन for each year 2035-2079 (gazette scans, /content/1095-1146), finance acts and rules; acts list at /category/act, rules at /category/rules", "used", "2026-12-04"),

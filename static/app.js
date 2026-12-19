@@ -260,7 +260,7 @@
       const rows = await fetch("/api/quick?top=10&ids=" + pool.join(",")).then((x) => (x.ok ? x.json() : null)).catch(() => null);
       if (!rows || !rows.length || !quickOn()) return;
       const one = r.number && rows.length === 1 ? rows[0] : null;
-      $("keytitle").textContent = one ? `नि.नं. ${NE(one.decision_no)}` : `Leading matches for “${trunc(PREFETCH.q, 40)}”`;
+      $("keytitle").textContent = one ? (r.casenum ? trunc(PREFETCH.q, 40) : `नि.नं. ${NE(one.decision_no)}`) : `Leading matches for “${trunc(PREFETCH.q, 40)}”`;
       $("keylist").innerHTML = rows.map((c) => `
         <li class="quick${one ? " one" : ""}" data-key="${c.id}" tabindex="0">
           <div class="kt">${nn(c.decision_no)} ${esc(one ? c.subject : trunc(c.subject, 60))}</div>
@@ -831,6 +831,22 @@
     const seq = ++searchSeq;
     const before = stateNow();
     let s = how === "only" ? emptyState() : cloneState(before), q = raw, parsed = null, parts = [], info = "";
+    const cn = asTyped || pn ? null : await caseNo(raw);
+    if (seq !== searchSeq) return;
+    if (cn) {
+      // दर्ता नं. / रिट नं. / र.नं.: the judgements with that number. One alone opens, like a नि.नं.
+      if (!cn.ids.length || (cn.ids.length === 1 && cn.casenum.own === 1 && !restoring)) {
+        caseNoInfo(cn);
+        if (cn.ids.length) focusCase(cn.ids[0]);
+        return;
+      }
+      addPill(s, { kind: "q", q: raw, label: raw, ids: new Set(cn.ids), terms: (cn.terms || []).flat(), exact: true }, how);
+      const n = countState(s);
+      caseNoInfo(cn);
+      if (!n) { zeroNote(s); return; }
+      setState(s); rememberSearch(); goTop();
+      return;
+    }
     if (pn && pn.year) {
       const ids = CASES.filter((c) => c.nkp_year === pn.year && (!pn.issue || +c.nkp_issue === pn.issue)).map((c) => c.id);
       const lab = `ने.का.प. ${NE(pn.year)}${pn.issue ? ", अङ्क " + NE(pn.issue) : ""}`;
@@ -892,6 +908,32 @@
     }
     rememberSearch();
     goTop();
+  }
+  // is the typed line a case number? (the server reads it: nkp/casenum.py) null when not
+  const caseNoCache = new Map();
+  async function caseNo(raw) {
+    if (!NKSuggest.looksCaseNo(raw)) return null;
+    if (!caseNoCache.has(raw)) {
+      const r = await fetch("/api/casenum?q=" + encodeURIComponent(raw)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      if (!r) return null;
+      if (caseNoCache.size > 60) caseNoCache.clear();
+      caseNoCache.set(raw, r.casenum ? r : null);
+    }
+    return caseNoCache.get(raw);
+  }
+  // under the box: which judgements have the number as their own, and which only mention it, as their pages write it
+  function caseNoInfo(r) {
+    const c = r.casenum, own = c.rows.filter((x) => x.own), men = c.rows.filter((x) => !x.own);
+    const row = (x) => `<button class="cnrow" data-case="${x.id}" title="Open this judgement"><span class="cnas">${esc(x.before)}<mark>${esc(x.as)}</mark>${esc(x.after)}</span>` +
+      `<span class="cnof">${x.decision_no ? nn(x.decision_no) + " " : ""}${esc(trunc(x.subject, 60))}</span></button>`;
+    const part = (title, rows, n) => (rows.length ? `<div class="cnhead">${title} · ${NE(n)}</div>${rows.map(row).join("")}${n > rows.length ? `<div class="cnmore">${NE(n - rows.length)} more in the list below</div>` : ""}` : "");
+    const unsure = own.some((x) => !x.sure) ? `<div class="cnmore">A page that names the register in words (रिट नं., दे.पु.नं., फौ.पु.नं.) instead of the code is matched by its year and number: check it is the one you mean.</div>` : "";
+    $("searchinfo").innerHTML = !r.ids.length
+      ? `<div class="searchtip"><b>No judgement here has the number “${esc(c.q)}”.</b> NajirKosh has the judgements published in नेपाल कानून पत्रिका and some from the Supreme Court's website, not every case. Try without the year, or <button class="linkbtn inline" data-words="1">search it as words</button>.</div>`
+      : `<div class="cnlist">${part("Its own number", own, c.own)}${part("Mentioned in the text", men, c.men)}${unsure}</div>`;
+    for (const b of $("searchinfo").querySelectorAll("[data-case]")) b.onclick = () => focusCase(+b.dataset.case);
+    const w = $("searchinfo").querySelector("[data-words]");
+    if (w) w.onclick = () => { $("q").value = c.q; doSearch({ asTyped: true }); };
   }
   // "Read as: Judge सपना प्रधान मल्ल · Decided 2076 onward · search the words as typed" over the result line
   function readAsLine(parts) {
@@ -1075,6 +1117,8 @@
     if (!fullReady || raw.length < 3 || raw.startsWith("=")) { hideReadAs(); return; }
     const pn = parseNum(raw);
     if (pn && (pn.dn || pn.year)) { hideReadAs(); return; }
+    if (await caseNo(raw)) { if (seq === raSeq) hideReadAs(); return; }
+    if (seq !== raSeq) return;
     const before = stateNow(), topics = before.pills.filter(isTopic);
     const parsed = await readAs(raw);
     if (seq !== raSeq) return;
@@ -4375,6 +4419,7 @@
       const t = document.getElementById(a.getAttribute("href").slice(1));
       if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1500); }
     };
+    for (const e of d.querySelectorAll("[data-allsecs]")) e.onclick = () => { e.nextElementSibling.hidden = false; e.remove(); };
     for (const e of d.querySelectorAll("[data-mention]")) e.onclick = (ev) => {
       ev.stopPropagation();
       openMentions(+e.dataset.cid, e.dataset.mention, e.dataset.v);
@@ -4433,13 +4478,22 @@
       if (!c.written || !(name in c.written)) return "";
       const w = c.written[name];
       return w === null ? `<span class="aswritten unc">not found in these words on this page (a standard name added by the app)</span>`
-        : w !== name ? `<span class="aswritten">as written here: ${esc(w)}</span>` : "";
+        : w !== name ? `<span class="aswritten">as written here: ${esc(w)}${/ऋय|तजभ|िब|mभ|भm|ऋऋ|क्ष्ल|ऋच्ऋ|ऋभ्|ऋब्/.test(w) ? " (English, garbled on nkp.gov.np)" : ""}</span>` : "";
     };
     const acts = new Map();
     for (const a of c.acts) acts.set(a, []);
     for (const p of c.provisions) { const a = actOf(p); if (!acts.has(a)) acts.set(a, []); acts.get(a).push(p); }
-    const laws = [...acts].map(([a, ps]) => `<li style="display:block"><span class="clickable" data-mention="act" data-cid="${c.id}" data-v="${esc(a)}" title="Show where and how this judgement cites it"><b>${esc(a)}</b></span>${constMark(c, a)}${yearMark(c, a)}${asWritten(a)}
-        <div>${ps.slice(0, 20).map((p) => `<span class="badge clickable" data-mention="prov" data-cid="${c.id}" data-v="${esc(p)}" title="Show where and how this judgement cites it">${esc(p.split(" — ")[1] || p)}</span>`).join("")}</div></li>`);
+    // international treaties and declarations stand apart from Nepal's own laws (names from nkp/treaty.py)
+    // by number (दफा 2, 2(1), 3 … 10), the first 20 in view and the rest one click away
+    const bySection = (x, y) => (x.split(" — ")[1] || x).localeCompare(y.split(" — ")[1] || y, "ne", { numeric: true });
+    const secChips = (chips) => chips.slice(0, 20).join("") + (chips.length > 22 ? `<button type="button" class="badge clickable" data-allsecs>+${NE(chips.length - 20)} more</button><span hidden>${chips.slice(20).join("")}</span>` : chips.slice(20).join(""));
+    const lawRow = ([a, ps]) => `<li style="display:block"><span class="clickable" data-mention="act" data-cid="${c.id}" data-v="${esc(a)}" title="Show where and how this judgement cites it"><b>${esc(a)}</b></span>${constMark(c, a)}${yearMark(c, a)}${asWritten(a)}
+        <div>${secChips(ps.sort(bySection).map((p) => `<span class="badge clickable" data-mention="prov" data-cid="${c.id}" data-v="${esc(p)}" title="Show where and how this judgement cites it">${esc(p.split(" — ")[1] || p)}</span>`))}</div></li>`;
+    const own = [...acts].filter(([a]) => !isTreaty(a)).map(lawRow), treaties = [...acts].filter(([a]) => isTreaty(a));
+    const decl = treaties.filter(([a]) => a.includes("घोषणापत्र")).map(lawRow), conv = treaties.filter(([a]) => !a.includes("घोषणापत्र")).map(lawRow);
+    const rowsOf = (title, note, list) => list.length ? `<h3 class="lawgroup">${title} (${list.length})</h3>${note ? `<div class="hint lawnote">${note}</div>` : ""}<ul class="rows">${list.join("")}</ul>` : "";
+    const laws = treaties.length ? rowsOf("Nepal's laws", "", own) + rowsOf("International treaties", "", conv) + rowsOf("Declarations", "Not treaties: states don't sign or ratify a declaration.", decl)
+      : `<ul class="rows">${own.join("") || "<li>—</li>"}</ul>`;
     const summary = `
       <dl class="kv">
         <dt>Outcome</dt><dd>${esc(c.site_outcome || "—")}</dd>
@@ -4469,7 +4523,7 @@
       ${pane("sum", summary, true)}
       ${pane("prec", `<h3>This case cites (${cites.length})</h3><ul class="rows">${cites.join("") || "<li>—</li>"}</ul><h3>Cited by downloaded cases (${by.length})</h3><ul class="rows">${by.join("") || "<li>—</li>"}</ul>`)}
       ${pane("judges", judges)}
-      ${pane("laws", `<ul class="rows">${laws.join("") || "<li>—</li>"}</ul><div class="hint">Click an act or section to see the passages where this judgement cites it; from there you can open all cases citing it.</div>`)}
+      ${pane("laws", `${laws}<div class="hint">Click an act or section to see the passages where this judgement cites it; from there you can open all cases citing it.</div>`)}
       ${pane("inst", insts)}`);
   }
   // ---- parties: two labelled columns, institutions marked and clickable, details small and muted
@@ -4687,6 +4741,10 @@
       </div>
       <h3>Cited by</h3><ul class="rows">${citers.map((c) => caseRow(c)).join("")}</ul>`);
   }
+  // an international treaty or declaration, by the names nkp/treaty.py gives them
+  const isTreaty = (a) => /(महासन्धि|प्रतिज्ञापत्र|घोषणापत्र|बडापत्र|रोम विधान).*, (19|20)\d\d$/.test(a);
+  const kindLabel = (type, v) => (type === "act" && isTreaty(v) ? (v.includes("घोषणापत्र") ? "Declaration · घोषणापत्र" : "Treaty · सन्धि")
+    : type === "prov" && isTreaty(v.split(" — ")[0]) ? "Article · धारा" : `${ENT[type].label} · ${ENT[type].ne}`);
   function openEntity(type, v) {
     select(`e:${type}:${v}`);
     const cases = casesOfEntity(type, v).sort((a, b) => b.pub_order - a.pub_order);
@@ -4728,7 +4786,7 @@
         <h3>Laws in its cases</h3><ul class="rows">${(rel.act || []).slice(0, 6).map(([a, n]) => entLink("act", a, n)).join("")}</ul>${caseList}`;
     }
     showPanel(`
-      <div class="nnhead"><span class="etag" style="--tc:${st.color}">${st.label} · ${st.ne}</span><button class="btn small focusbtn" data-focus="${type}|${esc(v)}" title="Focus in graph: show it with its cases and related entities">◎ Focus</button><button class="btn small" data-filter="${type}" data-v="${esc(v)}" title="Make these cases the current topic (key precedents update)">Use as topic</button></div>
+      <div class="nnhead"><span class="etag" style="--tc:${st.color}">${kindLabel(type, v)}</span><button class="btn small focusbtn" data-focus="${type}|${esc(v)}" title="Focus in graph: show it with its cases and related entities">◎ Focus</button><button class="btn small" data-filter="${type}" data-v="${esc(v)}" title="Make these cases the current topic (key precedents update)">Use as topic</button></div>
       <h2>${esc(v)}</h2>
       <div class="meta">${sub ? esc(sub) + " · " : ""}${cases.length} downloaded judgement(s)</div>${body}`);
   }

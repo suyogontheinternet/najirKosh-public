@@ -163,6 +163,12 @@ class Page:
         return self.exact(best, head=True) if best else None
 
     def act(self, name):
+        from . import treaty
+        if name in treaty.BY_NAME:      # known by many names: the first one this page uses, a legible one if there is any
+            text = "\n".join(self.clean)
+            ways = [text[s:e] for s, e, t in treaty.find(text) if t.name == name]
+            w = next((x for x in ways if not treaty._GARBLED.search(x)), ways[0] if ways else None)
+            return w and (self.exact(w) or w)
         got = self.exact(name)
         if got:
             return got

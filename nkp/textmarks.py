@@ -6,7 +6,7 @@ import re
 
 from . import citecontext
 from . import brackets
-from .extract import CITE_RX, CITE_LOOSE_RX, PROV_RX, prov_refs, pick_num, MAHAL_RX, SEC_LETTER, prov_num
+from .extract import CITE_RX, CITE_LOOSE_RX, PROV_RX, prov_refs, rev_refs, pick_num, MAHAL_RX, SEC_LETTER, prov_num
 
 
 # number first: "निर्णय नं. 4404 ने.का.प. 2048 अङ्क 11" (about 6,000 citations the year-first patterns miss)
@@ -99,7 +99,7 @@ def _finder_spans(lines, starts, acts, decided_year):
     read them. The stored names are looked for again by a regex, which misses a name written differently from the
     stored spelling ("छापाखाना र प्रकाशन सम्बन्धी ऐन" for "छापाखाना तथा प्रकाशन…"); the finder's own match catches it
     (2026-12-12). A law in the stored list keeps its stored name; another gets the finder's."""
-    from . import lawfind
+    from . import lawfind, treaty
     from .extract import canon
     def key(n):
         b, y = lawfind.split_year(n)
@@ -119,7 +119,7 @@ def _finder_spans(lines, starts, acts, decided_year):
             st = nl + 1                  # never across a line break
         while en > st and text[en - 1] in " ,":
             en -= 1
-        if en - st < 6:
+        if en - st < 6 and name not in treaty.BY_NAME:       # ("ICCPR", "CEDAW", "FCTC" are whole names)
             continue
         k = key(name)
         a = stored.get(k) or (stored.get((k[0], None)) if k[1] is None else None) or name
@@ -169,7 +169,7 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
     under the constitution it was read as. variants: [(name as extracted, name shown)]: the shown name is a
     tidied one ("नेपाल कानून व्यवसायी परिषद् ऐन, २०५०") that the text may not spell out, so the extracted
     spellings are looked for too (2026-12-12, नि.नं. 10715)."""
-    from . import brackets
+    from . import brackets, treaty
     from .constitution import CANON
     lines = brackets.reading("\n".join(lines)).split("\n")      # "12920" read as "12(2)"; every position stays the same
     by_line = {}
@@ -178,13 +178,15 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
     rxs = []
     pairs = [(a, a) for a in acts] + [(raw, shown) for raw, shown in variants or [] if shown in acts and raw != shown]
     for raw, a in pairs:
-        if const_spans is not None and a in CANON:
+        if const_spans is not None and a in CANON or a in treaty.BY_NAME:      # treaties: by their own list, below
             continue
         try:
             rxs.append((a, citecontext.act_regex(raw)))
         except re.error:
             pass
     provset = set(provisions)
+    from .lawfind import amends
+    amending = {a for _, a in pairs if amends(a)}
     from .seclink import Linker
     starts, pos = [], 0
     for line in lines:
@@ -194,11 +196,14 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
         fspans = _finder_spans(lines, starts, acts, decided_year)
     except Exception:
         fspans = {}
+    whole = {re.sub(r"[\s(),]+", "", raw): a for raw, a in pairs}
     found = []          # (line, start, end, act) for every act name, in text order
     for i, line in enumerate(lines):
         acts_here = []
         for a, rx in rxs:
             for m in rx.finditer(line):
+                if a in amending and "संशोधन" not in m.group(0):
+                    continue            # the law itself, not the act amending it (2026-12-18, नि.नं. 8367)
                 if m.end() - m.start() >= 6:
                     acts_here.append((m.start(), m.end(), a))
         acts_here.extend(by_line.get(i, []))
@@ -207,9 +212,14 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
         acts_here.sort(key=lambda x: (x[0], -(x[1] - x[0])))
         used = []
         for s, e, a in acts_here:
+            lead = re.match(r"[क-ह]?\s*\)\s*(?:(?:र|तथा|वा)\s+)?", line[s:e])      # "दफा 8 (क) र नगरपालिका ऐन": the name starts
+            s += lead.end() if lead else 0                                    # after the bracket (नि.नं. 6607)
             if any(s < ue and e > us for us, ue in used):
                 continue
             used.append((s, e))
+            if "(कार्यविधि)" in line[s:e]:
+                # "लोकसेवा आयोग (कार्यविधि) ऐन, 2048": by the name that has the bracketed word, not the one without it
+                a = whole.get(re.sub(r"[\s(),]+", "", line[s:e]), a)
             found.append((i, s, e, a))
     # a section goes to the law written closest before it; unclear -> highlighted but not linked (nkp/seclink.py)
     from .constitution import UNCERTAIN
@@ -222,11 +232,18 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
         used_by_line.setdefault(i, []).append((s, e))
     for i, line in enumerate(lines):
         used = used_by_line.get(i, [])
-        for ref in prov_refs(line):
+        rev = {r[0]: r[4] for r in rev_refs(line)}
+        for ref in sorted(prov_refs(line) + [r[:4] + (None,) for r in rev_refs(line)], key=lambda r: r[:2]):
             start, end, kind, num, _ = ref
             if any(start < ue and end > us for us, ue in used):
                 continue
             act = linker.link(starts[i] + start, starts[i] + end, kind)
+            if rev.get(start) and not any(0 <= start - ue <= 4 for us, ue in used):
+                act = None             # "मधेश माल सवालको 357 दफा": a सवाल the app doesn't know, not the ऐन named before it
+            if start in rev and linker.guess == "ref-far" and re.search(r"(?:उपरोक्त|उपर्युक्त)\s+\S+\s*$", line[:start]):
+                act = None             # "उपरोक्त ऐनको 4 दफा", the ऐन in an earlier paragraph: not clear which (नि.नं. 398)
+            if start in rev and linker.guess == "ref-bare" and re.search(r"(?:न्यायालय|सरकार)को\s+\S+\s*$", line[:start]):
+                act = None             # "प्रधान न्यायालयको ऐनको 30 दफा" names its law, in words the app doesn't know (नि.नं. 47)
             end, num = pick_num(ref, act)
             if not act:
                 out.append({"line": i, "start": start, "end": end, "kind": "sec",
@@ -243,7 +260,9 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
             if guess:
                 sp["guess"] = guess
             out.append(sp)
-            for s, e, n in list_numbers(line, end, num):
+            for s, e, n in [] if start in rev else list_numbers(line, end, num):
+                if act in treaty.BY_NAME and not treaty.has_article(treaty.BY_NAME[act], re.match(r"\d+", n).group(0)):
+                    continue               # a treaty has no such article: not its number
                 more = dict(sp, start=s, end=e, name="%s — %s %s" % (act, kind, n))
                 out.append(more)
     # मुलुकी ऐन by महल and नं. (nkp/mahal.py): lists, "सोही महलको", "चोरीको 1 नं", "अ.बं. 202 नं"

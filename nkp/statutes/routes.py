@@ -2,16 +2,39 @@
 from flask import Response, abort, jsonify, request
 
 from nkp import db
-from . import match, scrape, store
+from . import match, scrape, store, treaties
+
+
+def _treaty(prov):
+    """A treaty's answer (nkp/statutes/treaties.py), or None for a Nepali law."""
+    con = store.connect()
+    try:
+        return treaties.answer(con, prov)
+    finally:
+        con.close()
 
 
 def register(bp):
+    @bp.route("/api/statute/treaty/<key>/<lang>/<int:num>/<int:i>.png")
+    def treaty_img(key, lang, num, i):
+        con = treaties.connect()
+        try:
+            png = treaties.image(con, key, lang, num, i)
+        finally:
+            con.close()
+        if not png:
+            abort(404)
+        return Response(png, mimetype="image/png", headers={"Cache-Control": "max-age=86400"})
+
     @bp.route("/api/statute")
     def statute():
         """?case=<id>&prov=<as shown>&const=i|u -> where the section is in the official file, or why it can't be shown."""
         prov = (request.args.get("prov") or "").strip()
         if not prov:
             abort(400)
+        got = _treaty(prov)
+        if got:
+            return jsonify(got)
         decided = decided_ad = text = None
         cid = request.args.get("case", type=int)
         if cid:
@@ -37,6 +60,9 @@ def register(bp):
         act = (request.args.get("act") or "").strip()
         if not act:
             abort(400)
+        got = _treaty(act)
+        if got:
+            return jsonify(got)
         con = store.connect()
         try:
             res = match.preamble(con, act)
@@ -52,6 +78,9 @@ def register(bp):
         act = (request.args.get("act") or "").strip()[:300]
         if not act or "अनिश्चित" in act:
             return jsonify({"found": False})
+        got = _treaty(act)
+        if got:
+            return jsonify({"found": got["found"], "treaty": True})
         con = store.connect()
         try:
             doc, _ = match.find_doc(con, act)

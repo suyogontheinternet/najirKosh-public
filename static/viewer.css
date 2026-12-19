@@ -116,7 +116,7 @@ a.ft-cite:hover { text-decoration-color: var(--ink); }
 .law-pop .lp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
 @media (max-width: 900px) {
-  .vw-grid { grid-template-columns: 1fr; }
+  .vw-grid { grid-template-columns: minmax(0, 1fr); }      /* not 1fr: a long part name in the reading strip would widen the text */
   .vw-side { position: static; max-height: none; overflow: visible; }
 }
 @media (max-width: 640px) {
@@ -190,7 +190,7 @@ a.ft-cite:hover { text-decoration-color: var(--ink); }
 .vw-savenote:empty { display: none; }
 
 /* ---- reading progress (viewer.js): the strip above the text, the outline, the phone sheet. Never printed. */
-.vw-progress { position: sticky; top: 0; z-index: 6; flex-basis: 100%; background: var(--paper); border-bottom: 1px solid var(--rule);
+.vw-progress { position: sticky; top: 0; z-index: 6; flex-basis: 100%; min-width: 0; background: var(--paper); border-bottom: 1px solid var(--rule);
   font-family: var(--grotesk); font-size: 13px; color: var(--ink-2); margin: 2px 0 0; }
 .vp-row { display: flex; align-items: center; gap: 4px 12px; padding: 7px 0 6px; min-height: 22px; }
 .vp-sec { flex: 1; min-width: 0; color: var(--ink); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -27,10 +27,13 @@ def _char_rx(ch):
 
 def act_regex(act):
     """Loose pattern for an act name: spelling variants, optional brackets, optional year."""
-    name, _, year = act.partition(", ")
+    name, year = act, ""        # the year is after the last comma: "पेटेन्ट, डिजायन र ट्रेडमार्क ऐन, 2022" isn't a law
+    ym = re.match(r"(.*),\s*(\d{4})$", act)     # called "पेटेन्ट" (2026-12-18)
+    if ym:
+        name, year = ym.groups()
     name = re.sub(r"\s*\([^)]*\)\s*", " ", name).strip() if len(name) > 25 else name.strip()
     parts = []
-    for word in name.split():
+    for word in re.sub(r"\s*,\s*", " ", name).split():
         if word.endswith("नियमावली"):     # also written "…सम्बन्धी नियम, 2050" (only with its year)
             parts.append("".join(_char_rx(c) for c in word[:-4]) + r"(?:ा[वब]ल[ीि]|(?=\s*,?\s*\d{4}))")
             continue
@@ -134,9 +137,16 @@ def mentions(case, act=None, section=None):
     else:
         kind = num = None
         sec = ""
+    if kind in SECTION_KINDS and num:       # a section: the places the judgement viewer links to it
+        found = _viewer_mentions(case, lines, labels, act, section)
+        if found:
+            return found
     from . import constitution as _const
     if act in _const.CANON:      # constitutions: use the resolved mentions (bare "संविधान" included)
         return _const_mentions(case, lines, labels, act, kind, num)
+    from . import treaty
+    if act in treaty.BY_NAME:    # a treaty, under any of its names: the places the judgement viewer links to it
+        return _viewer_mentions(case, lines, labels, act, None)
     act_rx = act_regex(act)
     # extracted act names sometimes carry a stray leading word ("उपर मानव …"); fall back to shorter forms
     words = act.split()
@@ -189,6 +199,25 @@ def mentions(case, act=None, section=None):
             last_act_is_target = max((e for _, e in acts_at), default=-1) > max((e for _, e in others_at), default=-1)
         spans_all.append(spans)
     return _collect(lines, labels, spans_all, "sec" if sec_rx else "act")
+
+
+def _viewer_mentions(case, lines, labels, act, section):
+    """Passages that cite a treaty, or a section of any law, as the judgement viewer reads them (nkp/textmarks.py), so a
+    section listed for a case always has its passage (2026-12-18)."""
+    from . import constitution, textmarks
+    dy = re.match(r"(\d{4})", str(case.get("decision_date_bs") or ""))
+    marks = (case.get("marks") or {}).get("laws") or textmarks.law_spans(
+        lines, case.get("acts") or [], [], constitution.line_spans(case), None, int(dy.group(1)) if dy else case.get("nkp_year"))
+    acts = [x for x in marks if x["kind"] == "act" and x["name"] == act]
+    secs = [x for x in marks if x["kind"] == "sec" and not x.get("unclear") and x["name"].startswith(act + " — ")]
+    main = [x for x in secs if x["name"] == section or x["name"].startswith(section + "(")] if section else acts
+    spans_all = [[] for _ in lines]
+    for x in main:
+        spans_all[x["line"]].append((x["start"], x["end"], "sec" if section else "act"))
+        near = [a for a in acts if section and a["line"] == x["line"] and a["end"] <= x["start"]]
+        if near and (near[-1]["start"], near[-1]["end"], "act") not in spans_all[x["line"]]:
+            spans_all[x["line"]].append((near[-1]["start"], near[-1]["end"], "act"))
+    return _collect(lines, labels, spans_all, "sec" if section else "act")
 
 
 def _const_mentions(case, lines, labels, act, kind, num):

@@ -526,6 +526,14 @@ body.fs #viewbar { max-width: calc(100% - 230px); }
 .searchtip.rescued { margin: 0 0 7px; border-left-color: var(--ink-3); }
 .searchtip .linkbtn { display: inline; }
 /* the law texts' hint under a search: the official text of the act searched for, a word's meaning in the dictionary */
+/* a search by दर्ता नं. / रिट नं. / र.नं.: the judgements found, each with the number as its page writes it */
+.cnlist { display: grid; gap: 4px; }
+.cnhead { margin-top: 4px; font: 600 10px var(--grotesk); letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); }
+.cnrow { display: block; width: 100%; padding: 6px 8px; text-align: left; border: 1px solid var(--rule); border-radius: 0; background: var(--surface); color: var(--ink); font: 13px/1.5 var(--sans); cursor: pointer; }
+.cnrow:hover, .cnrow:focus-visible { border-color: var(--rule-strong); }
+.cnrow .cnas { display: block; overflow-wrap: anywhere; }
+.cnrow .cnof { display: block; margin-top: 2px; font-size: 12px; color: var(--ink-2); }
+.cnmore { font: 12px/1.5 var(--sans); color: var(--ink-3); }
 .searchtip.lawhint { border-left-color: var(--olive); }
 .lawhint .lh-tag { font-family: var(--grotesk); font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--olive); margin-right: 4px; }
 .lawhint .lh-tag[lang="ne"] { font-family: var(--sans); font-size: 11.5px; letter-spacing: 0; text-transform: none; }

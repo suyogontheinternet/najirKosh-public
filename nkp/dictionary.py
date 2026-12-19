@@ -5,7 +5,8 @@ An entry's text is returned exactly as stored, never reworded. How a word was ma
   exact    the selection is a headword (or one of its spellings, or its English term)
   phrase   a headword found inside a longer selection
   stemmed  found only after removing endings such as -को, -ले, -मा: uncertain, the app says so
-  none     not in the dictionary; near spellings may be listed as "possibly", without a definition
+  none     not in the dictionary; near spellings may be listed as "possibly", without a definition, and the entries whose
+           text mentions the word are listed by name and page ("mentions"): where the book uses it, not its meaning
 Romanized Nepali (adalat, nirnay) is never treated as an answer: roman_suggest() lists the headwords that sound like it
 (the same phonetic key as search, nkp/roman.py), as names only, for the person to pick.
 """
@@ -152,7 +153,45 @@ def roman_suggest(q, limit=10):
     return out
 
 
+def _texts():
+    """Every entry's text, plain and lower case, read once and kept (a few MB): (id, head, page, text)."""
+    ix = _index()
+    if "texts" not in ix:
+        con = sqlite3.connect("file:%s?mode=ro" % DB, uri=True)
+        nfc = lambda t: t if unicodedata.is_normalized("NFC", t) else unicodedata.normalize("NFC", t)
+        ix["texts"] = [(eid, head, page, nfc(text.replace(ZW[0], "").replace(ZW[1], "")).lower())
+                       for eid, head, page, text in con.execute("SELECT id, head, page, text FROM entries ORDER BY id")]
+        con.close()
+    return ix["texts"]
+
+
+def mentions(k, limit=8):
+    """Entries whose text uses the word k (a key), in the book's order: ([{id, head, page}], how many in all).
+    Whole words only; the word may carry endings there (परमादेशको). If the book never uses it as typed, its own endings
+    are removed, the longest remaining word first."""
+    if len(k) < 2 or not re.search(r"\w", k):
+        return [], 0
+    texts = _texts()
+    for w in _uniq([k] + sorted((s for s, _ in strip_endings(k)), key=len, reverse=True)):
+        rx = re.compile(r"(?<![\wऀ-ॣ])%s(?:%s){0,3}(?![\wऀ-ॣ])" % (r"\s+".join(map(re.escape, w.split())), "|".join(SUFFIXES)))
+        first = w.split()[0]
+        hits = [{"id": eid, "head": head, "page": page} for eid, head, page, text in texts if first in text and rx.search(text)]
+        if hits:
+            return hits[:limit], len(hits)
+    return [], 0
+
+
 def lookup(q):
+    """The answer for q; when there is none, with the entries that mention it."""
+    res = _lookup(q)
+    if res["status"] == "none":
+        res["mentions"], res["mentions_total"] = mentions(key(q))
+        # the word without its endings, longest first: other titles to try in Wikipedia (static/dictionary.js)
+        res["stems"] = _uniq(sorted((s for s, _ in strip_endings(key(q))), key=len, reverse=True))[:5]
+    return res
+
+
+def _lookup(q):
     ix = _index()
     keys = ix["keys"]
     k = key(q)
@@ -257,7 +296,7 @@ def register(bp):
         visitors on the hosted site see too. Only whole entries (exact, or a headword inside a phrase), never guesses."""
         if not available():
             return jsonify({"heads": []})
-        r = lookup((request.args.get("q") or "")[:200])
+        r = _lookup((request.args.get("q") or "")[:200])       # every search asks this: no look through the texts
         heads, seen = [], set()
         for m in r["matches"] if r["status"] in ("exact", "phrase") else []:
             if m["how"] in ("exact", "phrase") and m["matched"] not in seen:

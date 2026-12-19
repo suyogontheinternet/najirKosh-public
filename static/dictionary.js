@@ -214,6 +214,43 @@
       ${e.unclear ? `<p class="dict-warn small">A character here could not be read from the PDF and is shown as [?]. Check the page.</p>` : ""}
       ${cite(e, src)}</article>`;
   }
+  // a word the dictionary has no entry for: how the article of that name in the Nepali Wikipedia opens (fetched by the
+  // visitor's browser; CC BY-SA, so credited and linked), word for word and marked as not a legal source. Whole
+  // sentences, two at most, stopping before one that shows Wikipedia's own broken markup (ढाँचा:…)
+  async function wikipedia(r, q) {
+    if (!DEV.test(q)) return "";
+    const names = [...new Set([q.replace(/\|/g, " "), ...(r.stems || [])])];
+    const u = "https://ne.wikipedia.org/w/api.php?" + new URLSearchParams({ action: "query", titles: names.join("|"), redirects: 1, prop: "extracts|pageprops",
+      ppprop: "disambiguation", explaintext: 1, exintro: 1, exlimit: "max", format: "json", formatversion: 2, origin: "*" });
+    const d = await fetch(u, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined })
+      .then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    const got = (d && d.query) || {}, to = {};
+    for (const x of [...(got.normalized || []), ...(got.redirects || [])]) to[x.from] = x.to;
+    for (const name of names) {
+      let title = name;
+      for (let i = 0; i < 3 && to[title]; i++) title = to[title];
+      const p = (got.pages || []).find((x) => x.title === title);
+      if (!p || p.missing || p.pageprops || !p.extract) continue;
+      const para = p.extract.split("\n").map((x) => x.trim()).find((x) => x.startsWith(title));      // not a notice above the article
+      if (!para) continue;
+      let text = "";
+      for (const s of (para.match(/[^।]+।?/g) || []).slice(0, 2)) { if (/ढाँचा:|साँचा:/.test(s)) break; text += s; }
+      if (!/।\s*$/.test(text)) continue;
+      return `<div class="dict-wiki"><p class="dict-note"><b>From the Nepali Wikipedia</b>, not a legal source: anyone can edit it.${name === q ? "" : ` The article is on “${esc(title)}”; check that this is the word meant.`}</p>
+        <p class="dict-wtext" lang="ne">${esc(text.trim())}</p>
+        <div class="dict-cite"><a href="https://ne.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}" target="_blank" rel="noopener noreferrer">विकिपिडिया: ${esc(title)} ↗</a> · opening lines, <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a></div></div>`;
+    }
+    return "";
+  }
+  // and the entries that use the word (names and pages, never as its meaning), and a link that searches Google for it.
+  // Nothing from Google is fetched or shown here; it opens only when clicked
+  function elsewhere(r, q) {
+    const ms = r.mentions || [], n = r.mentions_total || ms.length, src = r.source || {};
+    const web = "https://www.google.com/search?q=" + encodeURIComponent(q + (DEV.test(q) ? " को अर्थ" : " meaning in Nepali"));
+    return (ms.length ? `<p class="dict-note">The <span lang="ne">${esc(src.title)}</span> (<span lang="ne">${esc(src.publisher)}, ${esc(src.edition)}</span>) uses the word in ${n === 1 ? "this entry" : "these entries"}${n > ms.length ? ` (the first ${ms.length} of ${n})` : ""}. ${n === 1 ? "This is" : "They are"} <b>not</b> its definition:</p>
+      <div class="dict-sugg">${ms.map((m) => `<button type="button" class="chip" data-id="${m.id}" data-head="${esc(m.head)}"><span lang="ne">${esc(m.head)}</span> <span class="dict-pg">p. ${ne(m.page)}</span></button>`).join("")}</div>` : "")
+      + `<p class="dict-web"><a href="${esc(web)}" target="_blank" rel="noopener noreferrer">Search Google for the meaning of “${esc(q)}” ↗</a></p>`;
+  }
   function render(r, q, scan) {
     if (!r) { body.innerHTML = `<p class="dict-warn">Couldn't reach the dictionary. Is NajirKosh still running?</p>`; return; }
     if (r.status === "unavailable") { body.innerHTML = `<p class="dict-warn">The dictionary hasn't been set up on this computer yet.</p>`; return; }
@@ -232,6 +269,9 @@
       if (r.suggestions && r.suggestions.length)
         h += `<p class="dict-note">Possibly a different spelling of one of these. They are <b>not</b> a match for your word:</p>
               <div class="dict-sugg">${r.suggestions.map((s) => `<button type="button" class="chip" data-id="${s.id}">${esc(s.head)}</button>`).join("")}</div>`;
+      h += `<div id="dict-wiki"></div>` + elsewhere(r, q);
+      const my = seq;
+      wikipedia(r, q).then((w) => { const el = $("dict-wiki"); if (w && el && my === seq) { el.innerHTML = w; fit(); } });
     }
     for (const m of r.matches || []) {
       if (m.how === "stemmed")

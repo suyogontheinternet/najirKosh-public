@@ -84,6 +84,15 @@ NajirKosh shows you what it actually searched, right under the search box, so yo
 
 Type the decision number (नि.नं.) in any form and press Enter: `७९२३`, `7923`, `नि.नं. ७९२३`, `ni.no. 7923`, `#7923`, or a full citation such as `ने.का.प. २०६५ अङ्क १ नि.नं. ७९२३` or `NKP 2065 #7923`.
 
+The case's own number works too, in Nepali or English digits:
+
+- **दर्ता नं. / मुद्दा नं.:** `074-CI-0252`, `०७४-CI-०२५२`, `2074 CI 252` or `दर्ता नं. 074-CI-0252`. Without the year (`CI-0252`) you get that number from every year.
+- **Writs:** `रिट नं. 3189`, `रि.नं. 3189` and `र.नं. 3189` all find the writ with that number. Add the year to pick one: `सम्वत् 2050 सालको रिट नं. 3189`.
+- **Older appeals:** `दे.पु.नं. 271`, `फौ.पु.नं. 364`.
+- **रजिष्ट्रेशन नं.** of a deed: `रजिष्ट्रेशन नं. 1915` finds the judgements whose text mentions it.
+
+If only one judgement has the number as its own, it opens. Otherwise they are listed under the box, each with the number as its page writes it: **Its own number** first, then **Mentioned in the text**. Some older pages print no case number, so those judgements can't be found this way.
+
 To see a whole issue of the Patrika, type for example `nkp 2075 anka 5`.
 
 ## Read a case quickly
@@ -135,6 +144,7 @@ Below the passages that cite a section, NajirKosh shows the **section itself**, 
 - It is shown as an image of the official page, exactly as published, with the file's date, its amendment dates and a link to the PDF.
 - An act's own page also shows its प्रस्तावना (preamble) and प्रारम्भिक (preliminary) chapter.
 - Anything doubtful, for example a version that may differ from the one in force when the case was decided, is marked **Uncertain**. A law or section that can't be found says **information unavailable** instead of a guess.
+- **International treaties** are listed apart from Nepal's laws in a case's Laws tab, and declarations (such as the Universal Declaration of Human Rights) apart from treaties. A cited धारा shows the United Nations' English text, with the Law Commission's Nepali translation to open below it where there is one, and whether Nepal has joined the treaty, with the date that was checked. A treaty NajirKosh has no text for says so.
 - When you search for an act or section NajirKosh has the text of, a line **Official text** appears under the search box with a **Read it** link.
 
 ## Look up a legal term: the dictionary
@@ -152,7 +162,7 @@ The entry is shown exactly as the dictionary prints it, with the page number, an
 - **Exact:** the word, one of its spellings (अंश/अंस) or its English term is an entry.
 - **Entry found inside your selection:** for a longer selection, every entry inside it is shown (जबरजस्ती करणी गरेको → जबरजस्ती करणी).
 - **Uncertain match:** the word itself isn't an entry, so an ending such as -को, -ले or -मा was removed to find one (अदालतको → अदालत). Check it is the word you meant.
-- **Not in the Law Commission dictionary:** NajirKosh never writes a definition of its own. Similar spellings may be listed as "possibly", but they are not a match.
+- **Not in the Law Commission dictionary:** NajirKosh never writes a definition of its own. Similar spellings may be listed as "possibly", but they are not a match. If the Nepali Wikipedia has an article of that name, its opening lines are shown word for word with a link; anyone can edit Wikipedia, so it is not a legal source. Entries that use the word are listed with their pages (they are not its definition), and **Search Google for the meaning** opens a Google search for it in a new tab.
 
 A few characters in the PDF can't be read as letters; they show as **[?]**, so check the page for those.
 

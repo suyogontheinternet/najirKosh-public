@@ -156,6 +156,10 @@ def row_to_case(r, full=False, written=True):
                                         int(str(c.get('decision_date_bs') or '')[:4]) if str(c.get('decision_date_bs') or '')[:4].isdigit() else None),
             "quoted": textmarks.quoted_lines(lines, ratio.windows_for(c.get("decision_no"))),
         }
+        for x in c["marks"]["laws"]:           # the name as the Laws tab has it: one law, one name
+            law, sep, sec = x["name"].partition(" — ")
+            if law not in c["acts"] and _amap.get(law) in c["acts"]:
+                x["name"] = _amap[law] + sep + sec
         yr = str(c.get("nkp_year") or "")      # its own "ने.का.प. 2060 अङ्क 9" at the head of the text is not a citation
         c["marks"]["unnumbered"] = [x for x in textmarks.unnumbered_spans(lines, textmarks.citation_spans(lines))
                                     if not (yr and x["line"] < 6 and yr in lines[x["line"]][x["start"]:x["end"]])]
@@ -474,6 +478,9 @@ def show_as_written(c, pg, rt):
                     for m in marks[kind]:
                         a, sep, sec = m["name"].partition(" — ")
                         m["name"] = lab["act"].get(a, a) + sep + sec
+                        # a law read under its one name ("निजामती सेवा ऐन"): its wording at the place it was read
+                        if not sep and c["written"].get(m["name"], "") is None:
+                            c["written"][m["name"]] = re.sub(r"\s+", " ", pg.lines[m["line"]][m["start"]:m["end"]]).strip(" ,।") or None
         c["full_text"] = "\n".join(pg.lines)
         if pg.fixed:
             c["brackets_fixed"] = True      # nkp.gov.np has them as the digits 9 and 0 (nkp/brackets.py)
@@ -725,6 +732,9 @@ def warm_api():
 def suggest_api():
     from nkp import payload
     q = strip_titles(norm(request.args.get("q", "")).strip())
+    num = case_number_search(q) if len(q) >= 4 else None
+    if num:         # a case number (074-CI-0252, रिट नं. 3189): only the judgements that have it
+        return jsonify({"entities": [], "cases": [], "exact": None, "casenum": num["casenum"]})
     out = payload.suggest(helpers(), q) if len(q) >= 2 else {"entities": [], "cases": []}
     # a person named in the judgements whose name this is (or begins): "bishweshwor pra" -> विश्वेश्वरप्रसाद कोइराला
     if len(q) >= 4 and not roman.parse_number(q):
@@ -1159,7 +1169,37 @@ def rescue(q, drop):
     return {"q": " ".join(words), "changes": changes, "left_out": [w for w in left_out if w.strip(",;:")]}
 
 
+def case_number_search(q):
+    """दर्ता नं. / मुद्दा नं. / रिट नं. / र.नं. typed in the box (nkp/casenum.py): the judgements with that number, or
+    None when the line is something else (or the list of numbers is still being made: the words are searched then)."""
+    from nkp import casenum, searchindex
+    if not casenum.parse(q):
+        return None
+    con = db.connect()
+    try:
+        data = casenum.result(q, searchindex.pub_order(con))
+    finally:
+        con.close()
+    if data:
+        by = payload.cases_by_id(helpers())
+        for r in data["casenum"]["rows"]:
+            c = by.get(r["id"]) or {}
+            r["decision_no"], r["subject"] = c.get("decision_no"), c.get("subject") or ""
+    return data
+
+
+@app.route("/api/casenum")
+def casenum_api():
+    """Is the typed line a case number? {} when not: the page then reads it as a topic, a judge, a section …"""
+    return jsonify(case_number_search(request.args.get("q", "")[:200]) or {})
+
+
 def search_data(q, drop):
+    if request.args.get("scope") != "principles" and not request.args.get("exact"):
+        data = case_number_search(q)
+        if data:
+            data["number"] = True
+            return data
     names = name_phrases(q) if request.args.get("scope") != "principles" else []
     spell = {}
     resp = search_core(q, drop, [n for n in names if n not in drop], spell)

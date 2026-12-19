@@ -12,7 +12,29 @@ window.najirKoshStatutes = (core) => {
       <a class="btn small primary" href="/signup?next=${encodeURIComponent(here())}">Create a free account</a>
       <a class="linkbtn" href="/login?next=${encodeURIComponent(here())}">Sign in</a></div>`;
   const fmtDates = (ds) => ds.map((x) => NE(x)).join(", ");
+  // an international treaty or declaration (nkp/statutes/treaties.py): the English official text, with the Nepali
+  // translation (where there is one) folded below it, each an image of its published page, and whether Nepal joined it
+  const MEMBER = { yes: ["Nepal is a party", "yes"], signed: ["Nepal signed, but isn't listed as a party", "part"], no: ["Nepal isn't a party", "no"] };
+  function nepalHtml(r) {
+    const n = r.nepal, m = r.kind === "declaration" ? ["A declaration, not a treaty", "part"] : MEMBER[n.member] || ["Nepal's status: information unavailable", "part"];
+    return `<div class="st-nepal"><span class="st-badge ${m[1]}">${m[0]}</span> ${esc(n.text)}${n.url ? ` <a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.source)} ↗</a>` : ""}</div>`;
+  }
+  function treatyHtml(r) {
+    const sec = r.num ? "धारा " + NE(r.num) : "opening", parts = r.parts.map((p) => {
+      const head = `<div class="st-part"><b>${esc(p.what)}</b>${p.lang === "ne" && p.areas.length ? " · Nepali isn't an official language of this treaty, so this is a translation" : ""}</div>`;
+      if (!p.areas.length) return `${head}<div class="st-why">Information unavailable: ${esc(p.reason)}.${p.doc ? ` <a href="${esc(p.doc.url)}" target="_blank" rel="noopener">The whole file (PDF) ↗</a>` : ""}</div>`;
+      const imgs = p.areas.map((a) => `<a href="${esc(a.src)}" target="_blank" rel="noopener" title="Open larger"><img class="st-img" loading="lazy" src="${esc(a.src)}" width="${a.w}" height="${a.h}" alt="${esc((r.num ? "Article " + r.num : "Opening") + " of " + r.en + ", page " + a.page + " of the published file (image)")}"></a>`).join("");
+      const body = `${p.how === "runs-on" ? `<div class="st-why">The next article's number isn't in this file, so more than this article may be shown.</div>` : ""}<div class="st-imgs">${imgs}</div>
+        <div class="st-src">Source: <a href="${esc(p.doc.url)}#page=${p.areas[0].page}" target="_blank" rel="noopener">${esc(p.doc.label)} (PDF, page ${p.areas[0].page}) ↗</a>${p.doc.page_url ? ` · <a href="${esc(p.doc.page_url)}" target="_blank" rel="noopener">its page ↗</a>` : ""} · an image of the published page, not retyped · downloaded ${esc(p.doc.fetched_at)}</div>`;
+      return p.lang === "ne" && r.parts.length > 1 ? `<details class="st-ne"><summary>Nepali translation · नेपाली अनुवाद</summary>${head}${body}</details>` : head + body;
+    }).join("");
+    return `<div class="st-head"><span class="st-label">${r.kind === "declaration" ? "Declaration" : "International treaty"}</span> ${esc(r.en)}${r.num ? ", Article " + r.num : ""}<div class="st-en">${esc(r.name)}${r.num ? " · " + sec : ""}</div></div>
+      ${nepalHtml(r)}
+      ${r.problem ? `<div class="st-na"><b>Official text: information unavailable</b><div class="st-why">The judgement's citation doesn't match this instrument: ${esc(r.problem)}.</div></div>` : ""}
+      ${r.sub && r.num ? `<div class="st-why">The judgement cites ${sec}${NE(esc(r.sub))}; the whole article is shown.</div>` : ""}${parts}`;
+  }
   function statuteHtml(r) {
+    if (r.status === "treaty") return treatyHtml(r);
     if (r.status !== "found") {
       return `<div class="st-na"><b>Official text: ${esc(r.message || "information unavailable")}</b>
         <div class="st-why">${esc(r.reason || "")}.</div>
@@ -51,6 +73,7 @@ window.najirKoshStatutes = (core) => {
       : `/api/statute?${cid ? `case=${cid}&` : ""}prov=${encodeURIComponent(prov)}${inf ? "&const=" + inf : ""}${box.dataset.guess ? "&guess=" + encodeURIComponent(box.dataset.guess) : ""}`;
     // an act's box has two parts, its प्रस्तावना and the प्रारम्भिक chapter after it, filled from one answer
     const fill = (html, r) => {
+      if (r && r.status === "treaty") { box.innerHTML = html; return; }   // no प्रस्तावना and प्रारम्भिक chapter of its own
       const pre = box.querySelector('[data-part="pre"]'), pl = box.querySelector('[data-part="prelim"]');
       if (!pre) { box.innerHTML = html; return; }
       pre.innerHTML = html;
@@ -92,7 +115,7 @@ window.najirKoshStatutes = (core) => {
         <details class="st-pre"${actPage ? " open" : ""}><summary>प्रारम्भिक <span class="st-label">preliminary chapter · official text</span></summary><div class="st-body" data-part="prelim"></div></details></div>`);
       loadStatute(d.querySelector(".statute"));
     }
-    const lawsHint = d.querySelector('.tabpane[data-pane="laws"] .hint');
+    const lawsHint = d.querySelector('.tabpane[data-pane="laws"] .hint:not(.lawnote)');
     if (lawsHint && !lawsHint.dataset.st) {
       lawsHint.dataset.st = "1";
       lawsHint.insertAdjacentText("beforeend", " A section also shows its official text from lawcommission.gov.np (or, for a law it lacks, another government site, named with the text).");
@@ -102,7 +125,7 @@ window.najirKoshStatutes = (core) => {
   // ------------------------------------------------------------------ a hint under a search for a law
   // "मुलुकी अपराध संहिता", "muluki ain", "संविधान धारा १६": offer the official text of that act (or section) when
   // NajirKosh has its file. Signed out on the hosted site, the hint is a reason to create a free account.
-  const LAW_WORD = /ऐन|संहिता|संविधान|नियमावली|नियम|अध्यादेश/;
+  const LAW_WORD = /ऐन|संहिता|संविधान|नियमावली|नियम|अध्यादेश|महासन्धि|प्रतिज्ञापत्र|घोषणापत्र|बडापत्र/;
   const STOP = new Set(["को", "का", "की", "र", "तथा"]);
   function actFor(text) {
     const words = core.NE(text).replace(/[,।()]/g, " ").split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w));
@@ -117,11 +140,12 @@ window.najirKoshStatutes = (core) => {
     if (!act) return;
     const d = await fetch("/api/statute/has?act=" + encodeURIComponent(act)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
     if (!d || !d.found || current() !== seq || !box.isConnected) return;
+    const pub = d.treaty ? "as the United Nations and the Law Commission publish it" : "as the Nepal Law Commission publishes it";
     const what = prov ? `${esc(core.NE(prov.replace(" — ", " ")))}` : esc(act);
     const hints = box.querySelector(".lawhints") || box.appendChild(Object.assign(document.createElement("div"), { className: "lawhints" }));
     hints.insertAdjacentHTML("afterbegin", `<div class="searchtip lawhint" data-hint="statute"><span class="lh-tag">Official text</span> ` + (LOCKED
-      ? `Read ${what} as the Nepal Law Commission publishes it, beside the judgements. Free with an account: <a href="/signup?next=${encodeURIComponent(here())}">create a free account</a> or <a href="/login?next=${encodeURIComponent(here())}">sign in</a>.`
-      : `${what}, as the Nepal Law Commission publishes it. <button class="linkbtn" type="button">Read it</button>`) + `</div>`);
+      ? `Read ${what} ${pub}, beside the judgements. Free with an account: <a href="/signup?next=${encodeURIComponent(here())}">create a free account</a> or <a href="/login?next=${encodeURIComponent(here())}">sign in</a>.`
+      : `${what}, ${pub}. <button class="linkbtn" type="button">Read it</button>`) + `</div>`);
     const b = hints.querySelector('[data-hint="statute"] button');
     if (b) b.onclick = () => core.openEntity(prov ? "prov" : "act", prov || act);
   });

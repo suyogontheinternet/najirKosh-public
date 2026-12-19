@@ -385,7 +385,10 @@ def resolve_laws(case_id, acts, provisions, decided=None, res=None):
             out_p.append(p)
             continue
         k, basis = cl
-        if k:
+        if a == UNCERTAIN or a in (res.get("notes") or {}):   # as nkp/sections.py stores the reading of each mention
+            name = a
+            used[name] = True
+        elif k:
             name = NAME[k]
         else:
             name = bare_name(_art_of(sec))
@@ -416,8 +419,9 @@ def resolve_laws(case_id, acts, provisions, decided=None, res=None):
         if cl and cl[0]:
             explicit.add(NAME[cl[0]])
     for p in provisions:
-        cl = classify_name(p.partition(" — ")[0])
-        if cl and cl[0]:
+        a = p.partition(" — ")[0]
+        cl = classify_name(a)
+        if cl and cl[0] and a not in used:
             explicit.add(NAME[cl[0]])
     notes = {}
     for n in used:

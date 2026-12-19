@@ -20,10 +20,10 @@ import re
 import threading
 from collections import Counter, defaultdict
 
-from . import db
+from . import db, lawfind
 from .bench import SITE_BENCH, display as bench_display
 
-VERSION = "v13"
+VERSION = "v14"
 
 # ---------------------------------------------------------------- spelling-tolerant matching
 _VOWELS = str.maketrans({"ी": "ि", "ू": "ु", "ॅ": "", "‌": "", "‍": "", "ँ": "ं", "व": "ब", "श": "स", "ष": "स"})
@@ -530,11 +530,18 @@ def act_map(rows=None):
     for a, n in raw_n.items():
         act_n[strip(a)] += n
     known = {a: n for a, n in act_n.items() if n >= 5 and _good_act(a)}
+    with open(lawfind.KNOWN_PATH, encoding="utf-8") as f:
+        listed = json.load(f)
+    base = lambda a: re.sub(r",\s*[0-9]{4}$", "", a)
+    bases = {base(a) for a in listed}
     out = {}
     for raw in raw_n:
         a = strip(raw)
         w = a.split()
         best = None
+        if lawfind.whole_name(raw):     # the one name of a law, however long, or however few judgements cite it
+            out[raw] = raw
+            continue
         for k in range(0, min(6, len(w) - 1)):          # the longest known act name the string ends with
             x = " ".join(w[k:])
             if x in known:
@@ -543,6 +550,8 @@ def act_map(rows=None):
         if best is None:
             core = re.sub(r",\s*[0-9]{4}$", "", a).split()
             best = a if _good_act(a) and core and len(core) <= 6 and len(core[0]) > 3 else None
+        if best is None and base(raw) in bases and (base(raw) != raw or " " in raw and lawfind.END_RX.search(raw[-14:])):
+            best = raw      # a long or short name ("वन ऐन, 2028"), a विनियम / अध्यादेश …, that the law list has (2026-12-18)
         if best:   # a clipped name ("अधिराज्यको संविधान, 2047") -> the full, more frequent one it ends
             longer = [k for k in known if k.endswith(" " + best) and known[k] > known.get(best, 0)]
             if longer:
@@ -555,7 +564,7 @@ def act_map(rows=None):
         if out.get(raw):
             canon_n[out[raw]] += n
     alias = merge_variants(canon_n, same=lambda a, b: re.findall(r"[0-9]{4}$", a) == re.findall(r"[0-9]{4}$", b))
-    out = {raw: alias.get(b, b) if b else b for raw, b in out.items()}
+    out = {raw: b if not b or lawfind.whole_name(b) else alias.get(b, b) for raw, b in out.items()}
     _acts_cache.update({"mtime": mtime, "map": out})
     if from_db:
         _save_map("actmap", mtime, out)
@@ -748,15 +757,20 @@ def clean_institutions(insts):
 def clean_laws(acts, provisions, amap=None):
     """Acts and 'act — section' strings with the clean act names; junk dropped."""
     from .constitution import CANON   # constitutions already resolved by constitution.resolve_laws keep their name
+    from . import treaty              # a treaty has one name, whatever the judgement calls it (2026-12-17)
     amap = amap or act_map()
-    get = lambda a: a if a in CANON else amap.get(a)
+    get = lambda a: a if a in CANON else treaty.canonical(a) or amap.get(a)
     acts2 = list(dict.fromkeys(get(a) for a in acts if get(a)))
+    # an undated name the act list keeps only because the law list knows it ("…निर्वाचन अध्यादेश") adds nothing beside
+    # the same law with its year (2026-12-18, नि.नं. 9174)
+    dated = {re.sub(r", [0-9]{4}$", "", a) for a in acts2 if re.search(r", [0-9]{4}$", a)}
+    acts2 = [a for a in acts2 if a not in dated or _good_act(a)]
     provs2 = []
     for p in provisions:
         a, sep, sec = p.partition(" — ")
         if not sep:
             continue
-        c = a if a in CANON else amap.get(a, a if _good_act(a) else None)
+        c = a if a in CANON else treaty.canonical(a) or amap.get(a, a if _good_act(a) else None)
         if c:
             provs2.append(c + " — " + sec)
     return acts2, list(dict.fromkeys(provs2))

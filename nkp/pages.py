@@ -248,7 +248,7 @@ def _cache_key():
     # running older code (one not restarted after an update) must not file its pages under the newer code's key
     parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
     parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
-    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "citecontext.py", os.path.join("scweb", "shown.py"))]   # how sections and parties are read
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"))]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(_content(os.path.join(HERE, "printed_brackets.json")))      # brackets read off the printed magazine
