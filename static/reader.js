@@ -532,7 +532,7 @@
   ft.addEventListener("click", (e) => {
     const mk = e.target.closest("mark.nt-hl");
     if (!mk || (getSelection() && !getSelection().isCollapsed)) return;
-    if (e.target.closest(".ft-cite, .ft-law")) return;            // a link or a law inside a highlight keeps its own click
+    if (e.target.closest(".ft-cite, .ft-law, .ft-garb")) return;            // a link or a law inside a highlight keeps its own click
     openNote(+mk.dataset.nid);
   });
   function openNote(id) {
@@ -616,6 +616,7 @@
     const p = document.createElement("div");
     p.className = "rd-pop rd-notepop rd-pdfask"; p.setAttribute("role", "dialog"); p.setAttribute("lang", "en");
     p.innerHTML = `<p>Include your highlights in the PDF? Your notes' text is not included.</p>
+      ${window.najirKoshGarbledPdf ? window.najirKoshGarbledPdf.box : ""}
       <div class="np-row"><button type="button" class="btn small primary" data-hl="1">With highlights</button><button type="button" class="btn small" data-hl="0">Without</button></div>`;
     document.body.append(p);
     const r = btn.getBoundingClientRect();
@@ -624,6 +625,7 @@
     p.querySelector("[data-hl='1']").focus({ preventScroll: true });
     p.addEventListener("click", (ev) => {
       const b = ev.target.closest("button"); if (!b) return;
+      if (window.najirKoshGarbledPdf) window.najirKoshGarbledPdf.set(!!p.querySelector(".gp-opt input:checked"));
       p.remove();
       document.documentElement.classList.toggle("rd-print-hl", b.dataset.hl === "1");
       const off = () => { document.documentElement.classList.remove("rd-print-hl"); removeEventListener("afterprint", off); };

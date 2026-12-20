@@ -13,7 +13,7 @@ from collections import Counter
 from . import bench, db
 from .extract import norm
 
-VERSION = "v40"          # 2026-12-18: one name per law, amendment acts and staff rules named in full, misspelled names read
+VERSION = "v41"          # 2026-12-20: bare संविधान read by its writ articles; 2026-12-18: one name per law, amendment acts and staff rules named in full, misspelled names read
 YEAR = re.compile(r"[0-9०-९]{4}")
 CACHE_DIR = os.path.join(os.path.dirname(db.DB_PATH), "cache")
 LEAN_JSON = ["case_numbers", "judges", "categories", "principle_tags", "acts", "provisions", "cited", "institutions"]
@@ -637,11 +637,22 @@ def party_matches(helpers, q, whole_words=False):
 _judge_cache = {"key": None, "items": None}
 
 
-def judge_matches(helpers, q):
+def _jk(k):
+    """A judge's name key with the names that are written many ways made one: के.सी. / KC / K.C., शमशेर / शम्शेर / Shumsher."""
+    k = re.sub(r"\bk\s?c\b|\bke\s?si\b", "ke si", _pk(k))
+    return re.sub(r"\bsu?[mn]se?r\b", "smser", k)
+
+
+# the second half of a first name that people leave out ("babbar singh" for बब्बरप्रसाद सिंह)
+MIDDLE_NAMES = ("प्रसाद", "बहादुर", "कुमार", "राज", "नाथ", "मान", "लाल", "चन्द्र", "भक्त", "नारायण")
+
+
+def judge_matches(helpers, q, loose=False):
     """Judges on the bench whose name matches q, spelling-blind: "dhanendra bahadur singh", "धनेन्द्र बहादुर सिंह"
     and "धनेन्द्रबहादुर सिंह" all find धनेन्द्रबहादुर सिंह, and "sapana malla" finds सपना प्रधान मल्ल. One word on
     its own ("sharma", "pradhan") only counts when it is the judge's whole name written together, or it would
-    pull in every judge who shares it. [{"v": name, "ids": [case ids]}]"""
+    pull in every judge who shares it. [{"v": name, "ids": [case ids], "first": does q have the judge's first name}]
+    loose: only the judges whose middle name q leaves out ("ishwor khatiwada" for ईश्वरप्रसाद खतिवडा)."""
     from . import roman
     key = _state.get("key")
     if _judge_cache["key"] != key or _judge_cache["items"] is None:
@@ -649,9 +660,9 @@ def judge_matches(helpers, q):
         for c in cases_list(helpers):
             for j in c.get("judges") or []:
                 by.setdefault(j, []).append(c["id"])
-        items = [{"v": j, "w": _pk(roman.key(j)).split(), "ids": ids} for j, ids in by.items()]
+        items = [{"v": j, "w": _jk(roman.key(j)).split(), "ids": ids} for j, ids in by.items()]
         _judge_cache.update({"key": key, "items": [it for it in items if it["w"]]})
-    qk = _pk(roman.phon(q) if roman.has_latin(q) else roman.key(q))
+    qk = _jk(roman.phon(q) if roman.has_latin(q) else roman.key(q))
     if re.search(r"(?i)mb|mp", q):       # "rambhakta" typed as one word comes out "…rnbkt": put the म back
         qk = re.sub(r"n(?=[bp])", "m", qk)
     qw = qk.split()
@@ -659,12 +670,18 @@ def judge_matches(helpers, q):
     if len(qn) < 5:
         return []
     out = []
+    if loose:
+        mids = [_pk(roman.key(m)) for m in MIDDLE_NAMES]
+        out = [dict(it, first=True) for it in _judge_cache["items"] if len(qw) > 1 and len(qw) <= len(it["w"])
+               and it["w"][-len(qw) + 1:] == qw[1:]
+               and (it["w"][0] in {qw[0] + m for m in mids} or (len(it["w"]) == len(qw) + 1 and it["w"][0] == qw[0] and it["w"][1] in mids))]
+        return sorted(out, key=lambda it: -len(it["ids"]))
     for it in _judge_cache["items"]:
         ws = it["w"]
         runs = [(a, b) for a in range(len(ws)) for b in range(a, len(ws)) if "".join(ws[a:b + 1]) == qn]
         if (qn == "".join(ws) or (runs and (len(qw) > 1 or any(b > a for a, b in runs)))
                 or (len(qw) > 1 and all(w in ws for w in qw))):
-            out.append(it)
+            out.append(dict(it, first=any(a == 0 for a, _ in runs) or ws[0] in qw, whole=qn == "".join(ws)))
     return sorted(out, key=lambda it: -len(it["ids"]))
 
 

@@ -23,7 +23,7 @@ from collections import Counter, defaultdict
 from . import db, lawfind
 from .bench import SITE_BENCH, display as bench_display
 
-VERSION = "v14"
+VERSION = "v15"
 
 # ---------------------------------------------------------------- spelling-tolerant matching
 _VOWELS = str.maketrans({"ी": "ि", "ू": "ु", "ॅ": "", "‌": "", "‍": "", "ँ": "ं", "व": "ब", "श": "स", "ष": "स"})

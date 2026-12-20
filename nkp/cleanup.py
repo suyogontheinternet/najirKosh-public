@@ -10,7 +10,7 @@ import os
 import sys
 from collections import Counter
 
-from . import db, extract
+from . import db, extract, garbled
 
 HEAD_FIELDS = ["principles", "principle_tags", "categories", "category_basis", "search_blob"]
 JSON = set(extract.JSON_FIELDS)
@@ -54,7 +54,8 @@ def plan(con, parsed):
                                  r["procedure"] or "", r["bench"] or "", r["bench_en"] or "",
                                  r["site_case_type"] or "", r["site_outcome"] or "", " ".join(o["principle_tags"]),
                                  " ".join(i["name"] for i in json.loads(r["institutions"] or "[]")),
-                                 r["full_text"] or "", extract.brackets.english(r["full_text"] or "")])
+                                 r["full_text"] or "", extract.brackets.english(r["full_text"] or ""),
+                                 garbled.english(r["full_text"] or "")])
                 values = {"principles": o["principles"], "principle_tags": o["principle_tags"],
                           "categories": o["categories"], "category_basis": o["category_basis"],
                           "search_blob": extract.norm(blob).lower()}

@@ -247,11 +247,12 @@ def _cache_key():
     # the code this process is running (fingerprinted when it started), not the files on disk now: a process still
     # running older code (one not restarted after an update) must not file its pages under the newer code's key
     parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
-    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
-    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"))]   # how sections and parties are read
+    parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "garbled.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"))]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(_content(os.path.join(HERE, "printed_brackets.json")))      # brackets read off the printed magazine
+    parts.append(_content(os.path.join(HERE, "english_readings.json")))      # readings of garbled English (nkp/garbled.py)
     parts.append(site_url())
     return "|".join(parts)
 
@@ -395,6 +396,7 @@ if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setPro
 {CTX['footer']()}
 {CTX['donate']()}
 <script defer src="{v('viewer.js')}"></script>
+<script defer src="{v('garbled.js')}"></script>
 <script defer src="{v('reader.js')}"></script>
 </body>
 </html>
@@ -728,6 +730,8 @@ def _annotated(c):
         by_line.setdefault(x["line"], []).append(dict(x, type="law", k=k))
     for x in mk.get("unnumbered") or []:
         by_line.setdefault(x["line"], []).append(dict(x, type="ref"))
+    for x in mk.get("garbled") or []:
+        by_line.setdefault(x["line"], []).append(dict(x, type="garbled"))
     quoted = {q["line"]: q["n"] for q in mk.get("quoted") or []}
     first_cite, first_law = {}, {}
 
@@ -745,6 +749,17 @@ def _annotated(c):
             if sp["type"] == "ref":
                 out.append('<span class="ft-cite ext nonum" title="A Nepal Kanoon Patrika reference without a decision number '
                            '(नि.नं.), so which judgement it means can\'t be told">%s</span>' % txt)
+            elif sp["type"] == "garbled":       # English in Devanagari signs: as the page has it, its reading on tap (viewer.js)
+                out.append('<span class="ft-garb" data-run="%d" data-en="%s"%s tabindex="0" role="button" title="Garbled English: click to read it">%s</span>'
+                           % (sp["run"], E(sp["en"]), ' data-doubt="%s"' % E(" ".join(sp["doubt"])) if sp["doubt"] else "", txt))
+            elif sp["type"] == "cite" and sp.get("by") == "name":       # cited by the parties' names (nkp/namecites.py)
+                aid, unsure = "c-%d" % sp["k"], not sp["sure"]
+                first_cite.setdefault(sp["dn"] or "id%d" % sp["cid"], aid)
+                title = ("नि.नं. %s" % ne(sp["dn"]) if sp["dn"] else "") + (" (%s)" % ne(sp["bs"]) if sp["bs"] else "")
+                title += (": uncertain. Only the parties' names match this judgement, please confirm" if unsure else
+                          ": found by the parties' names")
+                out.append('<a id="%s" class="ft-cite%s" href="%s" data-card="%d" title="%s">%s</a>'
+                           % (aid, " guess" if unsure else "", case_path(sp["cid"]) or "#", sp["cid"], E(title.strip()), txt))
             elif sp["type"] == "cite":
                 dn = sp["dn"]
                 aid = "c-%d" % sp["k"]
@@ -919,6 +934,11 @@ def render_scan(c):
     names = subjects([ix["by_dn"][d][0] for d in refs])
     lis = "".join('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a></li>' % (
         dn_path(d), ix["by_dn"][d][0], ne(d), E(names.get(ix["by_dn"][d][0]) or "")) for d in refs)
+    from . import namecites
+    more = [x for x in namecites.targets(cid) if x[0] in ix["by_id"] and x[1] not in refs]     # uncertain, or without a नि.नं.
+    names = subjects([x[0] for x in more])
+    lis += "".join('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s</li>' % (
+        case_path(i), i, ne(d or ""), E(names.get(i) or ""), "" if sure else _uncertain("Only the parties' names match")) for i, d, sure in more)
     laws = "".join("<li>%s</li>" % E(a) for a in c.get("acts") or [])
     aside = ""
     if lis:
@@ -1060,6 +1080,15 @@ def render_case(c, row_to_case=None):
             cites_li.append(case_li(ids[0], first_cite.get(d)))
         else:
             cites_li.append('<li><span class="nn">%s</span> <span class="meta" lang="en">not in NajirKosh yet</span></li>' % ne(d))
+    # cited by the parties' names, but not surely this judgement (or one without a नि.नं.): listed here, not counted
+    for x in (c.get("marks") or {}).get("cites") or []:
+        if x.get("by") == "name" and x["cid"] in ix["by_id"] and (x["dn"] or "id%d" % x["cid"]) not in seen:
+            seen.add(x["dn"] or "id%d" % x["cid"])
+            names.update(subjects([x["cid"]]))
+            li = case_li(x["cid"], first_cite.get(x["dn"] or "id%d" % x["cid"]))
+            if not x["sure"]:
+                li = li.replace("</li>", _uncertain("Only the parties' names match") + "</li>")
+            cites_li.append(li)
     citers_li = [case_li(i) for i in citer_ids[:200]]
     nxt = related(cid)
     next_html = ""

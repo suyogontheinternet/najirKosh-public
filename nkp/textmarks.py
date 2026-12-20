@@ -192,6 +192,19 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
     for line in lines:
         starts.append(pos)
         pos += len(line) + 1
+    # "मुलुकी ऐन, चोरीको महलको दफा 1 र 3 नं.": numbers of the महल, not दफा of the ऐन (2026-12-20)
+    from . import mahal
+    chapters = mahal.scan("\n".join(lines))
+    joined = "\n".join(lines)
+    in_chapter = [(s, e) for s, e, key, _, _, _ in chapters if key and "दफा" in joined[s:e]]
+    ends = [c for c in chapters if c[2] and c[5] in ("named", "ref", "short")]
+
+    def under(pos):
+        """The महल number a "दफा 3" at pos is a part of: "ज्यानसम्बन्धीको 13 नं. को देहाय दफा 3" is its 13(3)."""
+        for s, e, key, name, num, basis in ends:
+            if e <= pos <= e + 24 and "(" not in num and re.fullmatch(r"\.?\s*को\s*(?:देहाय\s*(?:को)?)?\s*", joined[e:pos]):
+                return key, name, num, basis
+        return None
     try:
         fspans = _finder_spans(lines, starts, acts, decided_year)
     except Exception:
@@ -237,6 +250,17 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
             start, end, kind, num, _ = ref
             if any(start < ue and end > us for us, ue in used):
                 continue
+            if kind == "दफा" and any(starts[i] + start < e and starts[i] + end > s for s, e in in_chapter):
+                continue
+            part = under(starts[i] + start) if kind == "दफा" else None
+            if part and re.match(r"\d{1,2}[क-ह]?$", num.split("(")[0]):
+                n = num.split("(")[0]
+                sp = {"line": i, "start": start, "end": end, "kind": "sec", "dafa": n,
+                      "name": mahal.prov_name(mahal.TITLE.get(part[0], part[1]), "%s(%s)" % (part[2], n))}
+                if part[3] == "short":
+                    sp["guess"] = "mahal-short"
+                out.append(sp)
+                continue
             act = linker.link(starts[i] + start, starts[i] + end, kind)
             if rev.get(start) and not any(0 <= start - ue <= 4 for us, ue in used):
                 act = None             # "मधेश माल सवालको 357 दफा": a सवाल the app doesn't know, not the ऐन named before it
@@ -266,13 +290,12 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
                 more = dict(sp, start=s, end=e, name="%s — %s %s" % (act, kind, n))
                 out.append(more)
     # मुलुकी ऐन by महल and नं. (nkp/mahal.py): lists, "सोही महलको", "चोरीको 1 नं", "अ.बं. 202 नं"
-    from . import mahal
     taken = {}
     for x in out:
         if x["kind"] == "sec":
             taken.setdefault(x["line"], []).append((x["start"], x["end"]))
     li = 0
-    for s, e, key, name, num, basis in mahal.scan("\n".join(lines)):
+    for s, e, key, name, num, basis in chapters:
         while li + 1 < len(starts) and starts[li + 1] <= s:
             li += 1
         ls, le = s - starts[li], e - starts[li]
@@ -285,6 +308,8 @@ def law_spans(lines, acts, provisions, const_spans=None, variants=None, decided_
         sp = {"line": li, "start": ls, "end": le, "kind": "sec", "name": mahal.prov_name(mahal.TITLE.get(key, name), num)}
         if basis in ("short", "ref-far", "ref-bare"):
             sp["guess"] = "mahal-" + basis
+        if (s, e) in in_chapter:
+            sp["dafa"] = num         # written "दफा N": nkp/sections.py drops the "मुलुकी ऐन — दफा N" stored before
         out.append(sp)
     out.sort(key=lambda x: (x["line"], x["start"]))
     return out

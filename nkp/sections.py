@@ -41,8 +41,12 @@ def read(row, amap=None):
         shown = tags.clean_laws([a], [], amap)[0]
         if shown and not constitution.classify_name(a):
             back.setdefault(shown[0], a)
-    out, seen = [], set()
+    out, seen, renamed = [], set(), set()
     for x in marks:
+        if x.get("dafa"):              # "चोरीको महलको दफा 1": the महल's number, not "मुलुकी ऐन — दफा 1"
+            renamed.add(x["dafa"].split("(")[0])
+            if x.get("guess") in (None, "mahal-short"):
+                out.append(x["name"])
         if x["kind"] != "sec" or "महल" in x["name"].partition(" — ")[2]:
             continue
         seen.add(_slot(x["name"] if " — " in x["name"] else " — " + x["name"]))
@@ -57,6 +61,8 @@ def read(row, amap=None):
         slot = _slot(p)
         if "महल" in p.partition(" — ")[2] or not slot:
             return True
+        if slot[0] == "दफा" and slot[1] in renamed and p.startswith("मुलुकी ऐन"):
+            return False
         # a year is no section; "धारा 31ले", "धारा 135को" are 31 and 135, not 31ल and 135क
         glued = re.match(r"(\d+)[क-ह]$", slot[1])
         return slot not in seen and not re.match(r"(?:19|20)\d\d$", slot[1]) and not (glued and (slot[0], glued.group(1)) in seen)

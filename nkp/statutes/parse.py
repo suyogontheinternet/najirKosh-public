@@ -96,8 +96,21 @@ def main_size(doc, structure=None):
 _MAIN_CACHE = {}
 
 
+REPEATED = re.compile(r"^([!@#$%^&*()]{1,3}[svu3ªr]?=)\1{2,}")
+
+
+def once(t):
+    """Bold made by printing the section number several times over, with its heading after it ("&=&=&=&=  lhNnf ...")."""
+    return REPEATED.sub(r"\1", t)
+
+
 def footnote_top(lines, height, main=MAIN_SIZE):
-    ys = [y for x, y, size, t, m in lines if size < main and y > height * 0.45 and (t or m)]
+    # an amendment sign set small right before a section's number ("<sign>७.") is in the text, not the first footnote: it cut
+    # the rest of the page off (न्याय प्रशासन ऐन २०४८ दफा ७ and ८, 2026-12-20). Only before a section's number: a footnote's
+    # own words can be set as large as the text
+    secs = [y for x, y, size, t, m in lines if size >= main and (SEC_RE.match(once(t)) or PREETI_RE.match(once(t)))]
+    ys = [y for x, y, size, t, m in lines if size < main and y > height * 0.45 and (t or m)
+          and (t or not any(abs(y - y2) < 4 for y2 in secs))]
     return min(ys) - 2 if ys else None
 
 
@@ -223,7 +236,7 @@ def find_sections(doc, jumps=True, structure=None):
                 continue
             if any(abs(y - y2) < 4 and x2 < x - 2 for x2, y2, _, t2, _ in lines if t2.strip()):
                 continue   # not the first thing on its line (a footnote number after "(क)", say)
-            t = LEAD_SYM.sub("", t)   # an amendment sign set in an ordinary font ("™७.")
+            t = once(LEAD_SYM.sub("", t))   # an amendment sign set in an ordinary font ("™७.")
             rep = re.fullmatch(r"(.{2,6}?)\1+", t) if len(t) <= 24 else None
             if rep:   # bold made by printing the number several times over ("@=@=@=@=")
                 t = rep.group(1)

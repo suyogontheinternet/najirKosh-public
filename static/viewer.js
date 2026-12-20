@@ -124,9 +124,10 @@
           e.setAttribute("role", "button"); e.setAttribute("aria-label", e.title);
           if (!i) e.tabIndex = 0; else e.setAttribute("aria-hidden", "true");
         } else if (m.t === "cite") {
-          e.title = "नि.नं. " + ne(m.dn) + (m.href ? "" : ": not in NajirKosh yet");
+          e.title = (m.dn ? "नि.नं. " + ne(m.dn) : "Judgement from the Supreme Court's website") + (m.href ? "" : ": not in NajirKosh yet")
+            + (m.g ? ": uncertain. Only the parties' names match this judgement, please confirm" : m.by ? ": found by the parties' names" : "");
           if (m.href) { e.href = m.href; e.setAttribute("aria-label", e.title); if (i) e.tabIndex = -1; }
-          if (m.href && m.id) { e.dataset.card = m.id; if (matchMedia("(hover: hover)").matches) e.removeAttribute("title"); }   // its card shows instead
+          if (m.href && m.id) { e.dataset.card = m.id; if (!m.g && matchMedia("(hover: hover)").matches) e.removeAttribute("title"); }   // its card shows instead
         } else if (m.t === "unclear") e.title = ne(m.v) + ": which law this belongs to is not clear, so it is not linked";
        
         box.append(e);
@@ -301,6 +302,7 @@
       await ready;
       if (ME.hosted && !ME.user) { pdfPrompt(); return; }
       if (window.najirKoshBeforePdf && window.najirKoshBeforePdf(pdf)) return;     // reader.js asks about highlights first
+      if (window.najirKoshGarbledPdf && window.najirKoshGarbledPdf.ask(pdf)) return;     // garbled.js: the English readings too?
       closePop();
       const title = document.title;
       document.title = pdf.dataset.file || title;          // the suggested file name

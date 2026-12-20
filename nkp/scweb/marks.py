@@ -78,12 +78,13 @@ def _margins(pages):
     return out
 
 
-def _text(cid):
+def _text(cid, use=None):
     """(lines, where): the paragraphs as the finders expect them, and for each its words' [(start, end, page, word no.)].
     A sentence running over to the next page is one line."""
-    con = db.connect()
+    con = use or db.connect()
     rows = con.execute("SELECT page, text FROM sc_text WHERE id=? ORDER BY page", (cid,)).fetchall()
-    con.close()
+    if not use:
+        con.close()
     pages, toks = {p: shown.paragraphs(t or "") for p, t in rows}, {p: (t or "").split() for p, t in rows}
     edge = _margins(pages)
     lines, where = [], []
@@ -247,7 +248,10 @@ def build(row, row_to_case):
             put(x["line"], x["start"], x["end"], t="act" if x.get("kind") == "act" else "sec", v=x["name"], **({"g": x["guess"]} if x.get("guess") else {}))
     own = {int(n) for n in re.findall(r"\d+", " ".join(c.get("case_numbers") or []))}
     for x in c["marks"]["cites"]:
-        if x["dn"] not in own:
+        if x.get("by") == "name":        # cited by the parties' names (nkp/namecites.py)
+            put(x["line"], x["start"], x["end"], t="cite", dn=x["dn"], href=P.case_path(x["cid"]), id=x["cid"], by="name",
+                **({} if x["sure"] else {"g": "name"}))
+        elif x["dn"] not in own:
             ids = P.index()["by_dn"].get(x["dn"])      # id: the case whose card shows on hover (static/viewer.js); none when two share the number
             put(x["line"], x["start"], x["end"], t="cite", dn=x["dn"], href=P.dn_path(x["dn"]), **({"id": ids[0]} if ids and len(ids) == 1 else {}))
     qs = [{"page": put(i, a, b, t="q"), "text": lines[i][a:b].strip()} for i, a, b in iss]

@@ -6,6 +6,7 @@ The old pattern (extract.MAHAL_RX) only read "<name>को महलको 3 न
     "चोरीको 1 र 6 नं.", "ज्यान सम्बन्धीको 14 नं."             no word महल (only when the name is a real महल)
     "अ.बं. 202 नं."                                         अदालती बन्दोबस्तको महल
     "1 नं । एवं 3 (3) नं ।"                                   "नं ।" with a danda, then more numbers
+    "चोरीको महलको दफा 1 र 3 नं."                             a महल's numbers called दफा (2026-12-20)
 A महल name is matched against the 43 headings of the मुलुकी ऐन file the statute reader holds (statutes doc of
 structure 'mahal'); a name that only matches by its ending is kept but marked uncertain, and so is a back
 reference ("सोही महलको") to a महल named in an earlier paragraph.
@@ -30,7 +31,7 @@ ABBR = (r"(?<![" + DEV + r"])(?:अ\s*[.।]\s*[बव]\s?ं?|अ\s?[बव]ं
         r"(?:\s*(?:नं|नम्बर)\s*\.?(?=\s*\d))?")
 # the head (महलको | <name>को | अ.बं.), the numbers, and the closing नं
 CITE_RX = re.compile(r"(महल\s*(?:को|का)|(?<![" + DEV + r"])ऐ\s*[.।]\s*को|(?<!महल)(?<=[" + DEV + r".])(?:को|का)(?![" + DEV + r"])|" + ABBR + r")"
-                     r"\s*\.?\s*(" + LIST + r")\s*(" + NO + r")?")
+                     r"\s*\.?\s*(?:दफा\s*)?(" + LIST + r")\s*(" + NO + r")?")
 MORE_RX = re.compile(r"(?:\s*।?" + SEP + r"|\s+(?=\d))(" + LIST + r")\s*" + NO)
 BACK_RX = re.compile(r"(?<![" + DEV + r"])(?:सोही|सोहि|उक्त|ऐ\s*[.।]?|ऐजन|सो|यस|यसै|यही|उल्लिखित|उल्लेखित)\s*"
                      r"(?:(?:मुलुकी\s*)?ऐन\s*(?:को)?\s*,?\s*(?:(?:सोही|उक्त|ऐ\s*[.।]?)\s*)?)?$")
@@ -146,6 +147,8 @@ def scan(text):
             continue
         closed = bool(closing) or bool(re.search(NO, nums))
         segs, end = [m.span(2)], m.end()
+        # "चोरीको महलको दफा 1": the मुलुकी ऐन's number, called दफा. Only under a महल that is clear; "ऐ.को दफा 1" is another act's
+        dafa = "दफा" in text[m.end(1):m.start(2)]
         more = MORE_RX.match(text, end) if closed else None
         if more:
             segs.append(more.span(1))
@@ -153,7 +156,7 @@ def scan(text):
         if head.startswith("अ"):
             key, name, basis = "अदालतिबंदोबस्त", ABBR_NAME, "named"
         elif head.startswith("ऐ"):
-            if not (closed and last):
+            if dafa or not (closed and last):
                 continue
             key, name, basis = back(m.start())
             if not key:
@@ -166,12 +169,16 @@ def scan(text):
                 got_name = got[1]
             elif BACK_RX.search(pre) and last:
                 key, name, basis = back(m.start())
+            elif dafa:
+                continue
             else:
                 key, name, basis = None, None, "unclear"
         else:
             # "<name>को 1 नं": only a full महल name, and only with its नं
             if not closed:
                 continue
+            if dafa and not re.search(r"मुलुकी\s*ऐन", text[max(0, m.start() - 60):m.start()]):
+                continue          # "चोरीको दफा 3 नं." could be the new codes' दफा
             sh = SHORT_RX.search(text[max(0, m.start() - 12):m.start()])
             sh = SHORT.get(re.sub(r"[\s.]", "", sh.group()).replace("ी", "ि")) if sh else None
             got = (sh[0], sh[1], False) if sh else name_before(text, m.start() + len(head), strict=True)

@@ -276,6 +276,8 @@
     for (const m of r.matches || []) {
       if (m.how === "stemmed")
         h += `<p class="dict-uncertain"><b>Uncertain match.</b> “${esc(m.from)}” is not itself an entry. Shown below is “${esc(m.matched)}”, found by removing the ending ${m.removed.map((x) => "-" + esc(x)).join(" ")}. Check that this is the word meant.</p>`;
+      if (m.how === "verb")
+        h += `<p class="dict-uncertain"><b>Uncertain match.</b> “${esc(m.from)}” is not itself an entry. Shown below is “${esc(m.matched)}”, which NajirKosh reads as the same verb in another form${m.negated ? " (with न-, “not”, in front)" : ""}. Check that this is the word meant.</p>`;
       else if (m.how === "phrase")
         h += `<p class="dict-note">Entry found inside your selection: “${esc(m.matched)}”</p>`;
       h += m.entries.map((e) => entryHtml(e, src)).join("");

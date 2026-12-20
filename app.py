@@ -143,11 +143,12 @@ def row_to_case(r, full=False, written=True):
     if full:
         c["parties_detail"], c["parties_source"] = pd, psrc
         c["ratio"] = rt
-        from nkp import textmarks
+        from nkp import garbled, namecites, textmarks
         lines = (c.get("full_text") or "").split("\n")
         c["marks"] = {
             # its own reference at the head of the text ("निर्णय नं. 7280 ने.का.प. 2060 …") is not a citation
-            "cites": [x for x in textmarks.citation_spans(lines) if x["dn"] != c.get("decision_no")],
+            "cites": [x for x in textmarks.citation_spans(lines) if x["dn"] != c.get("decision_no")]
+            + namecites.marks(c["id"], lines),      # and cases cited by the parties' names only
             "unnumbered": None,
             "laws": textmarks.law_spans(lines, c.get("acts") or [], c.get("provisions") or [],
                                         _const.line_spans({**c, "full_text": r["full_text"]}),
@@ -163,6 +164,9 @@ def row_to_case(r, full=False, written=True):
         yr = str(c.get("nkp_year") or "")      # its own "ने.का.प. 2060 अङ्क 9" at the head of the text is not a citation
         c["marks"]["unnumbered"] = [x for x in textmarks.unnumbered_spans(lines, textmarks.citation_spans(lines))
                                     if not (yr and x["line"] < 6 and yr in lines[x["line"]][x["start"]:x["end"]])]
+        # English the page shows as meaningless Devanagari, with what it probably says (nkp/garbled.py)
+        c["marks"]["garbled"] = garbled.around(garbled.marks(r["full_text"] or ""),
+                                               c["marks"]["cites"] + c["marks"]["laws"] + c["marks"]["unnumbered"])
     if pg:
         if full:
             show_as_written(c, pg, rt)
@@ -434,7 +438,7 @@ def labelled(c):
         provs.append(A.get(a, a) + sep + sec if sep else p)
     c["provisions"] = list(dict.fromkeys(provs))
     c["institutions"] = [dict(i, name=I.get(i["name"], i["name"])) for i in c.get("institutions") or []]
-    for key in ("const_notes", "const_inf"):
+    for key in ("const_notes", "const_inf", "act_notes"):
         if c.get(key):
             c[key] = {A.get(k, k): v for k, v in c[key].items()}
     return c
@@ -472,7 +476,7 @@ def show_as_written(c, pg, rt):
     if c.get("full_text") is not None and pg.aligned:
         marks = c.get("marks")
         if marks:
-            for kind in ("cites", "laws", "unnumbered"):
+            for kind in ("cites", "laws", "unnumbered", "garbled"):
                 marks[kind] = [pg.spans(m["line"], [m])[0] for m in marks[kind]]
                 if kind == "laws":
                     for m in marks[kind]:
@@ -840,7 +844,7 @@ def cite_context(cid, dn):
     if not r:
         abort(404)
     t = con.execute("SELECT principles FROM cases WHERE decision_no=?", (dn,)).fetchone()
-    case = {"full_text": r["full_text"], "principles": json.loads(r["principles"] or "[]")}
+    case = {"id": cid, "full_text": r["full_text"], "principles": json.loads(r["principles"] or "[]")}
     cited_p = json.loads(t["principles"] or "[]") if t else []
     return jsonify({"passages": passages_as_written(cid, r["full_text"], citecontext.citing(case, dn, cited_p)[:3])})
 
@@ -1246,6 +1250,8 @@ JOIN_WORDS = {"by", "of", "the", "in", "on", "for", "with", "cases", "case", "ju
               "न्यायाधीश", "न्या.", "न्या", "माननीय", "प्रधान", "ले", "द्वारा", "को", "का", "की", "सम्बन्धी", "सम्बन्धि",
               "मुद्दा", "मुद्दाहरू", "नजिर", "नजिरहरू", "फैसला", "फैसलाहरू", "इजलास", "बाट"}
 JUDGE_CUES = {"by", "justice", "judge", "judges", "hon'ble", "honble", "न्यायाधीश", "न्या.", "न्या", "माननीय", "ले", "द्वारा"}
+JUDGE_TITLES = {"श्री", "श्रीमती", "मा.", "मा", "डा.", "डा", "सम्माननीय", "सम्मानित", "का.मु.", "shri", "shree", "hon.", "hon", "dr.", "dr", "mr.", "mr",
+                "ms.", "ms", "mrs.", "mrs", "j.", "j", "jj.", "jj", "c.j."}
 _VS = re.compile(r"\s+(?:v\.?|vs\.?|versus|विरुद्ध|वि\.)\s+", re.I)
 
 
@@ -1262,7 +1268,7 @@ def parse_api():
     out = {"judges": [], "parties": [], "rest": q}
     if len(q) < 4 or roman.parse_number(q):
         return jsonify(out)
-    words = q.split()
+    words = re.sub(r"(?<![^\s.])(न्या|मा|डा)\.(?=[^\s.])", r"\1. ", q).split()       # "मा.न्या.बबरप्रसाद सिंह"
     low = [w.lower().strip(",;:") for w in words]
     used = [False] * len(words)
     # judges: the longest run of words (up to 5) that names exactly one judge
@@ -1271,13 +1277,21 @@ def parse_api():
             if any(used[i:i + n]) or low[i] in JOIN_WORDS or low[i + n - 1] in JOIN_WORDS:
                 continue
             jm = payload.judge_matches(helpers(), " ".join(words[i:i + n]))
+            end = ""
+            if not jm:          # "बबरप्रसाद सिंहको", "सिंहले"
+                m = re.search(r"(?<=[ऀ-ॿ]{3})(ले|को|का|की|बाट|द्वारा)$", words[i + n - 1])
+                if m:
+                    end = m.group(1)
+                    jm = payload.judge_matches(helpers(), " ".join(words[i:i + n])[:-len(end)])
             if not jm or (len(jm) > 1 and len(jm[0]["ids"]) < 3 * len(jm[1]["ids"])):
                 continue
-            cue = (i > 0 and low[i - 1] in JUDGE_CUES) or (i + n < len(low) and low[i + n] in {"ले", "द्वारा"})
-            if n == 1 and not cue:
+            cue = end == "ले" or (i > 0 and low[i - 1] in JUDGE_CUES) or (i + n < len(low) and low[i + n] in {"ले", "द्वारा"})
+            if not cue and not jm[0]["first"]:
+                continue        # the end of a judge's name without the first name: it may be someone else's
+            if n == 1 and not cue and not (jm[0]["whole"] and len(jm[0]["w"]) > 1):
                 continue        # one word alone ("pradhan", a topic word that is also a name) needs "by" / "justice"
             out["judges"].append({"v": jm[0]["v"], "n": len(jm[0]["ids"]), "words": " ".join(words[i:i + n]),
-                                  "sure": bool(cue or n >= 2)})
+                                  "sure": bool(cue or n >= 2 or jm[0]["whole"])})
             for k in range(i, i + n):
                 used[k] = True
     rest_words = [w for k, w in enumerate(words) if not used[k]]
@@ -1294,8 +1308,16 @@ def parse_api():
         if found and len(found) == len([s for s in sides if s]):
             out["parties"] = found
             rest = ""
-    if out["judges"] or out["parties"]:
-        rest = " ".join(w for w in rest.split() if w.lower().strip(",;:") not in JOIN_WORDS)
+    if not out["judges"] and not out["parties"]:
+        # the whole line is a judge's name without its middle part ("babbar singh"): offered, not taken for granted
+        jm = payload.judge_matches(helpers(), " ".join(w for k, w in enumerate(words) if low[k] not in JOIN_WORDS | JUDGE_TITLES), loose=True)
+        if len(jm) == 1:
+            out["judges"].append({"v": jm[0]["v"], "n": len(jm[0]["ids"]), "words": q, "sure": False})
+        return jsonify(out)
+    if out["judges"] and all(w.lower().strip(",;:") in JOIN_WORDS | JUDGE_TITLES for w in rest.split()):
+        rest = ""               # "मा.न्या. श्री ... ", "... J": only the judge's titles are left
+    dotted = {t for t in JUDGE_TITLES if t.endswith(".")} if out["judges"] else set()
+    rest = " ".join(w for w in rest.split() if w.lower().strip(",;:") not in JOIN_WORDS | dotted)
     out["rest"] = rest.strip(" ,;:")
     return jsonify(out)
 

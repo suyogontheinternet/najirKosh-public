@@ -80,6 +80,7 @@
   function yearMark(c, a) {
     const n = (c.act_notes || {})[a];
     if (!n) return "";
+    if (n.uncertain) return ` <span class="cmark unc" title="${esc("Uncertain: " + n.uncertain + ".")}">uncertain</span>`;      // tools/match_act_links.py
     const vs = (n.versions || []).map(NE).join(", ");
     const tip = `The judgement writes “${n.wrote}” without a year; read as ${n.why}.${vs ? ` Known versions: ${vs}.` : ""}`;
     return ` <span class="cmark" title="${esc(tip)}">year inferred</span>`;   // the wording shows under it ("as written here")
@@ -769,10 +770,10 @@
       if (w) parts.push({ id: "out", k: "out", v: w, kind: "Outcome", label: w, sure: false });
     }
     // judges and parties need the name lists
-    if (s.length >= 4 && (s.split(" ").length >= 2 || LATIN.test(s))) {
+    if (s.length >= 4 && (s.split(" ").length >= 2 || LATIN.test(s) || s.length >= 8)) {      // (a long single word may be a name written together)
       const r = await fetch("/api/parse?q=" + encodeURIComponent(s)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
       if (r) {
-        r.judges.forEach((j, i) => parts.push({ id: "judge" + i, k: "judge", v: j.v, kind: "Judge", label: j.v, sure: j.sure }));
+        r.judges.forEach((j, i) => parts.push({ id: "judge" + i, k: "judge", v: j.v, kind: "Judge", label: j.v, words: j.words, sure: j.sure }));
         if (r.parties.length) {
           let ids = null;
           for (const p of r.parties) ids = ids ? ids.filter((i) => p.ids.includes(i)) : p.ids.slice();
@@ -795,6 +796,12 @@
   function activeParts(parsed) {
     const flip = readFlip.raw === parsed.raw ? readFlip.ids : new Set();
     return parsed.parts.filter((p) => p.sure !== flip.has(p.id));
+  }
+  // the topic left over: an unsure name stays in it until it is picked ("babbar singh" -> Judge बब्बरप्रसाद सिंह ?)
+  function restOf(parsed, act) {
+    let rest = parsed.rest;
+    for (const p of act) if (!p.sure && p.words && rest.includes(p.words)) rest = cutText(rest, p.words).trim();
+    return rest;
   }
   function applyParts(s, parts) {
     for (const p of parts) {
@@ -859,7 +866,7 @@
       parts = activeParts(parsed);
       applyParts(s, parts);
       lastSearch = { before, raw, how };
-      q = parsed.rest;
+      q = restOf(parsed, parts);
     }
     const prov = (parts.find((p) => p.k === "section") || {}).pm?.prov || null;
     let r = null;
@@ -1123,7 +1130,7 @@
     const parsed = await readAs(raw);
     if (seq !== raSeq) return;
     if (readFlip.raw !== raw) readFlip = { raw, ids: new Set() };
-    const act = activeParts(parsed), rest = parsed.rest;
+    const act = activeParts(parsed), rest = restOf(parsed, act);
     const sameTopic = topics.some((p) => p.q === rest || (p.alts || []).some((a) => a.q === rest));
     const join = topics.length && rest && !sameTopic;
     if (!parsed.parts.length && !join) { hideReadAs(); return; }

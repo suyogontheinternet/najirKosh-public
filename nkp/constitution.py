@@ -22,7 +22,7 @@ from collections import Counter, defaultdict
 
 from . import db
 
-VERSION = "c5"
+VERSION = "c6"
 CACHE_DIR = os.path.join(os.path.dirname(db.DB_PATH), "cache")
 UNCERTAIN = "संविधान (अनिश्चित)"
 
@@ -158,7 +158,7 @@ def scan(text, decided, filed_years):
         form = re.sub(r"\s+", " ", (pre + word).strip())
         start = bm.start() if bm and bm.group(0) else c.start()
         mentions.append({"pos": c.start(), "start": start, "end": end, "form": form, "lead": lead, "art": art, "key": k, "basis": basis,
-                         "text": re.sub(r"\s+", " ", text[start:end].strip())})
+                         "text": re.sub(r"\s+", " ", text[start:end].strip()), "writ": None if k else _writ_key(text[end:end + 150])})
     breaks = [m.start() for m in re.finditer("[।\n]|\\.\\s", text)]
     import bisect
     for x in mentions:
@@ -178,6 +178,30 @@ def scan(text, decided, filed_years):
         if x["key"] and x["basis"] != "uncertain":
             last = x
     return mentions
+
+
+# The Supreme Court's writ power sits in a different article of each constitution, with the article on the right to a remedy:
+# "संविधानको धारा 23/88(2) बमोजिम रिट निवेदन" can only be the one of 2047. Checked against the 2,600 places where judgements
+# cite these with the constitution's year (2026-12-20): the year agrees in 99.8%, the rest being slips in the judgement.
+WRIT = {71: "1962", 88: "1990", 107: "2007", 133: "2015"}
+REMEDY = {16: "1962", 23: "1990", 32: "2007", 46: "2015"}
+WRIT_LIST_RX = re.compile(r"^[" + DEV + r"]{0,6}\s*(?:को|का)?\s*धारा\s*-?\s*((?:\d{1,3}|\([^)]{1,6}\)|[\s,/।-]|र|तथा|एवं|को|मा|धारा|उपधारा)+)")
+WRIT_WORD_RX = re.compile(r"रिट|उत्प्रेषण|परमादेश|बन्दी\s*प्रत्यक्षीकरण|प्रतिषेध|अधिकारपृच्छा|असाधारण\s*अधिकार")
+
+
+def _writ_key(after):
+    """The constitution whose writ article the words after a bare "संविधान" cite: the writ article with its remedy article
+    ("धारा 16/71"), or the writ article and then the writ itself ("धारा 71 बमोजिम उत्प्रेषणको आदेश"). Else None."""
+    m = WRIT_LIST_RX.match(after)
+    if not m:
+        return None
+    arts = {int(x) for x in re.findall(r"\d{1,3}", re.sub(r"उपधारा\s*\(?\d+\)?|\([^)]*\)", " ", m.group(1)))}
+    ks = {WRIT[a] for a in arts if a in WRIT}
+    if len(ks) != 1:
+        return None
+    k = ks.pop()
+    pair = any(REMEDY.get(a) == k for a in arts)
+    return k if pair or WRIT_WORD_RX.search(after[m.end(1):m.end(1) + 60].split("।")[0]) else None
 
 
 def _fits(k, art):
@@ -206,6 +230,11 @@ def _resolve_bare(x, last, era, filed, art_keys, named_keys):
         upto = [k for k in BY_KEY if BY_KEY[k][3] and BY_KEY[k][3] <= BY_KEY[era][3] and _fits(k, art)]
         if len(upto) == 1:
             return upto[0], "inferred", "only the %s has a धारा %d" % (yr(upto[0]), art)
+    # the writ article settles it, if that constitution was in force by the decision date
+    w = x.get("writ")
+    if w and (not era or BY_KEY[w][3] <= BY_KEY[era][3]) and not (lead in ("हालको", "हाल", "वर्तमान", "विद्यमान") and w != era):
+        return w, "inferred", "धारा %d is the Supreme Court's writ power in the %s" % (
+            next(a for a, k in WRIT.items() if k == w), yr(w))
     # "उक्त / सो / यस संविधान" right after a mention we are sure of
     if lead in BACK:
         if last and x["pos"] - last["pos"] < 600 and _fits(last["key"], art):

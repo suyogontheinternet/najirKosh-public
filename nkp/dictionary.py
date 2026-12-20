@@ -5,6 +5,7 @@ An entry's text is returned exactly as stored, never reworded. How a word was ma
   exact    the selection is a headword (or one of its spellings, or its English term)
   phrase   a headword found inside a longer selection
   stemmed  found only after removing endings such as -को, -ले, -मा: uncertain, the app says so
+  verb     found as another form of a verb the book lists (थुनेको, थुनिने, थुन्छ -> थुन्नु): uncertain, the app says so
   none     not in the dictionary; near spellings may be listed as "possibly", without a definition, and the entries whose
            text mentions the word are listed by name and page ("mentions"): where the book uses it, not its meaning
 Romanized Nepali (adalat, nirnay) is never treated as an answer: roman_suggest() lists the headwords that sound like it
@@ -116,6 +117,92 @@ def strip_endings(word):
     return out
 
 
+# ---------------------------------------------------------------- verb forms
+# The book lists a verb as its infinitive (थुन्नु, दबाउनु, ठेकिनु) or, for a few, as a participle (तोकिएको, आगो लगाउने). Its
+# other forms are written out from that, by the four ways a Nepali stem joins its endings, so a form is only ever matched
+# to a verb that really has it. ँ and ं are read alike (दबाउँछ / दबाउंछ).
+_ON_VOWEL = ["एको", "एका", "एकी", "ए", "एर", "एन", "एनन्", "एछ", "एछन्", "ई", "इ", "ईकन", "ओस्", "ऊन्", "उन्", "औं", "एं"]
+_MATRA = {"ए": "े", "ई": "ी", "इ": "ि", "ओ": "ो", "ऊ": "ू", "उ": "ु", "औ": "ौ"}
+_ON_ANY = ["ने", "न", "नु", "ला", "लान्", "नाले", "नाको", "नुपर्ने", "नुपर्छ", "नुपर्दछ", "नुपरेको", "नुहुने", "नुहुन्छ", "नुभएको", "नुभयो"]
+_PRESENT = ["छ", "छन्", "छु", "छौं", "थ्यो", "थे"]
+_DA = ["दै", "दा", "दो", "दछ", "दछन्", "दैन", "दैनन्", "दैनथ्यो"]
+_HUNU = ("भएको भएका भएकी भए भएर भएन भएनन् भयो भई भइ भएछ हुने हुन हुन्छ हुन्छन् हुन्न हुन्थ्यो हुंदै हुंदा हुंदो हुन्दै हुंदैन "
+         "हुंदैनन् हुनेछ हुनेछन् होला होस् हुनुपर्ने हुनुपर्छ हुनुपर्दछ").split()
+# forms that are words of their own: भागी (a partner), दरी (a rug)
+_NOT_VERB = {"भागी", "भागि", "दरी", "दरि", "दरे", "माने", "डाम", "फांडी", "बकी", "बकि", "भिडियो"}     # भिडियो: a video
+
+
+def _vkey(w):
+    return w.replace("ँ", "ं")
+
+
+def verb_forms(word):
+    """Every form of the verb whose infinitive (or participle in -एको / -उने) is word; empty when it is no verb."""
+    w = _vkey(word)
+    if w == "हुनु":
+        return set(_HUNU) - {word}
+    if w.endswith("नु") and len(w) > 3:
+        root = w[:-2]
+    elif w.endswith("एको") and len(w) > 4:                     # तोकिएको -> तोकि, झुक्याएको -> झुक्याउ
+        root = w[:-3]
+        root += "" if root.endswith("ि") else "उ"
+    elif w.endswith("उने") and len(w) > 4:                     # लगाउने -> लगाउ
+        root = w[:-2]
+    else:
+        return set()
+
+    def on_i(r):                                               # ठेकि-: ठेकिएको, ठेकिने, ठेकिन्छ, ठेकिंदै
+        out = {r + x for x in _ON_VOWEL + _ON_ANY + ["यो"]} | {r + n + x for x in _PRESENT for n in ("न्",)}
+        return out | {r + n + x for x in _DA for n in ("ं", "न्", "")}
+    if root.endswith("्"):                                      # थुन्-: थुनेको, थुन्ने, थुन्छ, थुनिएको
+        b = root[:-1]
+        out = {b + _MATRA[x[0]] + x[1:] for x in _ON_VOWEL} | {root + x for x in _ON_ANY + _PRESENT + _DA + ["यो"]} | on_i(b + "ि")
+    elif root.endswith("उ"):                                   # दबाउ-: दबाएको, दबाउने, दबाउंछ, दबाइएको
+        b = root[:-1]
+        out = {b + x for x in _ON_VOWEL + ["यो"]} | {root + x for x in _ON_ANY} | on_i(b + "इ")
+        out |= {root + n + x for x in _PRESENT + _DA for n in ("ं", "", "न्")}
+    elif root.endswith("ि"):
+        out = on_i(root) | on_i(root + "इ")
+    elif re.search("[क-ह]$", root):                            # पक्र-: पक्रेको, पक्रने, पक्रन्छ, पक्रिएको
+        out = {root + _MATRA[x[0]] + x[1:] for x in _ON_VOWEL} | {root + x for x in _ON_ANY + ["्यो"]} | on_i(root + "ि")
+        out |= {root + "न्" + x for x in _PRESENT} | {root + n + x for x in _DA for n in ("ं", "", "न्")}
+    else:
+        return set()
+    out |= {f + x for f in (root + "ने",) for x in ("छ", "छन्", "छु")}     # थुन्नेछ
+    return {f for f in out if len(f) > 2} - _NOT_VERB - {w}
+
+
+def _verbs():
+    """{form of the last word: [(words before it, the headword's key)]} for every verb the book lists."""
+    ix = _index()
+    if "verbs" not in ix:
+        out = {}
+        heads = {eid: h for _, h, eid in ix["heads"]}
+        for k, ids in ix["keys"].items():
+            before, _, last = k.rpartition(" ")
+            if not before and " " in key(heads.get(ids[0], "").split("/")[0]):
+                continue            # "टाट हुनु/उल्टनु": उल्टनु alone is not that entry's word
+            if "/" in k:
+                continue
+            for f in verb_forms(last):
+                out.setdefault(f, []).append((before, k))
+        ix["verbs"] = out
+    return ix["verbs"]
+
+
+def verb_match(words):
+    """Headword keys of the verb that the last of these words is a form of, the words before it being the same; with the
+    case endings taken off after it (थुनिएकोमा) and न- in front (नथुनेको): (keys, endings taken off, negated)."""
+    vs, before = _verbs(), " ".join(words[:-1])
+    for w, gone in [(words[-1], [])] + strip_endings(words[-1]):
+        w = _vkey(w)
+        for f, neg in ((w, False), (w[1:], True)) if w.startswith("न") else ((w, False),):
+            hits = _uniq([k for b, k in vs.get(f, ()) if b == before])
+            if hits:
+                return hits, gone, neg
+    return [], [], False
+
+
 def roman_suggest(q, limit=10):
     """Headwords that sound like a romanized query ("adalat" -> अदालत), best first: same sound, then headwords starting
     with it, then close spellings. Names only; the caller shows them as suggestions, never as the meaning."""
@@ -222,13 +309,19 @@ def _lookup(q):
                     if cand in keys:
                         m = {"how": "stemmed", "matched": cand, "from": " ".join(words[i:i + n]), "removed": gone}
                         break
+            hits = []
+            if not m:
+                hits, gone, neg = verb_match(words[i:i + n])
+                if hits:
+                    m = {"how": "verb", "matched": " / ".join(hits), "from": " ".join(words[i:i + n]), "removed": gone, "negated": neg}
             if m:
                 used |= span
-                m["entries"] = entries(_uniq(keys[m["matched"]]))
+                m["entries"] = entries(_uniq([e for k2 in hits or [m["matched"]] for e in keys[k2]]))
                 found.append((i, m))
     if found:
         res["matches"] = [m for _, m in sorted(found, key=lambda x: x[0])]
-        res["status"] = "phrase" if any(m["how"] == "phrase" for m in res["matches"]) else "stemmed"
+        hows = {m["how"] for m in res["matches"]}
+        res["status"] = next(h for h in ("phrase", "stemmed", "verb") if h in hows)
         return res
 
     # romanized Nepali: headwords that sound like it, as names only

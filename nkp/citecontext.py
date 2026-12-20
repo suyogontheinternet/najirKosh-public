@@ -299,13 +299,14 @@ def _cite_window(line, s, e, before=260, after=200):
 def citing(case, dn, cited_principles=None):
     """Passages in a case's text that cite decision number `dn`, with their paragraph; and whether the passage
     repeats the cited judgement's headnote (i.e. quotes it)."""
-    from . import textmarks, ratio
+    from . import namecites, textmarks, ratio
     lines = (case.get("full_text") or "").split(chr(10))
     labels = _regions(lines, case.get("principles"))
     ratio.all_ratios()      # loads the corpus phrase frequencies used by ratio.shares
     heads = [ratio._bigrams(p.get("text") or "") for p in (cited_principles or [])]
     out = []
-    for sp in textmarks.citation_spans(lines):
+    named = namecites.marks(case["id"], lines) if case.get("id") else []
+    for sp in textmarks.citation_spans(lines) + named:
         if sp["dn"] != dn:
             continue
         line, s, e = lines[sp["line"]], sp["start"], sp["end"]

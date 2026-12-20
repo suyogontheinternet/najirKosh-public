@@ -987,6 +987,7 @@ def run(con=None):
             parsed.append(parse(cid, h, listing.get(cid), tagmap.get(cid), finder))
         except Exception as e:  # keep going; report
             print("  ! parse failed for %s: %s" % (cid, e))
+    from . import garbled
     unify_acts(parsed)
     unify_judges(parsed)
     unify_institutions(parsed)
@@ -996,13 +997,14 @@ def run(con=None):
                          " ".join(o["categories"]), o["procedure"] or "", o["bench"] or "", o["bench_en"] or "",
                          o["site_case_type"] or "", o["site_outcome"] or "", " ".join(o["principle_tags"]),
                          " ".join(i["name"] for i in o["institutions"]),
-                         o["full_text"], brackets.english(o["full_text"])])
+                         o["full_text"], brackets.english(o["full_text"]), garbled.english(o["full_text"])])
         o["search_blob"] = norm(blob).lower()
         vals = [json.dumps(o[c], ensure_ascii=False) if c in JSON_FIELDS else o.get(c) for c in COLS]
         con.execute("INSERT OR REPLACE INTO cases(%s) VALUES (%s)" % (",".join(COLS), ",".join("?" * len(COLS))), vals)
     con.commit()
-    from . import flags, sections
+    from . import flags, namecites, sections
     sections.sync(con)               # the sections listed are the ones the judgement viewer links
+    namecites.sync(con)              # cases cited by the parties' names instead of a decision number
     flags.apply(con)
     n = con.execute("SELECT COUNT(*) FROM cases").fetchone()[0]
     print("Stored %d cases." % n)
@@ -1010,10 +1012,11 @@ def run(con=None):
 
 
 def store(con, o):
+    from . import garbled
     blob = " ".join([o["subject"] or "", " ".join(o["case_numbers"]), " ".join(o["judges"]),
                      " ".join(o["categories"]), o["procedure"] or "", o["bench"] or "", o["bench_en"] or "",
                      o["site_case_type"] or "", o["site_outcome"] or "", " ".join(o["principle_tags"]),
-                     " ".join(i["name"] for i in o["institutions"]), o["full_text"], brackets.english(o["full_text"])])
+                     " ".join(i["name"] for i in o["institutions"]), o["full_text"], brackets.english(o["full_text"]), garbled.english(o["full_text"])])
     o["search_blob"] = norm(blob).lower()
     vals = [json.dumps(o[c], ensure_ascii=False) if c in JSON_FIELDS else o.get(c) for c in COLS]
     con.execute("INSERT OR REPLACE INTO cases(%s) VALUES (%s)" % (",".join(COLS), ",".join("?" * len(COLS))), vals)
@@ -1038,8 +1041,9 @@ def extract_ids(con, ids):
         store(con, o)
         out.append(o)
     con.commit()
-    from . import sections
+    from . import namecites, sections
     sections.sync(con, [o["id"] for o in out])
+    namecites.sync(con, [o["id"] for o in out])
     return out
 
 
