@@ -13,6 +13,12 @@
 .garb-pop .gp-en u { text-decoration: underline dotted var(--gold); text-underline-offset: 4px; }
 .garb-pop .gp-en u::after { content: "?"; font-size: .7em; vertical-align: super; color: var(--gold); }
 .garb-pop p.gp-why { margin: 8px 0 0; color: var(--ink-2); }
+.garb-pop .gp-links { margin: 0 0 10px; padding: 8px 0 0; border-top: 1px solid var(--rule, rgba(0,0,0,.15)); }
+.garb-pop .gp-links p { margin: 0 0 6px; font-size: 12px; color: var(--ink-3); }
+.garb-pop .gp-go { display: block; width: 100%; margin: 0 0 6px; padding: 6px 8px; text-align: left; font: inherit; color: var(--ink);
+  background: none; border: 1px solid var(--rule, rgba(0,0,0,.25)); cursor: pointer; }
+.garb-pop .gp-go:hover, .garb-pop .gp-go:focus-visible { border-color: var(--ink); }
+.garb-pop .gp-go small { display: block; color: var(--ink-3); font-size: 12px; }
 .garb-pop .gp-x { position: absolute; top: 4px; right: 6px; width: 32px; height: 32px; background: none; border: 0; font-size: 20px; color: var(--ink-2); cursor: pointer; }
 @media (max-width: 900px) { .garb-pop { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; max-height: 55vh; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); } }
 .garb-ask { max-height: none; width: min(380px, calc(100vw - 24px)); }
@@ -42,10 +48,34 @@
     pop = document.createElement("div");
     pop.className = "garb-pop"; pop.lang = "en";
     pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Garbled English");
+    // what else sits in this passage: a highlight of the reader's, and the treaties and judgements it names (those links
+    // show garbled signs too, so the card names them in readable words)
+    const same = [...document.querySelectorAll(`.fulltext .ft-garb[data-run="${el.dataset.run}"]`)];
+    const mk = new Set();
+    [el, ...same].forEach((x) => { const m = x.closest("mark.nt-hl") || x.querySelector("mark.nt-hl"); if (m) mk.add(m); });
+    const links = [];
+    for (const a of document.querySelectorAll(`.fulltext .ft-law[data-run="${el.dataset.run}"], .fulltext .ft-cite[data-run="${el.dataset.run}"]`)) {
+      if (!links.some((b) => (b.dataset.v || b.title) === (a.dataset.v || a.title))) links.push(a);
+    }
+    let extra = "";
+    const marks = [...mk];
+    if (marks.length && window.najirKoshOpenNote) {
+      extra += `<div class="gp-links"><p>Your highlight</p>${marks.map((m, i) => `<button type="button" class="gp-go" data-hl="${i}">Open your highlight${marks.length > 1 ? " " + (i + 1) : ""}: its colour, note, or remove it</button>`).join("")}</div>`;
+    }
+    if (links.length) {
+      extra += `<div class="gp-links"><p>Linked in this passage</p>${links.map((a, i) => `<button type="button" class="gp-go" data-ln="${i}" lang="ne">${esc(a.dataset.v || a.title || a.textContent)}<small lang="en">${a.classList.contains("ft-law") ? "Open the law or treaty" : "Open the judgement"}</small></button>`).join("")}</div>`;
+    }
     pop.innerHTML = `<button type="button" class="gp-x" aria-label="Close">×</button>
-      <p class="gp-k">Probably reads (garbled by a likely font conversion error in the original)</p><p class="gp-en">${en}</p>
+      <p class="gp-k">Probably reads (garbled by a likely font conversion error in the original)</p><p class="gp-en">${en}</p>${extra}
       <p class="gp-why"><b>Probable cause:</b> a font conversion error in the original. Judgements used to be typed in Nepali fonts such as Preeti, where each English key draws a Nepali sign. When the text was converted to Unicode, this English was probably converted along with the Nepali, so every letter became a Nepali sign.</p>
       <p class="gp-why">nkp.gov.np has these same characters. The English is NajirKosh's reading by a program, not checked against the printed magazine${doubt.size ? "; words marked ? are uncertain" : ""}. Please confirm before quoting.</p>`;
+    pop.addEventListener("click", (e) => {
+      const b = e.target.closest(".gp-go"); if (!b) return;
+      e.stopPropagation();
+      if (b.dataset.hl != null) { const m = marks[+b.dataset.hl]; close(); window.najirKoshOpenNote(+m.dataset.nid); return; }
+      const a = links[+b.dataset.ln]; close();
+      a.scrollIntoView({ block: "center" }); a.click();
+    });
     document.body.appendChild(pop);
     if (innerWidth > 900) {        // beside the line that was clicked (a passage can be longer than the screen); phones: along the bottom, below
       const all = [...el.getClientRects()], h = pop.offsetHeight;

@@ -535,6 +535,7 @@
     if (e.target.closest(".ft-cite, .ft-law, .ft-garb")) return;            // a link or a law inside a highlight keeps its own click
     openNote(+mk.dataset.nid);
   });
+  window.najirKoshOpenNote = (id) => openNote(id);      // garbled.js: a highlight on garbled English opens from its card
   function openNote(id) {
     closeNote();
     const dp = document.getElementById("dict-pop");      // one box at a time: the dictionary's closes

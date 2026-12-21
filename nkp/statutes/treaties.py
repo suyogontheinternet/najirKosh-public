@@ -186,6 +186,12 @@ def place(doc, key, lang, src):
     return lines, found
 
 
+# a part, chapter or section heading between two articles ("PART III", "CHAPTER XVH" as scanned, "efu #", "kl/R5]b !", "v08 !"):
+# an article's picture stops there, or the next part's heading shows under it (2026-12-21)
+_PART = re.compile(r"^\W{0,2}(?:(?:PART|CHAPTER|SECTION)\s*[IVXLCDHWÏ\d]{0,6}\.?|(?:efu|v08|भाग|खण्ड)\s*[–-]?\s*[!@#$%^&*()०-९\d]{1,3}"
+                   r"|(?:kl/R5\]?b?|परिच्छेद)\s*[–-]?\s*[!@#$%^&*()०-९\d]{0,4})\s*$")
+
+
 def _areas(doc, lines, a, b, src):
     """The page areas from line a up to line b (b not included)."""
     out, groups = [], {}
@@ -229,6 +235,7 @@ def index(key, lang, src, path):
             end, nxt = order[k + 1][0], order[k + 1][1]
         else:                        # the last article: to the end of its page
             end, nxt = next((j for j in range(i, len(lines)) if lines[j][0] != lines[i][0]), len(lines)), n + 1
+        end = next((j for j in range(i + 1, end) if _PART.match(lines[j][6])), end)
         if nxt != n + 1:
             how = "runs-on"          # the next number wasn't found, so the next article's text follows in the same picture
         rows.append((n, _areas(doc, lines, i, end, src), how))
@@ -310,7 +317,7 @@ def resolve(con, t, num, sub=""):
                 p["reason"] = "the article's place in the official file couldn't be found" if num else "the opening of the file couldn't be found"
             else:
                 a = json.loads(r["areas"])
-                p["areas"] = [{"src": "/api/statute/treaty/%s/%s/%d/%d.png?v=%s" % (t.key, lang, num, i, d["sha256"][:6]), "page": x[0] + 1,
+                p["areas"] = [{"src": "/api/statute/treaty/%s/%s/%d/%d.png?v=%s" % (t.key, lang, num, i, hashlib.md5(("%s%s" % (d["sha256"], x)).encode()).hexdigest()[:6]), "page": x[0] + 1,
                                "w": round(x[3] - x[1]), "h": round(x[4] - x[2])} for i, x in enumerate(a)]
                 p["how"] = r["how"]
         parts.append(p)

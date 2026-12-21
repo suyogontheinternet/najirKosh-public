@@ -343,6 +343,11 @@ def find_mahal(doc):
 
 # a schedule's heading: "अनुसूची", "अनुसूची–१" (garbled "अिुसूची"), Preeti "cg'';"rL"
 SCHED_RX = re.compile(r"^(?:अ\S{0,2}ुसू\S{0,2}|cg';\"rL)\s*[–\-—]*\s*[0-9०-९!@#$%^&*()]{0,3}\s*$")
+# where a section's picture ends, also as some files write it: "अनुसूर्ी – १", "अनुसूची ̵१", "अनुसूची १ (क)", "अनुसूची-४क."
+SCHED_END = re.compile(r"^(?:अ\S{0,2}ुसू\S{0,3}|cg';\"rL)\s*[–\-—\u0335\u200d…]*\s*[0-9०-९!@#$%^&*()]{0,3}\s*(?:\(\S{1,2}\)|[क-ह]\.?)?\s*$")
+# a chapter heading on a line of its own, as the files write it: "पररच्छेर्द…१४", "परिच्छेद" with its number on the next line,
+# "भाग" alone (2026-12-21: those weren't seen, so the next chapter's heading showed in the section before it)
+CHAP_LINE = re.compile(r"^(?:प\S{0,3}च्\S{0,5}|kl/R5\]?b?|भाग|efu)\s*[–\-—\u0335\u200d…:]*\s*[0-9०-९!@#$%^&*()]{0,3}\s*$")
 
 
 def heads(doc, structure=None):
@@ -363,6 +368,9 @@ def heads(doc, structure=None):
             t = LEAD_SYM.sub("", t).strip()
             if x > left + 60 and len(t) <= 40 and (CHAP_RX.match(t) or SCHED_RX.match(t)):
                 out.append((pn, y))
+            elif (x > left + 60 and len(t) <= 40 and (CHAP_LINE.match(t) or SCHED_END.match(t))
+                  and not any(abs(y2 - y) < 4 and abs(x2 - x) > 3 for x2, y2, _, t2, _ in body if t2.strip())):
+                out.append((pn, y))     # alone on its line: files that set each word apart have "पररच्छेद बमोजिम" in the text
     return sorted(set(out))
 
 

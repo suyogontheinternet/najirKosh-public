@@ -734,6 +734,20 @@ def _annotated(c):
         by_line.setdefault(x["line"], []).append(dict(x, type="garbled"))
     quoted = {q["line"]: q["n"] for q in mk.get("quoted") or []}
     first_cite, first_law = {}, {}
+    whole = {}           # each garbled passage's stretch of the line: a link in it, or touching it, says which (static/garbled.js lists it)
+    for x in mk.get("garbled") or []:
+        a, b = whole.setdefault((x["line"], x["run"]), (x["start"], x["end"]))
+        whole[x["line"], x["run"]] = (min(a, x["start"]), max(b, x["end"]))
+    whole_by = {}
+    for (i, k), (a, b) in whole.items():
+        whole_by.setdefault(i, []).append((a, b, k))
+
+    def in_run(i, sp):
+        line = lines[i] if i < len(lines) else ""
+        def near(p, q):         # only spaces or a bracket between
+            return not line[min(p, q):max(p, q)].strip(" ()[],;") and abs(p - q) <= 3
+        k = next((r for a, b, r in whole_by.get(i, []) if (a <= sp["start"] and sp["end"] <= b) or near(sp["end"], a) or near(b, sp["start"])), None)
+        return "" if k is None else ' data-run="%d"' % k
 
     def mark(line, i, lo=0, hi=None):
         """The line's text from lo to hi with its marks (only marks wholly inside; issue_range() keeps cuts outside marks)."""
@@ -749,6 +763,8 @@ def _annotated(c):
             if sp["type"] == "ref":
                 out.append('<span class="ft-cite ext nonum" title="A Nepal Kanoon Patrika reference without a decision number '
                            '(नि.नं.), so which judgement it means can\'t be told">%s</span>' % txt)
+            elif sp["type"] == "garbled" and not re.search("[\u0900-\u097f]", line[sp["start"]:sp["end"]]):
+                out.append(txt)                 # only a bracket or a comma left between two linked treaties: plain text
             elif sp["type"] == "garbled":       # English in Devanagari signs: as the page has it, its reading on tap (viewer.js)
                 out.append('<span class="ft-garb" data-run="%d" data-en="%s"%s tabindex="0" role="button" title="Garbled English: click to read it">%s</span>'
                            % (sp["run"], E(sp["en"]), ' data-doubt="%s"' % E(" ".join(sp["doubt"])) if sp["doubt"] else "", txt))
@@ -758,15 +774,15 @@ def _annotated(c):
                 title = ("नि.नं. %s" % ne(sp["dn"]) if sp["dn"] else "") + (" (%s)" % ne(sp["bs"]) if sp["bs"] else "")
                 title += (": uncertain. Only the parties' names match this judgement, please confirm" if unsure else
                           ": found by the parties' names")
-                out.append('<a id="%s" class="ft-cite%s" href="%s" data-card="%d" title="%s">%s</a>'
-                           % (aid, " guess" if unsure else "", case_path(sp["cid"]) or "#", sp["cid"], E(title.strip()), txt))
+                out.append('<a id="%s" class="ft-cite%s" href="%s" data-card="%d"%s title="%s">%s</a>'
+                           % (aid, " guess" if unsure else "", case_path(sp["cid"]) or "#", sp["cid"], in_run(i, sp), E(title.strip()), txt))
             elif sp["type"] == "cite":
                 dn = sp["dn"]
                 aid = "c-%d" % sp["k"]
                 first_cite.setdefault(dn, aid)
                 href = dn_path(dn)
                 if href:
-                    out.append('<a id="%s" class="ft-cite" href="%s" title="नि.नं. %s">%s</a>' % (aid, href, ne(dn), txt))
+                    out.append('<a id="%s" class="ft-cite" href="%s"%s title="नि.नं. %s">%s</a>' % (aid, href, in_run(i, sp), ne(dn), txt))
                 else:
                     out.append('<span id="%s" class="ft-cite ext" title="नि.नं. %s: not in NajirKosh yet">%s</span>' % (aid, ne(dn), txt))
             elif sp.get("unclear"):
@@ -778,9 +794,9 @@ def _annotated(c):
                 kind = "act" if sp.get("kind") == "act" else "sec"
                 g = sp.get("guess")   # NajirKosh's reading, not what the text writes (nkp/seclink.py): said so
                 title = ne(sp["name"]) + (" (uncertain: NajirKosh's reading, please confirm)" if g else "")
-                out.append('<span id="%s" class="ft-law %s%s" data-law="%s" data-v="%s"%s tabindex="0" role="button" title="%s">%s</span>'
+                out.append('<span id="%s" class="ft-law %s%s" data-law="%s" data-v="%s"%s%s tabindex="0" role="button" title="%s">%s</span>'
                            % (lid, kind, " guess" if g else "", "act" if kind == "act" else "prov", E(sp["name"]),
-                              ' data-guess="%s"' % E(g) if g else "", E(title), txt))
+                              ' data-guess="%s"' % E(g) if g else "", in_run(i, sp), E(title), txt))
             pos = sp["end"]
         out.append(E(line[pos:hi]))
         return "".join(out)
