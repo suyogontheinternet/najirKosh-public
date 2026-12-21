@@ -80,6 +80,64 @@
     m.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey }));
   });
 
+  // ---------------------------------------------------------------- hover card for a cited section (2026-12-21)
+  // the same card a text judgement shows (static/reader.js "hover card for a cited section"): the section's official text,
+  // loaded by the viewer's statute box. Mouse only; the marks lie under the words layer, so they are found under the pointer.
+  if (matchMedia("(hover: hover)").matches) {
+    const me = new Promise((ok) => {
+      if (window.najirKoshViewer) { ok(window.najirKoshViewer.me); return; }
+      document.addEventListener("najirkosh:me", (e) => ok(e.detail), { once: true });
+      setTimeout(() => ok(null), 10000);
+    });
+    let card = null, cur = null, showT = 0, hideT = 0;
+    const same = (a, b) => a && b && a.dataset.v === b.dataset.v && a.parentElement === b.parentElement;   // one section can be several boxes
+    const drop = () => { clearTimeout(showT); clearTimeout(hideT); if (card) card.remove(); card = null; cur = null; };
+    const hideCard = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(drop, 180); };
+    const place = (pop, el) => {
+      const r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+      const below = r.bottom + 8 + h < innerHeight || r.top < h + 8;
+      pop.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + scrollX + "px";
+      pop.style.top = (below ? r.bottom + 8 : r.top - h - 8) + scrollY + "px";
+    };
+    const secAt = (e) => (e.target.closest && e.target.closest(".pg") && !pdf.classList.contains("plain") && !pinning)
+      ? document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.matches(".pm.ft-law[data-law='prov']")) || null : null;
+    pdf.addEventListener("mousemove", (e) => {
+      if (card && card.contains(e.target)) return;
+      const el = secAt(e);
+      if (!el) { if (cur) hideCard(); return; }
+      clearTimeout(hideT);
+      if (same(el, cur) || document.body.classList.contains("sheet-open") || !getSelection().isCollapsed) return;
+      if (card) { card.remove(); card = null; }
+      cur = el; clearTimeout(showT);
+      showT = setTimeout(async () => {
+        const m = await me;
+        if (cur !== el) return;
+        const c = document.createElement("div");
+        c.className = "rd-pop rd-seccard"; c.setAttribute("role", "tooltip");
+        const name = el.title || NE(el.dataset.v);
+        if (m && m.statutes && !m.locked) {
+          c.innerHTML = `<p class="sc-name" lang="ne">${esc(name)}</p><section class="statute" data-prov="${esc(el.dataset.v)}" data-cid="${caseId}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section><p class="sc-hint" lang="en">Click the section for its full page and the judgements citing it.</p>`;
+        } else if (m && m.locked) {
+          c.innerHTML = `<p class="sc-name" lang="ne">${esc(name)}</p><p class="sc-hint" lang="en">The section's official text shows here with a free account. Click the section for options.</p>`;
+        } else return;
+        card = c;
+        document.body.append(c);
+        place(c, el);
+        c.addEventListener("mouseenter", () => clearTimeout(hideT));
+        c.addEventListener("mouseleave", (ev) => { if (!secAt(ev) || !same(secAt(ev), cur)) hideCard(); });
+        const box = c.querySelector(".statute");
+        if (box) {
+          try { (await window.najirKoshViewer.loadStatutes()).loadBox(box); if (card === c) place(c, el); }
+          catch (err) { box.innerHTML = `<div class="st-na"><b>Official text: information unavailable</b></div>`; }
+        }
+      }, 380);
+    });
+    pdf.addEventListener("mouseleave", (e) => { if (cur && !(card && card.contains(e.relatedTarget))) hideCard(); });
+    pdf.addEventListener("click", drop, true);
+    addEventListener("scroll", () => { if (card && !card.matches(":hover")) drop(); }, { passive: true });
+    addEventListener("keydown", (e) => { if (e.key === "Escape" && card) drop(); });
+  }
+
   // ---------------------------------------------------------------- selecting words
   // [{page, first, last, rects, quote}] for what is selected, whole words, one entry a page
   function picked() {

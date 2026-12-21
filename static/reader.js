@@ -363,28 +363,50 @@
     NOTES.forEach(paint);
     sideList();
     const h = location.hash.match(/^#n-(\d+)$/);
-    if (h) { const mk = ft.querySelector(`mark.nt-hl[data-nid="${h[1]}"]`); if (mk) { smooth(mk); mk.classList.add("pulse"); setTimeout(() => mk.classList.remove("pulse"), 2400); } }
+    if (h) {
+      const mk = ft.querySelector(`mark.nt-hl[data-nid="${h[1]}"]`) || document.querySelector(`.vw-mynotes li.unplaced a[data-nid="${h[1]}"]`);
+      if (mk) { smooth(mk); mk.classList.add("pulse"); setTimeout(() => mk.classList.remove("pulse"), 2400); }
+    }
   });
   // where a kept highlight is now: its offsets if the words there still match, else the same words nearest to it
   function locate(n) {
-    if (!n.quote.trim()) return null;        // a pin from a scanned copy NKP's text has replaced: no words to look for
     const text = index().text;
+    // made on the court's scan before nkp.gov.np published this judgement: the server (nkp/scweb/carry.py) has found
+    // NKP's own words where it now stands (anchor), or nothing (unplaced: kept and listed, never dropped)
+    if (n.from_scan) return n.anchor ? looseFind(text, n.anchor, n.frac != null ? n.frac * text.length : 0) : null;
+    if (!n.quote.trim()) return null;
     if (text.slice(n.start, n.end) === n.quote) return [n.start, n.end];
     let best = -1, i = text.indexOf(n.quote);
     while (i >= 0) { if (best < 0 || Math.abs(i - n.start) < Math.abs(best - n.start)) best = i; i = text.indexOf(n.quote, i + 1); }
     return best >= 0 ? [best, best + n.quote.length] : null;
   }
+  // words in the text, nearest to `near`; failing that, the same letters with the spaces and line breaks taken out
+  function looseFind(text, words, near) {
+    let best = -1, i = text.indexOf(words);
+    while (i >= 0) { if (best < 0 || Math.abs(i - near) < Math.abs(best - near)) best = i; i = text.indexOf(words, i + 1); }
+    if (best >= 0) return [best, best + words.length];
+    // the page may show the same words a little differently: Devanagari digits, joiners, spaces and line breaks
+    const plain = (c) => (/[\s\u200b-\u200d\u00ad]/.test(c) ? "" : /[०-९]/.test(c) ? String(c.charCodeAt(0) - 0x966) : c);
+    const map = [];
+    let flat = "";
+    for (let k = 0; k < text.length; k++) { const c = plain(text[k]); if (c) { map.push(k); flat += c; } }
+    const w = [...words].map(plain).join("");
+    if (!w) return null;
+    i = flat.indexOf(w);
+    while (i >= 0) { if (best < 0 || Math.abs(map[i] - near) < Math.abs(map[best] - near)) best = i; i = flat.indexOf(w, i + 1); }
+    return best >= 0 ? [map[best], map[best + w.length - 1] + 1] : null;
+  }
   function paint(n) {
     const at = locate(n);
-    n.lost = !at;
+    n.lost = !at; n.at = at ? at[0] : null;
     if (!at) return;
     const marks = wrap(at[0], at[1], () => {
       const x = document.createElement("mark");
-      x.className = `nt-hl c-${n.colour}${n.note ? " has-note" : ""}`; x.dataset.nid = n.id; x.tabIndex = -1;
+      x.className = `nt-hl c-${n.colour}${n.note ? " has-note" : ""}${n.placed === "near" ? " nt-pin" : ""}`; x.dataset.nid = n.id; x.tabIndex = -1;
       if (n.note) x.title = n.note.length > 160 ? n.note.slice(0, 160) + "…" : n.note;
       return x;
     });
-    if (marks.length) { marks[marks.length - 1].classList.add("last"); marks[0].id = "n-" + n.id; }
+    if (marks.length) { marks[marks.length - 1].classList.add("last"); marks[0].classList.add("first"); marks[0].id = "n-" + n.id; }
   }
   function unpaint(id) { unwrap([...ft.querySelectorAll(`mark.nt-hl[data-nid="${id}"]`)]); }
 
@@ -541,7 +563,7 @@
     const dp = document.getElementById("dict-pop");      // one box at a time: the dictionary's closes
     if (dp && !dp.classList.contains("hidden")) document.getElementById("dict-close").click();
     const n = NOTES.find((x) => x.id === id);
-    const mk = ft.querySelector(`mark.nt-hl[data-nid="${id}"]`);
+    const mk = ft.querySelector(`mark.nt-hl[data-nid="${id}"]`) || document.querySelector(`.vw-mynotes a[data-nid="${id}"]`);
     if (!n || !mk) return;
     notePop = document.createElement("div");
     notePop.className = "rd-pop rd-notepop"; notePop.setAttribute("role", "dialog"); notePop.setAttribute("aria-label", "Your note"); notePop.setAttribute("lang", "en");
@@ -594,16 +616,34 @@
       const toc = side.querySelector(".vw-toc");
       toc ? toc.after(box) : side.prepend(box);
     }
-    const list = NOTES.slice().sort((a, b) => a.start - b.start);
+    const pos = (n) => (n.at != null ? n.at : n.frac != null ? n.frac * index().text.length : n.start);
+    const list = NOTES.slice().sort((a, b) => (a.lost - b.lost) || (pos(a) - pos(b)));
+    const lost = list.filter((n) => n.lost);
+    const row = (n) => {
+      const pin = !n.quote.trim();
+      let meta = "";
+      if (n.from_scan) {
+        meta = n.lost ? `${pin ? "Pinned" : "Made"} on page ${NE(n.page || "?")} of the court's scan. Not found in this text.`
+          : n.placed === "near" ? `Pinned on page ${NE(n.page)} of the court's scan; now beside the same words here.`
+          : `Made on page ${NE(n.page)} of the court's scan${n.share != null && n.share < 0.9 ? "; placed where the scanned words best match" : ""}.`;
+      } else if (n.page) meta = `made on page ${NE(n.page)} of the court's scan`;
+      else if (n.lost) meta = "can't be placed in the text now";
+      return `<li class="c-${n.colour}${n.lost ? " unplaced" : ""}"><a href="#n-${n.id}" data-nid="${n.id}">${pin ? `<span class="mq" lang="en">Pinned note</span>` : `<span class="mq" lang="ne">${esc(n.quote.length > 110 ? n.quote.slice(0, 110) + "…" : n.quote)}</span>`}${
+        n.note ? `<span class="mn" lang="ne">${esc(n.note.length > 140 ? n.note.slice(0, 140) + "…" : n.note)}</span>` : ""}${meta ? `<span class="meta" lang="en">${meta}</span>` : ""}</a></li>`;
+    };
+    const placed = list.filter((n) => !n.lost);
     box.innerHTML = `<h2><span lang="ne">मेरा टिप्पणी</span> <span class="en" lang="en">Your highlights</span> <span class="count">${NE(list.length)}</span></h2>
-      <ul>${list.map((n) => `<li class="c-${n.colour}"><a href="#n-${n.id}" data-nid="${n.id}"><span class="mq" lang="ne">${esc(n.quote.length > 110 ? n.quote.slice(0, 110) + "…" : n.quote)}</span>${n.page ? `<span class="meta" lang="en">made on page ${NE(n.page)} of the court's scan</span>` : ""}${
-        n.note ? `<span class="mn" lang="ne">${esc(n.note.length > 140 ? n.note.slice(0, 140) + "…" : n.note)}</span>` : ""}${n.lost ? `<span class="meta" lang="en">can't be placed in the text now</span>` : ""}</a></li>`).join("")}</ul>
+      ${placed.length ? `<ul>${placed.map(row).join("")}</ul>` : ""}
+      ${lost.length ? `<h3 class="nt-unplaced-h" lang="en">Not placed in this text <span class="count">${NE(lost.length)}</span></h3>
+        <p class="meta nt-unplaced-why" lang="en">${lost.some((n) => n.from_scan) ? "You made these on the court's scanned copy. nkp.gov.np's text has replaced it and their words couldn't be found here with confidence, so they are kept here, unplaced, rather than put in the wrong spot." : "Their words couldn't be found in the text as it is now. They are kept here."} Click one to read, change or remove it.</p>
+        <ul>${lost.map(row).join("")}</ul>` : ""}
       <p class="meta" lang="en"><a href="/notes">All my notes →</a></p>`;
     box.onclick = (e) => {
       const a = e.target.closest("a[data-nid]"); if (!a) return;
       e.preventDefault();
       const mk = ft.querySelector(`mark.nt-hl[data-nid="${a.dataset.nid}"]`);
       if (mk) { smooth(mk); mk.classList.add("pulse"); setTimeout(() => mk.classList.remove("pulse"), 2400); }
+      else openNote(+a.dataset.nid);          // not placed in the text: its note opens beside the list
     };
   }
 
@@ -617,6 +657,7 @@
     const p = document.createElement("div");
     p.className = "rd-pop rd-notepop rd-pdfask"; p.setAttribute("role", "dialog"); p.setAttribute("lang", "en");
     p.innerHTML = `<p>Include your highlights in the PDF? Your notes' text is not included.</p>
+      ${window.najirKoshPartsPdf ? window.najirKoshPartsPdf.box() : ""}
       ${window.najirKoshGarbledPdf ? window.najirKoshGarbledPdf.box : ""}
       <div class="np-row"><button type="button" class="btn small primary" data-hl="1">With highlights</button><button type="button" class="btn small" data-hl="0">Without</button></div>`;
     document.body.append(p);
@@ -626,6 +667,7 @@
     p.querySelector("[data-hl='1']").focus({ preventScroll: true });
     p.addEventListener("click", (ev) => {
       const b = ev.target.closest("button"); if (!b) return;
+      if (window.najirKoshPartsPdf) window.najirKoshPartsPdf.set(!!p.querySelector(".pdf-opt input:checked"));
       if (window.najirKoshGarbledPdf) window.najirKoshGarbledPdf.set(!!p.querySelector(".gp-opt input:checked"));
       p.remove();
       document.documentElement.classList.toggle("rd-print-hl", b.dataset.hl === "1");
@@ -652,7 +694,7 @@
       box.innerHTML = [...by.values()].map((ns) => {
         const c = ns[0];
         return `<article class="mn-case"><h2><a href="${esc(c.path)}" lang="ne">${esc(c.title || c.ref)}</a></h2><p class="meta" lang="ne">${esc(c.ref)} · ${NE(ns.length)}</p>
-          <ul>${ns.sort((a, b) => a.start - b.start).map((n) => `<li class="c-${n.colour}"><a href="${esc(c.path)}#n-${n.id}"><span class="mq" lang="ne">${esc(n.quote)}</span>${n.page ? `${n.quote ? " " : ""}<span class="meta" lang="en">${n.quote ? "" : "Pinned note, "}page ${NE(n.page)}</span>` : ""}</a>${
+          <ul>${ns.sort((a, b) => a.start - b.start).map((n) => `<li class="c-${n.colour}"><a href="${esc(c.path)}#n-${n.id}"><span class="mq" lang="ne">${esc(n.quote)}</span>${n.page ? `${n.quote ? " " : ""}<span class="meta" lang="en">${n.quote ? "" : "Pinned note, "}page ${NE(n.page)}${n.from_scan ? " of the court's scan (now nkp.gov.np's text)" : ""}</span>` : ""}</a>${
             n.note ? `<p class="mn">${esc(n.note)}</p>` : ""}</li>`).join("")}</ul></article>`;
       }).join("");
     })();

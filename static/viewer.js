@@ -150,18 +150,25 @@
     key.innerHTML = `<span class="k k-act">Act</span><span class="k k-sec">Section</span>${JSON.stringify(j.pages).includes('"cite"') ? '<span class="k k-cite">Cited judgement</span>' : ""}${(j.questions || []).length ? '<span class="k k-q">Question for decision</span>' : ""}`
       + `<span class="pg-why">Click a law to read it. Found by AI in the scanned text, so some may be missed or wrong.</span>`;
     pdf.prepend(key);
-    // the side column: the questions, each a click away
-    const side = document.querySelector(".vw-side"), rows = [];
-    const li = (x) => `<li><a href="#p-${x.page}" data-pg="${x.page}"><span class="mq" lang="ne">${esc(x.text.length > 150 ? x.text.slice(0, 150) + "…" : x.text)}</span> <span class="meta" lang="en">page ${ne(x.page)}</span></a></li>`;
-    const qs = (j.questions || []).filter((x) => x.page);
-    const machine = ' <span class="unc" title="Read by a program from the scanned pages, so some may be missing or wrong. Check the pages.">read by machine</span>';
-    if (qs.length) rows.push(`<section class="vw-list pg-qs"><h2><span lang="ne">निर्णयका प्रश्न</span> <span class="en" lang="en">Questions for decision</span>${machine}</h2><ul>${qs.map(li).join("")}</ul></section>`);
-    if (side) { const toc = side.querySelector(".vw-mynotes") || side.querySelector(".vw-toc"); toc ? toc.insertAdjacentHTML("afterend", rows.join("")) : side.insertAdjacentHTML("afterbegin", rows.join("")); }
+    // the side column (its questions list was dropped 2026-12-21: the Contents has them)
+    const side = document.querySelector(".vw-side");
+    // a ↓ beside a precedent, to the first place it is cited on the pages, as in a text judgement
+    if (side) {
+      const first = {};
+      for (const [p, list] of Object.entries(j.pages)) for (const m of list) if (m.t === "cite" && m.id && m.href && !(m.id in first)) first[m.id] = +p;
+      for (const a of side.querySelectorAll(".vw-list li > a[data-card]")) {
+        const p = first[a.dataset.card];
+        if (p && !a.parentElement.querySelector(".jump")) {
+          const meta = a.parentElement.querySelector(":scope > .meta");
+          (meta || a).insertAdjacentHTML("afterend", ` <a class="jump" href="#p-${p}" data-cpg="${p}" data-cid="${a.dataset.card}" title="Where it is cited in this judgement (page ${ne(p)})">↓</a>`);
+        }
+      }
+    }
     side && side.addEventListener("click", (e) => {
-      const a = e.target.closest("a[data-pg]"); if (!a) return;
+      const a = e.target.closest("a[data-cpg]"); if (!a) return;
       e.preventDefault();
       if (pdf.hidden) swap.click();
-      const pg = $("p-" + a.dataset.pg), m = pg.querySelector(".pm-q");
+      const pg = $("p-" + a.dataset.cpg), m = pg.querySelector(`a.pm-cite[data-card="${a.dataset.cid}"]`);
       (m || pg).scrollIntoView({ block: m ? "center" : "start" });
     });
   }
@@ -176,9 +183,9 @@
     if (list.length > 1 && (ME.reader || {}).progress) {
       const nav = document.createElement("nav");
       nav.className = "vw-toc"; nav.setAttribute("aria-labelledby", "h-toc");
-      nav.innerHTML = `<h2 id="h-toc"><span lang="ne">विषयसूची</span> <span class="en" lang="en">Contents</span> <span class="unc" title="Found by a program in the scanned text, so a part may be missing or in the wrong place. Check the pages.">read by machine</span></h2>
-        <ol>${list.map((x, k) => `<li class="k-${x.kind}" data-i="${k}"><a href="#p-${x.page}">${x.label ? `<span class="own" lang="ne">${esc(ne(x.label))}</span>` : `<span lang="ne">${x.ne}</span> <span class="en" lang="en">${x.en}</span>`} <span class="meta" lang="en">page ${ne(x.page)}</span></a></li>`).join("")}</ol>
-        <p class="vw-tocnote meta" lang="en">Parts with an English name are NajirKosh's labels; the rest are the judgement's own headings.</p>`;
+      nav.innerHTML = `<h2 id="h-toc"><span lang="ne">विषयसूची</span> <span class="en" lang="en">Contents</span></h2>
+        <ol>${list.map((x, k) => `<li class="k-${x.kind}" data-i="${k}"><a href="#p-${x.page}">${x.label ? `<span class="own" lang="ne">${esc(ne(x.label))}</span>` : `<span lang="ne">${x.ne}</span> <span class="en" lang="en">${x.en}</span>`}</a></li>`).join("")}</ol>
+        <p class="vw-tocnote meta" lang="en">Parts with an English name are NajirKosh's labels; the rest are the judgement's own headings, found by a program in the scanned pages, so one may be missing or misplaced.</p>`;
       side.prepend(nav);
       const items = [...nav.querySelectorAll("li")];
       const yOf = (x) => {
@@ -294,6 +301,70 @@
   // Download as PDF: the browser's own "Save as PDF" (it sets Devanagari exactly as on screen, and the text stays
   // searchable and copyable); viewer.css's print styles leave only the heading, the facts, the source and the plain
   // text. On the website a signed-out reader is asked to make a free account first.
+  // the section markers in the PDF, when the reader ticks it (Suyog 2026-12-21): the outline as a Contents list before
+  // the text, each line linked to its part, and NajirKosh's own part names (Headnotes, Court's reasoning, Signatures …)
+  // as small labels where those parts begin; the judgement's own headings are in its text already. Last choice kept.
+  const tocNav = document.querySelector(".fulltext") && document.querySelector(".vw-toc");
+  if (tocNav) {
+    let asked = false;
+    const KEY = "najirkosh-pdf-parts";
+    const kept = () => { try { return localStorage.getItem(KEY) === "1"; } catch (e) { return false; } };
+    const box = () => `<label class="pdf-opt"><input type="checkbox"${kept() ? " checked" : ""}><span>Add the section markers: the list of the judgement's parts at the start, and NajirKosh's part names (such as Court's reasoning) where those parts begin.</span></label>`;
+    const clear = () => {
+      document.documentElement.classList.remove("pdf-parts");
+      document.querySelectorAll(".pdf-toc, .ft-seclab").forEach((x) => x.remove());
+      removeEventListener("afterprint", clear);
+    };
+    const set = (on) => {
+      clear(); asked = true;
+      setTimeout(() => { asked = false; }, 0);
+      try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (e) { /* private mode */ }
+      if (!on) return;
+      const lis = [...tocNav.querySelectorAll("li")].map((li) => {
+        const a = li.querySelector("a"), k = [...li.classList].filter((c) => c.startsWith("k-")).join(" ");
+        if (li.dataset.k && !a.querySelector(".own") && !li.classList.contains("k-open")) {
+          const at = $("s-" + li.dataset.k);
+          if (at) at.insertAdjacentHTML("beforebegin", `<span class="ft-seclab">${a.innerHTML}</span>`);
+        }
+        return `<li class="${k}"><a href="${a.getAttribute("href")}">${a.innerHTML}</a></li>`;
+      });
+      const nav = document.createElement("nav");
+      nav.className = "pdf-toc";
+      nav.innerHTML = `<h2><span lang="ne">विषयसूची</span> <span class="en" lang="en">Contents</span></h2><ol>${lis.join("")}</ol>
+        <p lang="en">Parts with an English name are NajirKosh's labels; the rest are the judgement's own headings.</p>`;
+      (document.querySelector(".vw-texthead") || document.querySelector(".fulltext")).before(nav);
+      document.documentElement.classList.add("pdf-parts");
+      addEventListener("afterprint", clear);
+    };
+    window.najirKoshPartsPdf = {
+      box, set,
+      ask(btn) {
+        if (asked) return false;
+        closePop();
+        const g = window.najirKoshGarbledPdf;
+        pop = document.createElement("div");
+        pop.className = "law-pop pdf-ask"; pop.lang = "en";
+        pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Download as PDF");
+        pop.innerHTML = `<button class="lp-close" aria-label="Close">×</button><p class="lp-name">Download as PDF</p>${box()}${g ? g.box : ""}
+          <div class="lp-row"><button type="button" class="btn small primary">Continue</button></div>`;
+        document.body.appendChild(pop);
+        const r = btn.getBoundingClientRect();
+        pop.style.left = Math.max(12, Math.min(r.left + scrollX, scrollX + innerWidth - pop.offsetWidth - 12)) + "px";
+        pop.style.top = (r.bottom + scrollY + 8) + "px";
+        pop.querySelector(".lp-close").onclick = closePop;
+        const go = pop.querySelector(".btn"), me = pop;
+        go.onclick = () => {
+          const mine = me.querySelector(".pdf-opt input").checked, garb = me.querySelector(".gp-opt input");
+          closePop(); set(mine);
+          if (g && garb) g.set(garb.checked);
+          btn.click();
+        };
+        go.focus({ preventScroll: true });
+        return true;
+      },
+    };
+  }
+
   const pdf = $("pdfbtn");
   if (pdf && typeof window.print === "function") {
     pdf.hidden = false;
@@ -302,6 +373,7 @@
       await ready;
       if (ME.hosted && !ME.user) { pdfPrompt(); return; }
       if (window.najirKoshBeforePdf && window.najirKoshBeforePdf(pdf)) return;     // reader.js asks about highlights first
+      if (window.najirKoshPartsPdf && window.najirKoshPartsPdf.ask(pdf)) return;   // the section markers (and the garbled English)
       if (window.najirKoshGarbledPdf && window.najirKoshGarbledPdf.ask(pdf)) return;     // garbled.js: the English readings too?
       closePop();
       const title = document.title;
@@ -453,15 +525,31 @@
   // Not printed: viewer.css hides the strip and the outline in the PDF.
   ready.then(() => {
     const R = ME.reader || {};
-    const ft = document.querySelector(".fulltext");
-    const toc = document.querySelector(".vw-toc");
+    // a scanned judgement from the court's website (nkp/pages.py render_scan): the same strip and place, counted in
+    // pages, so the page images and the text read from them (the #scanswap button) keep one place between them
+    const SCAN = document.querySelector("article.judgement.scan");
+    const scanArea = () => {
+      if (!SCAN) return null;
+      const pg = document.getElementById("scanpages"), tx = document.getElementById("scantext");
+      if (pg && !pg.hidden && pg.querySelector("figure")) return pg;
+      if (tx && !tx.hidden && tx.querySelector(".st-page")) return tx;
+      return null;
+    };
+    const ft = document.querySelector(".fulltext") || scanArea();
+    const toc = SCAN ? null : document.querySelector(".vw-toc");
     if (!ft || !caseId) return;
-    const marks = [...ft.querySelectorAll(".ft-sec")];
+    let area = ft;              // what is being read now: on a scan, the pages or their text, whichever is showing
+    const pagesOf = (a) => [...a.querySelectorAll(":scope > figure[id^='p-'], .st-page")];
+    const NPAGES = SCAN ? pagesOf(ft).length : 0;
+    const marks = SCAN ? [] : [...ft.querySelectorAll(".ft-sec")];
     const items = toc ? [...toc.querySelectorAll("li[data-k]")] : [];
     const chars = items.map((li) => +li.dataset.chars || 0);
-    const total = chars.reduce((a, b) => a + b, 0) || ft.textContent.length;
-    const label = (k) => (items[k] ? items[k].querySelector("a").textContent.replace(/\s+/g, " ").trim() : "");
-    const short = (k) => { const li = items[k]; if (!li) return ""; const o = li.querySelector(".own, [lang=en]"); return (o || li).textContent.trim(); };
+    const scanText = SCAN && document.querySelector("#scantext .scantext");
+    const total = SCAN ? (scanText && scanText.textContent.length > 500 ? scanText.textContent.length : NPAGES * 2200)
+      : (chars.reduce((a, b) => a + b, 0) || ft.textContent.length);
+    const NUMS = "०१२३४५६७८९", NEP = (x) => String(x).replace(/[0-9]/g, (c) => NUMS[c]);
+    const label = (k) => (SCAN ? `Page ${k + 1} of ${NPAGES}` : items[k] ? items[k].querySelector("a").textContent.replace(/\s+/g, " ").trim() : "");
+    const short = (k) => { if (SCAN) return "पृष्ठ " + NEP(k + 1); const li = items[k]; if (!li) return ""; const o = li.querySelector(".own, [lang=en]"); return (o || li).textContent.trim(); };
     const KEY = "najirkosh-read:" + caseId;
     const CPM = 1000;          // characters a minute: an unhurried reading pace for Devanagari prose
     const mins = (c) => Math.max(1, Math.round(c / CPM));
@@ -475,8 +563,9 @@
     strip.innerHTML = `<div class="vp-row"><span class="vp-sec" aria-live="off"></span><span class="vp-pct"></span><span class="vp-left"></span>
       <button type="button" class="vp-toc" aria-label="Contents and related cases">Contents</button></div>
       <div class="vp-offer" hidden></div><div class="vp-bar" aria-hidden="true"><i></i></div>`;
-    const head = ft.parentElement.querySelector(".vw-jumps") || ft;
-    head.before(strip);
+    const bar = SCAN && document.querySelector(".vw-scan .st-bar");
+    if (bar) { bar.classList.add("has-progress"); bar.prepend(strip); }        // both stay at the top: one sticky row
+    else (SCAN ? ft : ft.parentElement.querySelector(".vw-jumps") || ft).before(strip);
     const $s = (q) => strip.querySelector(q);
     strip.classList.toggle("noprog", !R.progress);
     // narrower screens, where the margin beside the text is too thin for the floating group: text size and paper/ink
@@ -518,17 +607,28 @@
     if (!side) $s(".vp-toc").remove();
 
     // where the reader is: the line a third of the way down the window; the end of the page counts as the end
-    let tops = [], ftTop = 0, ftH = 1;
+    let tops = [], ftTop = 0, ftH = 1, pages = [];
     const measure = () => {
-      const r = ft.getBoundingClientRect();
-      ftTop = r.top + scrollY; ftH = Math.max(1, ft.offsetHeight);
+      if (SCAN) area = scanArea() || area;
+      const r = area.getBoundingClientRect();
+      ftTop = r.top + scrollY; ftH = Math.max(1, area.offsetHeight);
       tops = marks.map((m) => m.getBoundingClientRect().top + scrollY - ftTop);
+      // on a scan: each page's top and height, so a place is "page i, this far down it" in either view
+      pages = SCAN ? pagesOf(area).map((e) => { const b = e.getBoundingClientRect(); return [b.top + scrollY, Math.max(1, b.height)]; }) : [];
     };
     const posNow = () => {
       if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4 && scrollY > 0) return 1;
-      return Math.max(0, Math.min(1, (scrollY + innerHeight * 0.33 - ftTop) / ftH));
+      const y = scrollY + innerHeight * 0.33;
+      if (SCAN && pages.length) {
+        let i = 0; pages.forEach((g, k) => { if (g[0] <= y) i = k; });
+        return Math.max(0, Math.min(1, (i + Math.max(0, Math.min(1, (y - pages[i][0]) / pages[i][1]))) / pages.length));
+      }
+      return Math.max(0, Math.min(1, (y - ftTop) / ftH));
     };
-    const secAt = (p) => { let k = 0; const y = p * ftH; tops.forEach((t, i) => { if (t <= y + 2) k = i; }); return k; };
+    const secAt = (p) => {
+      if (SCAN) return Math.min(NPAGES - 1, Math.floor(p * NPAGES));
+      let k = 0; const y = p * ftH; tops.forEach((t, i) => { if (t <= y + 2) k = i; }); return k;
+    };
     const secEnd = (k) => (k + 1 < tops.length ? tops[k + 1] / ftH : 1);
 
     let state = { pos: 0, furthest: 0, section: "", updated: 0 };
@@ -583,13 +683,17 @@
     }, { passive: true });
     const remeasure = () => { measure(); draw(); };
     addEventListener("resize", remeasure);
-    new ResizeObserver(remeasure).observe(ft);         // text size, fonts arriving, annotations
+    new ResizeObserver(remeasure).observe(SCAN ? SCAN.querySelector(".vw-scan") : ft);   // text size, fonts arriving, annotations, pages ⇄ text
     measure(); draw();
 
     // "Continue from …": the newer of this browser's place and the account's
     const scrollToPos = (p) => {
       measure();
-      const y = ftTop + p * ftH - innerHeight * 0.33;
+      let y = ftTop + p * ftH - innerHeight * 0.33;
+      if (SCAN && pages.length) {
+        const i = Math.min(pages.length - 1, Math.floor(p * pages.length)), g = pages[i];
+        y = g[0] + (p * pages.length - i) * g[1] - innerHeight * 0.33;
+      }
       scrollTo({ top: Math.max(0, y), behavior: "auto" });
     };
     function hideOffer() { offer = null; $s(".vp-offer").hidden = true; strip.classList.remove("offering"); }
@@ -597,7 +701,8 @@
       offer = s;
       const o = $s(".vp-offer");
       const where = s.section ? `<b lang="ne">${esc(s.section)}</b> · ` : "";
-      o.innerHTML = `<span>You were reading ${where}${Math.round(s.pos * 100)}%</span>
+      const was = s.from_scan ? " on the court's scanned copy (now nkp.gov.np's text; about the same place)" : "";
+      o.innerHTML = `<span>You were reading ${where}${Math.round(s.pos * 100)}%${was}</span>
         <button type="button" class="btn small primary" data-go>Continue</button><button type="button" class="btn small" data-x>Start from the top</button>`;
       o.hidden = false; strip.classList.add("offering");
       o.querySelector("[data-go]").onclick = () => { const p = s.pos; hideOffer(); scrollToPos(p); };

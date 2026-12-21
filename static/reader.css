@@ -161,3 +161,14 @@ mark.nt-hl.pulse { outline: 2px solid var(--ink); outline-offset: 1px; }
   .rd-find input { flex-basis: 110px; }
   .rf-pos { min-width: 0; }
 }
+
+/* a note pinned on the court's scan, placed beside the same words in nkp.gov.np's text: a dotted line, not a fill, and a pin */
+mark.nt-hl.nt-pin { background: none !important; border-bottom: 2px dotted var(--ink-2); border-radius: 0; }
+mark.nt-hl.nt-pin.c-yellow { border-bottom-color: #C9A43A; } mark.nt-hl.nt-pin.c-green { border-bottom-color: #5E9E6A; }
+mark.nt-hl.nt-pin.c-blue { border-bottom-color: #5E8EC6; } mark.nt-hl.nt-pin.c-pink { border-bottom-color: #C97A96; }
+mark.nt-hl.nt-pin.first::before { content: "📌"; font-size: 11px; margin-right: 2px; vertical-align: super; }
+/* notes from the court's scan that couldn't be placed in nkp.gov.np's text: kept, listed apart */
+.vw-mynotes .nt-unplaced-h { font-size: 13px; margin: 12px 0 2px; font-family: var(--grotesk); }
+.vw-mynotes .nt-unplaced-why { font-size: 12px; margin: 0 0 6px; }
+.vw-mynotes li.unplaced { border-left-style: dashed; }
+@media print { mark.nt-hl.nt-pin.first::before { content: none; } html:not(.rd-print-hl) mark.nt-hl.nt-pin { border-bottom: 0; } }

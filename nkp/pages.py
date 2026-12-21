@@ -427,6 +427,47 @@ def nkp_ref(c):
 # heading of its own gets NajirKosh's plain label (own=False), shown as such; the court's own words keep own=True.
 _SEC_MAIN = re.compile(r"^(आदेश|फैसला|फैसलाः|फैसला\s*:|आदेशः|आदेश\s*:)$")
 _SEC_SUB = re.compile(r"^(तथ्य\s*खण्ड|ठहर\s*खण्ड)\s*[:ः।]?$")
+# the judgement's own part headings, each alone on its line (2026-12-21, नि.नं. 11494 "तथ्यगत विवरण", "ठहर / आदेश खण्ड",
+# "तपसिल" were missed). Compared with the trailing ":", "ः", ":-", "।" taken off. Two levels: the big parts (facts, the
+# court's finding, the तपसिल orders) and, under them, the pleadings and earlier orders the facts part recounts.
+_SEC_TAIL = re.compile(r"[\s:ः।\-–—l]+$")
+_SEC_FACTS = re.compile(r"^((मुद्दाको|रिट\s*निवेदनको|निवेदनको)\s*)?((सं|सङ्)क्षिप्त\s*)?तथ्य(\s*यस\s*प्रकार\s*छ)?$|^तथ्य\s*[-–]?\s*खण्ड$|"
+                        r"^तथ्यगत\s*(बेहोरा|व्यहोरा|विवरण)$")
+_SEC_FIND = re.compile(r"^(ठहर|आदेश|इन्साफ|निर्णय)(\s*/\s*(ठहर|आदेश|इन्साफ|निर्णय))?\s*[-–]?\s*खण्ड$|"
+                       r"^(यस\s*)?अदालत(को|बाट\s*भएको)\s*(अन्तिम\s*)?(ठहर|आदेश|निर्णय|फैसला)$")
+_SEC_TAPSIL = re.compile(r"^तप(सि|सी)ल(\s*खण्ड)?$")
+# under them: "रिट निवेदनको बेहोरा", "कारण देखाउ आदेश", "… को लिखित जवाफ", "कानून व्यवसायीको बहस", "अभियोगपत्र", "3. अभियोग पत्रः"
+_SEC_NUM = r"^([0-9०-९]{1,2}(\.[0-9०-९]{1,2})?\.?\s+)?"
+_SEC_PLEAD = re.compile(_SEC_NUM + r"(निवेदक(को|हरूको|हरुको)\s*)?(रिट\s*)?निवेदन(पत्र)?(को)?\s*((सं|सङ्)क्षिप्त\s*)?(बेहोरा|व्यहोरा)?$|" +
+                        _SEC_NUM + r"(यस\s*अदालत(को|बाट\s*(जारी\s*)?भएको|बाट\s*भएका)\s*)?(प्रारम्भिक|अन्तरिम|कारण\s*देखाउ|निर्देशनात्मक)\s*आदेश(हरू|हरु)?$|" +
+                        _SEC_NUM + r"यस\s*अदालतबाट\s*भएका\s*आदेश(हरू|हरु)$|" +
+                        _SEC_NUM + r"[^:ः।]{0,90}लिखित\s*जवाफ(को)?\s*(बेहोरा|व्यहोरा)?$|" +
+                        _SEC_NUM + r"[^:ः।]{0,60}(बहस|बहस\s*जिकिर|बहस\s*जिकीर)$|" +
+                        _SEC_NUM + r"[^:ः।]{0,60}(पुनरावेदन\s*पत्र|पुनरावेदनपत्र|पुनरावेदन\s*जिकिर|फिराद\s*पत्र|फिरादपत्र|फिराद|"
+                        r"प्रतिउत्तर\s*पत्र|प्रतिउत्तरपत्र|प्रतिउत्तर|अभियोग\s*पत्र|अभियोगपत्र|जाहेरी)(को)?\s*(बेहोरा|व्यहोरा|दाबी|दावी)?$")
+# an earlier order recounted, not the finding: "यस अदालतको आदेश" followed by "यसमा के कसो भएको हो ? …"
+_SEC_ASKS_WHY = re.compile(r"^.{0,20}के\s*कसो")
+# a separate opinion headed by the judge's name: "माननीय न्यायाधीश श्री कुमार रेग्मीको राय"
+_SEC_OPIN2 = re.compile(r"^(माननीय\s*)?(सम्माननीय\s*)?(प्रधान\s*)?न्यायाधीश\s*(श्री\s*)?\S.{1,45}(को|का)\s*((सहमत|छुट्टै|फरक|अलग)\s*)?राय$")
+
+
+def _sec_heading(s, nxt=""):
+    """'sub' (a big part), 'sub2' (a pleading or earlier order under it), 'opinion', or None: the line's own heading."""
+    if not s or len(s) > 110:
+        return None
+    h = _SEC_TAIL.sub("", s)
+    if not h or len(h) > 100:
+        return None
+    if _SEC_SUB.match(s) or _SEC_FACTS.match(h) or _SEC_TAPSIL.match(h):
+        return "sub"
+    if _SEC_FIND.match(h):
+        return "sub2" if _SEC_ASKS_WHY.match(nxt) else "sub"
+    if _SEC_OPIN2.match(h):
+        return "opinion"
+    # not a paragraph that only reports one: "7. उक्त फैसलामा चित्त बुझेन भन्ने समेत वादीको पुनरावेदनपत्र ।"
+    if _SEC_PLEAD.match(h) and not s.endswith("।") and not re.search(r"भन्ने|भनी|भने\s|चित्त", h):
+        return "sub2"
+    return None
 _SEC_REFS = re.compile(r"^((निवेदक|पुनरावेदक|वादी|प्रतिवादी|विपक्षी|प्रत्यर्थी|प्रत्यथी|अपिलार्थी|प्रत्यर्थी)\S*\s*(का\s*)?तर्फबाट|अवलम्बित\s*नजि|सम्बद्ध\s*कानून|उल्लिखित\s*मुद्दा)")
 _SEC_HN = re.compile(r"^\(\s*(प्रकरण\s*नं|प्र\.\s*नं)")
 _SEC_OPIN = re.compile(r"^(न्या\.\s?[^\s:ः][^:ः]{1,38})\s*[:ःM]\s*\S")
@@ -441,7 +482,7 @@ SEC_LABELS = {"open": ("प्रारम्भ", "Opening"), "heads": ("प्
 
 
 def sections(lines, ratio_lines=(), party_lines=()):
-    """[(line, kind, label, own)] in order. kind: open, heads, refs, main, sub, opinion, reason, close."""
+    """[(line, kind, label, own)] in order. kind: open, heads, refs, main, sub, sub2 (a pleading or earlier order under a sub), opinion, reason, close."""
     st = [l.strip() for l in lines]
     n = len(st)
     out = [(0, "open", None, False)]
@@ -468,6 +509,10 @@ def sections(lines, ratio_lines=(), party_lines=()):
         return out
     out.append((main, "main", st[main], True))
     # opinions: "न्या.<name>: …" (or the name alone on the line right after the heading)
+    nxt = [""] * n
+    for i in range(n - 2, -1, -1):
+        nxt[i] = st[i + 1] or nxt[i + 1]
+    kinds = {i: _sec_heading(st[i], nxt[i]) for i in range(main + 1, n)}
     ops = []
     for i in range(main + 1, n):
         m = _SEC_OPIN.match(st[i])
@@ -475,6 +520,8 @@ def sections(lines, ratio_lines=(), party_lines=()):
             ops.append((i, m.group(1).strip()))
         elif i <= main + 2 and _SEC_NAME.match(st[i]):
             ops.append((i, st[i]))
+        elif kinds[i] == "opinion":      # "माननीय न्यायाधीश श्री …को राय" alone on its line
+            ops.append((i, _SEC_TAIL.sub("", st[i])))
     for k, (i, name) in enumerate(ops):
         if k == 0 and i <= main + 2:
             out[-1] = (main, "main", "%s · %s" % (st[main], name), True)
@@ -482,8 +529,8 @@ def sections(lines, ratio_lines=(), party_lines=()):
             out.append((i, "opinion", name, True))
     last_op = ops[-1][0] if ops else main
     for i in range(main + 1, n):
-        if _SEC_SUB.match(st[i]):
-            out.append((i, "sub", st[i].rstrip(":ः। "), True))
+        if kinds[i] in ("sub", "sub2"):
+            out.append((i, kinds[i], _SEC_TAIL.sub("", st[i]), True))
     # the signatures: "उक्त रायमा सहमत छु", a justice's name alone, or "इति संवत् …" after the last opinion's text
     close = None
     for i in range(last_op + 1, n):
@@ -492,16 +539,28 @@ def sections(lines, ratio_lines=(), party_lines=()):
             break
     # the court's reasoning: the first long paragraph after the heading that starts weighing the case
     stop = close if close is not None else n
-    has_sub = any(x[1] == "sub" for x in out)
+    # the leading judge's reasoning, not a later opinion's: stop at the second opinion, or at a "…को राय" one
+    # (a referral may recount the divided opinions first: then the whole text is searched, as before)
+    later = [x[0] for x in out if x[1] == "opinion"]
+    full_stop = stop
+    stop = min([stop] + later[1:] + [x[0] for x in out if x[1] == "opinion" and _SEC_OPIN2.match(x[2])])
+    # a heading of the court's own finding ("ठहर खण्ड", "यस अदालतको आदेश") already shows where the reasoning starts
+    has_sub = any(x[1] == "sub" and not _SEC_FACTS.match(x[2]) and not _SEC_TAPSIL.match(x[2]) for x in out)
     rsn = None
+    # past the facts and the pleadings they recount ("… बहस सुनी" is in them too)
+    start = max([main] + [x[0] for x in out if x[0] < stop and ((x[1] == "sub2" and "निर्देशनात्मक" not in x[2])
+                                                                or (x[1] == "sub" and _SEC_FACTS.match(x[2])))]) + 1
     if not has_sub:
-        for rx in (_SEC_REASON, _SEC_REASON2):
-            rsn = next((i for i in range(main + 1, stop) if len(st[i]) > 60 and rx.search(st[i][:300])), None)
-            if rsn is not None:
+        for lo, hi in ((start, stop), (start, full_stop)):
+            for rx in (_SEC_REASON, _SEC_REASON2):
+                rsn = next((i for i in range(lo, hi) if len(st[i]) > 60 and rx.search(st[i][:300])), None)
+                if rsn is not None:
+                    break
+            if rsn is not None or hi == stop == full_stop:
                 break
     if rsn is not None and not any(x[0] == rsn for x in out):
         out.append((rsn, "reason", None, False))
-    if close is not None and close > max(x[0] for x in out):
+    if close is not None and close > max(x[0] for x in out if x[1] not in ("sub", "sub2")):   # a तपसिल may follow the signatures
         out.append((close, "close", None, False))
     out.sort(key=lambda x: x[0])
     # one part per line, nothing empty
@@ -841,7 +900,7 @@ def _annotated(c):
         hn = hn_l[i]
         if i in starts:
             k = starts[i]
-            if secs[k][1] in ("main", "sub"):
+            if secs[k][1] in ("main", "sub", "sub2"):
                 e = '<span class="ft-head">%s</span>' % e      # the judgement's own heading line, set a little stronger
             e = '<span class="ft-sec" id="s-%d" data-k="%d"></span>%s' % (k, k, e)
         q = quoted.get(i)
@@ -928,6 +987,21 @@ def pdf_name(c):
     return "-".join(bits)
 
 
+def _scan_citers(cid, ix):
+    """[(cases.id, sure)] of later judgements citing this court-website judgement: a scan has no नि.नं., so only
+    those citing it by the parties' names (nkp/namecites.py), newest first like a text judgement's list."""
+    from . import db
+    try:
+        con = db.connect()
+        rows = con.execute("SELECT case_id, MAX(sure) FROM name_cites WHERE target=? AND case_id<>? GROUP BY case_id", (cid, cid)).fetchall()
+        con.close()
+    except Exception:
+        return []
+    out = [(r[0], bool(r[1])) for r in rows if r[0] in ix["by_id"]]
+    out.sort(key=lambda x: -ix["by_id"][x[0]]["order"])
+    return out
+
+
 def render_scan(c):
     """A judgement from the Supreme Court's website: the court's title, its scanned pages, and what links to it."""
     from nkp.scweb import shown
@@ -946,21 +1020,35 @@ def render_scan(c):
         _fact("स्रोत", "Source", '<a href="%s" target="_blank" rel="noopener">supremecourt.gov.np</a> <span class="en" lang="en">(not in Nepal Kanoon Patrika as far as NajirKosh can tell, so it has no नि.नं.)</span>' % E(c["url"])),
         _fact("पृष्ठ", "Pages", ne(n) if n else ""),
     ])
-    refs = [k["decision_no"] for k in c.get("cited") or [] if ix["by_dn"].get(k["decision_no"])]
-    names = subjects([ix["by_dn"][d][0] for d in refs])
-    lis = "".join('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a></li>' % (
-        dn_path(d), ix["by_dn"][d][0], ne(d), E(names.get(ix["by_dn"][d][0]) or "")) for d in refs)
+    # the side lists, in the same order and look as a text judgement's (render_case): Precedents it cites, Later
+    # judgements citing it, each with its count, year and (put in by static/viewer.js) a ↓ to where it is cited.
+    # Laws it names and Questions for decision were dropped 2026-12-21 (Suyog: the Contents has the questions). A short line under a list says when a program found it (2026-12-21).
     from . import namecites
+    refs = []
+    for k in c.get("cited") or []:
+        if ix["by_dn"].get(k["decision_no"]) and k["decision_no"] not in refs:
+            refs.append(k["decision_no"])
     more = [x for x in namecites.targets(cid) if x[0] in ix["by_id"] and x[1] not in refs]     # uncertain, or without a नि.नं.
-    names = subjects([x[0] for x in more])
-    lis += "".join('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s</li>' % (
-        case_path(i), i, ne(d or ""), E(names.get(i) or ""), "" if sure else _uncertain("Only the parties' names match")) for i, d, sure in more)
-    laws = "".join("<li>%s</li>" % E(a) for a in c.get("acts") or [])
-    aside = ""
-    if lis:
-        aside += ('<section class="vw-list"><h2><span lang="ne">उद्धृत नजिरहरू</span> <span class="en" lang="en">Precedents it cites</span>%s</h2><ul>%s</ul></section>' % (machine, lis))
-    if laws:
-        aside += ('<section class="vw-list"><h2><span lang="ne">कानूनहरू</span> <span class="en" lang="en">Laws it names</span>%s</h2><ul>%s</ul></section>' % (machine, laws))
+    citers = _scan_citers(cid, ix)
+    names = subjects([ix["by_dn"][d][0] for d in refs] + [x[0] for x in more] + [x[0] for x in citers])
+
+    def case_li(i, sure=True):
+        r = ix["by_id"][i]
+        y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
+        return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s</li>' % (
+            case_path(i), i, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(i) or ""), y,
+            "" if sure else _uncertain("Only the parties' names match"))
+    cites_li = [case_li(ix["by_dn"][d][0]) for d in refs] + [case_li(i, sure) for i, d, sure in more]
+    citers_li = [case_li(i, sure) for i, sure in citers]
+    by_machine = '<p class="meta vw-machine" lang="en">Found by a program in the scanned pages, so some may be missing or wrong.</p>'
+
+    def block(ne_t, en_t, items, note=""):
+        if not items:
+            return ""
+        return ('<section class="vw-list"><h2><span lang="ne">%s</span> <span class="en" lang="en">%s</span> <span class="count">%s</span></h2>'
+                '<ul>%s</ul>%s</section>' % (ne_t, en_t, ne(len(items)), "".join(items), note))
+    aside = (block("उद्धृत नजिरहरू", "Precedents it cites", cites_li, by_machine)
+             + block("पछि उद्धृत गर्ने फैसलाहरू", "Later judgements citing it", citers_li))
     summ = (c.get("principles") or [{}])[0].get("text") or ""
     summ_html = ('<section class="vw-scsum"><h2><span lang="ne">अदालतको वेबसाइटमा लेखिएको सार</span> <span class="en" lang="en">The court website\'s own summary</span></h2>'
                  '<p lang="ne">%s</p></section>' % E(summ)) if summ else ""
@@ -1503,6 +1591,10 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
     @app.route("/c/<int:cid>")
     def case_by_id(cid):
         p = case_path(cid)
+        if not p:
+            from .scweb import shown
+            to = shown.moved(cid) if shown.is_sc(cid) else None      # NKP has published it since
+            p = case_path(to) if to else None
         if not p:
             abort(404)
         return redirect(p, 301)

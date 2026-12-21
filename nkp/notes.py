@@ -62,23 +62,36 @@ def _row(r):
 
 
 def _moved():
-    """{scanned judgement: the nkp.gov.np one that has since replaced it}: its notes go along (static/reader.js finds the
-    highlighted words in the new text where it can; a pin is listed with its note)."""
-    con = db.connect()
+    """{scanned judgement: the nkp.gov.np one that has since replaced it}: its notes go along (nkp/scweb/carry.py
+    places them in the new text where it can; static/reader.js lists the rest as not placed)."""
     try:
-        return dict(con.execute("SELECT id, moved_to FROM sc_docs WHERE moved_to IS NOT NULL").fetchall())
-    except sqlite3.OperationalError:
+        from .scweb import carry
+        return carry.moves()
+    except Exception:
         return {}
-    finally:
-        con.close()
 
 
 def for_case(case_id):
-    ids = [case_id] + [a for a, b in _moved().items() if b == case_id]
+    """The judgement's highlights and notes; with those made on the court's scan of it before nkp.gov.np published it
+    (from_scan: the scan's id), each placed again in NKP's text where it can be (nkp/scweb/carry.py: anchor, or
+    unplaced, which the viewer lists as kept but not placed). None is ever dropped."""
+    old = [a for a, b in _moved().items() if b == case_id]
+    ids = [case_id] + old
     with _lock:
         con = _con()
         rows = [_row(r) for r in con.execute("SELECT * FROM notes WHERE case_id IN (%s) ORDER BY start" % ",".join("?" * len(ids)), ids)]
         con.close()
+    if old:
+        for r in rows:
+            if r["case_id"] != case_id:
+                r["from_scan"] = r["case_id"]
+        try:
+            from .scweb import carry
+            carry.place(rows, case_id)
+        except Exception:                   # placing is a help: without it they are listed, never lost
+            for r in rows:
+                if r.get("from_scan"):
+                    r.setdefault("unplaced", True)
     return rows
 
 
@@ -89,7 +102,8 @@ def all_notes():
         con.close()
     moved = _moved()
     for r in rows:
-        r["case_id"] = moved.get(r["case_id"], r["case_id"])
+        if r["case_id"] in moved:
+            r["from_scan"], r["case_id"] = r["case_id"], moved[r["case_id"]]
     return rows
 
 
@@ -97,8 +111,12 @@ def counts():
     """{case id: number of highlights} for every judgement with any."""
     with _lock:
         con = _con()
-        out = dict(con.execute("SELECT case_id, COUNT(*) FROM notes GROUP BY case_id").fetchall())
+        rows = con.execute("SELECT case_id, COUNT(*) FROM notes GROUP BY case_id").fetchall()
         con.close()
+    moved, out = _moved(), {}
+    for cid, n in rows:
+        cid = moved.get(cid, cid)
+        out[cid] = out.get(cid, 0) + n
     return out
 
 

@@ -50,20 +50,41 @@ def _clip(x):
     return 0.0 if x != x else max(0.0, min(1.0, x))
 
 
+def _moves():
+    """{court-website scan: the nkp.gov.np judgement that has replaced it}: a place kept on the scan (counted in pages)
+    carries on in NKP's text at about the same point."""
+    try:
+        from .scweb import carry
+        return carry.moves()
+    except Exception:
+        return {}
+
+
 def get(case_id):
+    old = [a for a, b in _moves().items() if b == case_id]
     with _lock:
         con = _con()
         r = con.execute("SELECT * FROM reading WHERE case_id=?", (case_id,)).fetchone()
+        o = None if r or not old else con.execute(
+            "SELECT * FROM reading WHERE case_id IN (%s) ORDER BY updated DESC" % ",".join("?" * len(old)), old).fetchone()
         con.close()
+    if o:
+        return dict(_row(o), case_id=case_id, from_scan=o["case_id"])
     return _row(r) if r else None
 
 
 def recent(limit=20):
     with _lock:
         con = _con()
-        rows = [_row(r) for r in con.execute("SELECT * FROM reading ORDER BY updated DESC LIMIT ?", (limit,))]
+        rows = [_row(r) for r in con.execute("SELECT * FROM reading ORDER BY updated DESC LIMIT ?", (limit + 10,))]
         con.close()
-    return rows
+    mv, out, seen = _moves(), [], set()
+    for r in rows:                       # a scan NKP has since published: listed as NKP's judgement, once
+        r["case_id"] = mv.get(r["case_id"], r["case_id"])
+        if r["case_id"] not in seen:
+            seen.add(r["case_id"])
+            out.append(r)
+    return out[:limit]
 
 
 DONE = 0.985        # read to the end (the viewer counts the bottom of the page as the end)
@@ -76,7 +97,11 @@ def progress_map():
         con = _con()
         rows = con.execute("SELECT case_id, furthest FROM reading").fetchall()
         con.close()
-    return {r[0]: {"pct": int(round(r[1] * 100)), "done": r[1] >= DONE} for r in rows}
+    mv, best = _moves(), {}
+    for cid, far in rows:
+        cid = mv.get(cid, cid)
+        best[cid] = max(best.get(cid, 0), far)
+    return {k: {"pct": int(round(v * 100)), "done": v >= DONE} for k, v in best.items()}
 
 
 def save(case_id, pos, furthest=None, section="", updated=None):

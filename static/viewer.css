@@ -103,6 +103,7 @@ a.ft-cite:hover { text-decoration-color: var(--ink); }
 .vw-list li { font-size: 14px; line-height: 1.5; padding: 6px 0; border-bottom: 1px solid var(--rule); }
 .vw-list li a { text-decoration: none; } .vw-list li a:hover { text-decoration: underline; }
 .vw-list .jump { color: var(--ink-3); margin-left: 4px; }
+.vw-list .vw-machine { margin: 8px 0 0; font-size: 12px; line-height: 1.5; }
 
 .vw-cases li { padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 16px; }
 .vw-cases a { text-decoration: none; } .vw-cases a:hover { text-decoration: underline; }
@@ -220,6 +221,25 @@ a.ft-cite:hover { text-decoration-color: var(--ink); }
 .vw-toc li a:hover { color: var(--ink); text-decoration: underline; }
 .vw-toc li .own { font-family: var(--serif); color: var(--ink); }
 .vw-toc li.k-opinion, .vw-toc li.k-sub, .vw-toc li.k-reason { padding-left: 26px; }
+.vw-toc li.k-sub2 { padding-left: 38px; }   /* a pleading or earlier order under a part (2026-12-21) */
+.vw-toc li.k-sub2 a { font-size: 13px; padding: 3px 0; }
+/* the section markers in the PDF, when ticked at Download as PDF (viewer.js najirKoshPartsPdf, 2026-12-21): print only */
+.pdf-opt { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
+.pdf-opt input { margin-top: 3px; flex: none; }
+.pdf-toc, .ft-seclab { display: none; }
+@media print {
+  html.pdf-parts .pdf-toc { display: block; margin: 6px 0 14px; padding: 6px 0 8px; border-top: 1px solid #bbb; border-bottom: 1px solid #bbb; font-family: var(--grotesk); }
+  .pdf-toc h2 { font-size: 12pt; margin: 0 0 4px; }
+  .pdf-toc ol { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 24px; }
+  .pdf-toc li { font-size: 9pt; line-height: 1.45; padding: 1px 0; break-inside: avoid; }
+  .pdf-toc li.k-opinion, .pdf-toc li.k-sub, .pdf-toc li.k-reason, .pdf-toc li.k-issue { padding-left: 10px; }
+  .pdf-toc li.k-sub2 { padding-left: 20px; font-size: 8.5pt; }
+  .pdf-toc li .own { font-family: var(--serif); }
+  .pdf-toc a { color: inherit; text-decoration: none; }
+  .pdf-toc p { font-size: 7.5pt; color: #555; margin: 4px 0 0; }
+  html.pdf-parts .ft-seclab { display: block; font-family: var(--grotesk); font-size: 8.5pt; letter-spacing: .02em; color: #555;
+    border-top: 1px solid #ccc; padding-top: 3px; margin-top: 8px; break-after: avoid; }
+}
 .vw-toc li::before { content: ""; position: absolute; left: -6px; top: 12px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--rule-strong); background: var(--paper); }
 .vw-toc li.read { border-left-color: var(--ink-2); }
 .vw-toc li.read::before { background: var(--ink-2); border-color: var(--ink-2); }
@@ -418,3 +438,7 @@ a.ft-cite:hover { background: color-mix(in srgb, var(--nn-bg) 85%, transparent);
 .rd-selbar .sb-unsure { flex-basis: 100%; font: 12px/1.4 var(--grotesk); color: var(--gold); padding: 2px 4px; }
 .scan .vw-toc li .meta { white-space: nowrap; }
 @media print { .pg-poor { display: none; } }
+
+/* a scanned judgement: the reading strip sits in the page bar as its top row (both are sticky at the top) */
+.st-bar.has-progress { flex-wrap: wrap; row-gap: 6px; padding-top: 0; }
+.st-bar.has-progress > .vw-progress { position: static; order: -1; flex-basis: 100%; margin: 0; }
