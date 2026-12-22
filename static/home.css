@@ -102,11 +102,13 @@ html[lang="ne"] .home .hero .ne-line { display: none; }   /* in Nepali the headi
 .try[hidden] { display: none; }
 .try-head { grid-column: 1 / -1; font-family: var(--mono); font-size: 11.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 4px; }
 .try-lab { font-family: var(--grotesk); font-size: 12.5px; color: var(--ink-3); padding-top: 5px; }
-.try-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.try-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .sug { border: 1px solid var(--rule-strong); background: transparent; color: var(--ink); font-family: var(--sans); font-size: 14.5px; padding: 4px 12px; cursor: pointer;
   text-decoration: none; line-height: 1.6; transition: border-color .15s, background .15s, color .15s; }
 .sug:hover { border-color: var(--ink); background: var(--ink); color: var(--paper); }
-.sug.mono { font-family: var(--mono); font-size: 13px; }
+.sug small { font-family: var(--grotesk); font-size: 11.5px; color: var(--ink-3); margin-left: 4px; }
+.sug:hover small { color: inherit; }
+.sug .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- sections ---------- */
 .sec { padding: 72px 0; border-top: 1px solid var(--rule); }
@@ -216,7 +218,12 @@ body.leaving .hsearch { transform: translateY(-6px); transition: transform .22s 
   .hsearch button { padding: 0 16px; }
   .hsearch button .lbl { display: none; }
   .try { grid-template-columns: 1fr; row-gap: 6px; }
-  .try-lab { padding-top: 10px; }
+  .try { margin-top: 32px; }
+  .try-lab { padding-top: 8px; }
+  .try-row { gap: 6px; }
+  .try-row .sug { font-size: 13.5px; padding: 4px 9px; }
+  .try-row .sug small { font-size: 11px; margin-left: 2px; }
+  .try-row .sug:nth-child(n+4) { display: none; }      /* three to a row, so the list stays short */
   .cards { grid-template-columns: 1fr; }
   .card { border-right: 0; border-bottom: 1px solid var(--rule); min-height: 0; }
   .sec { padding: 52px 0; }

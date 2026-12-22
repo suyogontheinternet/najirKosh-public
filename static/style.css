@@ -362,7 +362,7 @@ body.fs #detail #keybox .sectitle { margin-top: 4px; }
 .ft-law.sec.unclear { cursor: help; text-decoration-style: dashed; text-decoration-thickness: 1px; background: none; }
 /* linked, but the law or the kind of section is NajirKosh's reading (nkp/seclink.py): dotted, with a "?" */
 .ft-law.sec.guess { text-decoration-style: dotted; }
-.ft-law.sec.guess::after { content: "?"; font-size: .75em; vertical-align: super; opacity: .7; }
+.ft-law.sec.guess::after, .ft-cite.guess::after { content: "?"; font-size: .75em; vertical-align: super; opacity: .7; }
 .ft-quoted { box-shadow: inset 3px 0 0 var(--gold); background: color-mix(in srgb, var(--gold) 9%, transparent); }
 .ft-qtag { display: inline-block; font-family: var(--mono); font-size: 10.5px; color: var(--gold); border: 1px solid var(--gold); padding: 0 5px; margin-right: 6px; vertical-align: 2px; }
 .jumpgroup { margin: 6px 0 0; border-top: 0; padding-top: 0; }
@@ -792,6 +792,11 @@ body.phone .crumbs .crumb.home { padding: 8px; margin: -8px -2px -8px -8px; }   
 .matchbox { margin: 14px 0 4px; border: 1px solid var(--rule); border-left: 3px solid var(--olive); background: var(--surface); padding: 8px 14px 10px 16px; }
 .matchbox .rlabel { display: flex; align-items: center; gap: 8px; justify-content: space-between; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
 .matchbox .mtext { font-family: var(--serif); font-size: 15px; line-height: 1.7; margin-top: 4px; }
+.scmatch.hidden { display: none; }
+.scpages { font-size: 13px; line-height: 1.9; margin-top: 4px; } .scpages a { font-family: var(--mono); padding: 1px 6px; border: 1px solid var(--rule); text-decoration: none; color: var(--ink); }
+.scpages a:hover { border-color: var(--ink); } .scpages details { display: inline; } .scpages summary { display: inline; cursor: pointer; }
+.scstrip { position: relative; display: none; overflow: hidden; margin-top: 8px; border: 1px solid var(--rule); background: #fff; } .scstrip.on { display: block; }
+.scstrip img { position: absolute; left: 0; width: 100%; height: auto; } .scstrip i { position: absolute; background: rgba(255, 170, 40, .45); mix-blend-mode: multiply; }
 .hitnav { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 6px; padding: 4px 0; background: var(--surface); font-size: 12px; color: var(--ink-2); }
 .hitnav .hitpos { min-width: 70px; }
 .fulltext mark.cur { outline: 2px solid var(--red); outline-offset: 1px; }
@@ -951,3 +956,15 @@ body.phone .rajoin { padding: 10px 9px; }
 
 /* a judgement from the Supreme Court's website, not NKP */
 .scmark { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; color: var(--ink-2); white-space: nowrap; }
+
+/* summaries from the Supreme Court Bulletin (static/bulletins.js) */
+.bulbox { margin-top: 14px; border-top: 1px solid var(--rule-strong); padding-top: 8px; }
+.bulbox summary { cursor: pointer; font-family: var(--grotesk); font-size: 13px; font-weight: 600; }
+.bulbox summary span { font-weight: 400; color: var(--ink-2); } .bulbox summary b { font-family: var(--mono); font-weight: 500; color: var(--red); margin-left: 4px; }
+.bulbox ol { list-style: none; margin: 4px 0; padding: 0; }
+.bulbox li { padding: 8px 0; border-bottom: 1px dashed var(--rule-strong); cursor: pointer; line-height: 1.4; }
+.bulbox li b { display: block; font-size: 13.5px; } .bulbox li:hover b, .bulbox li:focus-visible b { text-decoration: underline; text-underline-offset: 3px; }
+.bulbox ol li .bulhit { font-family: var(--serif); font-size: 13px; line-height: 1.65; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bulbox .bulhit mark { background: linear-gradient(transparent 55%, var(--hl-sec) 55%); color: var(--ink); }
+.bulbox li span { display: block; font-size: 12px; } .bulbox li small { font-family: var(--mono); font-size: 10.5px; color: var(--ink-2); }
+.bultext { font-family: var(--serif); font-size: 15px; line-height: 1.85; overflow-wrap: anywhere; } .bultext p { margin: 0 0 10px; }

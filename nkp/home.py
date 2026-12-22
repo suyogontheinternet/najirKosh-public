@@ -80,9 +80,11 @@ def suggestions():
     for path in (SUGGESTIONS, SUGGESTIONS_SHIPPED):
         try:
             with open(path, encoding="utf-8") as f:
-                return json.load(f)
+                d = json.load(f)
         except (OSError, ValueError):
             continue
+        if isinstance(d, dict) and d.get("rows"):      # (a file from before the rows by area of law is passed over)
+            return d
     return None
 
 

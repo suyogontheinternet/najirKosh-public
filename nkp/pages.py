@@ -248,11 +248,14 @@ def _cache_key():
     # running older code (one not restarted after an update) must not file its pages under the newer code's key
     parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
     parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "garbled.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
-    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"))]   # how sections and parties are read
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"), os.path.join("bulletins", "cite.py"), os.path.join("bulletins", "links.py"), os.path.join("bulletins", "shown.py"))]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(_content(os.path.join(HERE, "printed_brackets.json")))      # brackets read off the printed magazine
     parts.append(_content(os.path.join(HERE, "english_readings.json")))      # readings of garbled English (nkp/garbled.py)
+    parts.append(_content(os.path.join(HERE, "bulletins", "issues.json")))   # which bulletin PDF is which issue
+    from .bulletins import store as _bs
+    parts.append(_content(_bs.DB))                                           # and the summaries, which a judgement links to
     parts.append(site_url())
     return "|".join(parts)
 
@@ -299,7 +302,13 @@ def cached(name, build):
     tmp = path + ".%d.tmp" % threading.get_ident()
     with open(tmp, "wb") as f:
         f.write(data)
-    os.replace(tmp, path)
+    try:
+        os.replace(tmp, path)
+    except PermissionError:         # Windows: somebody opening the same page at this moment holds the file
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
     return data
 
 
@@ -789,6 +798,8 @@ def _annotated(c):
         by_line.setdefault(x["line"], []).append(dict(x, type="law", k=k))
     for x in mk.get("unnumbered") or []:
         by_line.setdefault(x["line"], []).append(dict(x, type="ref"))
+    for x in mk.get("bulletins") or []:
+        by_line.setdefault(x["line"], []).append(dict(x, type="bulletin"))
     for x in mk.get("garbled") or []:
         by_line.setdefault(x["line"], []).append(dict(x, type="garbled"))
     quoted = {q["line"]: q["n"] for q in mk.get("quoted") or []}
@@ -812,7 +823,7 @@ def _annotated(c):
         """The line's text from lo to hi with its marks (only marks wholly inside; issue_range() keeps cuts outside marks)."""
         hi = len(line) if hi is None else hi
         spans = sorted((x for x in by_line.get(i, []) if x["start"] >= lo and x["end"] <= hi),
-                       key=lambda s: (s["start"], 0 if s["type"] == "cite" else 1))
+                       key=lambda s: (s["start"], 0 if s["type"] == "cite" else 0.5 if s["type"] == "bulletin" else 1))
         out, pos = [], lo
         for sp in spans:
             if sp["start"] < pos:
@@ -822,6 +833,12 @@ def _annotated(c):
             if sp["type"] == "ref":
                 out.append('<span class="ft-cite ext nonum" title="A Nepal Kanoon Patrika reference without a decision number '
                            '(नि.नं.), so which judgement it means can\'t be told">%s</span>' % txt)
+            elif sp["type"] == "bulletin":      # the court's fortnightly bulletin (nkp/bulletins/cite.py)
+                if sp.get("url"):
+                    out.append('<a class="ft-cite bul%s" href="%s"%s title="%s">%s</a>'
+                               % (" guess" if sp.get("guess") else "", E(sp["path"]), in_run(i, sp), E(sp["title"]), txt))
+                else:
+                    out.append('<span class="ft-cite ext nonum" title="%s">%s</span>' % (E(sp["title"]), txt))
             elif sp["type"] == "garbled" and not re.search("[\u0900-\u097f]", line[sp["start"]:sp["end"]]):
                 out.append(txt)                 # only a bracket or a comma left between two linked treaties: plain text
             elif sp["type"] == "garbled":       # English in Devanagari signs: as the page has it, its reading on tap (viewer.js)
@@ -963,6 +980,12 @@ def _fact(label_ne, label_en, value):
     return '<div><dt><span lang="ne">%s</span> <span lang="en" class="en">%s</span></dt><dd>%s</dd></div>' % (label_ne, label_en, value)
 
 
+def bulletin_fact(c):
+    """The court's own short summary of this judgement in its bulletin, when there is one (nkp/bulletins)."""
+    return _fact("बुलेटिन सारांश", "Court's summary", " · ".join(
+        '<a href="%s">%s</a>' % (E(b["path"]), E(b["cite"])) for b in c.get("bulletins") or []))
+
+
 def _uncertain(text):
     return ' <span class="unc" title="%s">uncertain</span>' % E(text)
 
@@ -1004,7 +1027,7 @@ def _scan_citers(cid, ix):
 
 def render_scan(c):
     """A judgement from the Supreme Court's website: the court's title, its scanned pages, and what links to it."""
-    from nkp.scweb import shown
+    from nkp.scweb import marks, shown
     cid, sc, path, ref = c["id"], c["sc"], case_path(c["id"]), nkp_ref(c)
     ix = index()
     n = sc.get("pages") or 0
@@ -1019,6 +1042,7 @@ def render_scan(c):
         _fact("इजलास", "Bench", E(c["bench"]) + machine if c.get("bench") else ""),
         _fact("स्रोत", "Source", '<a href="%s" target="_blank" rel="noopener">supremecourt.gov.np</a> <span class="en" lang="en">(not in Nepal Kanoon Patrika as far as NajirKosh can tell, so it has no नि.नं.)</span>' % E(c["url"])),
         _fact("पृष्ठ", "Pages", ne(n) if n else ""),
+        bulletin_fact(c),
     ])
     # the side lists, in the same order and look as a text judgement's (render_case): Precedents it cites, Later
     # judgements citing it, each with its count, year and (put in by static/viewer.js) a ↓ to where it is cited.
@@ -1066,11 +1090,12 @@ def render_scan(c):
         # the pages are here: the button swaps the two in place (static/viewer.js). Otherwise it opens the court's own PDF
         swap = ('<button class="btn primary" type="button" id="scanswap" aria-controls="scanpages scantext" hidden>Show the text</button>' if sc.get("local")
                 else '<a class="btn primary" href="%s" target="_blank" rel="noopener">Show the PDF ↗</a>' % E(c["url"]))
+        note = ("<b>Text taken from the court's own PDF by a program; it could have mistakes.</b> Quote only from the PDF. […] marks what could not be read." if marks.exact(cid)
+                else "<b>Scanned text read by AI; it could be wrong.</b> Check it with the PDF before relying on it or quoting it. […] marks what could not be read.")
         # the pages come first (2026-12-17); static/viewer.js fetches what to mark on them from /api/court-marks
-        body = ('<div class="st-bar" lang="en">%s<label class="pg-sw" id="pgsw" hidden title="Laws, sections, cited judgements and questions for decision marked on the pages"><input type="checkbox" id="pgmarks" checked> Highlights</label><span id="dict-slot"></span><button class="btn small" type="button" id="pgtoc" hidden>Contents</button><span class="fs hidden" id="fs" role="group" aria-label="Text size"><button type="button" data-fs="-1" title="Smaller text" aria-label="Smaller text">A−</button><button type="button" data-fs="1" title="Larger text" aria-label="Larger text">A+</button></span></div>'
-                '<div id="scantext"%s><p class="vw-note st-note" role="note" lang="en"><b>Scanned text read by AI; it could be wrong.</b> '
-                'Check it with the PDF before relying on it or quoting it. […] marks what could not be read.</p><div class="scantext" lang="ne">%s</div></div>'
-                '%s' % (swap, " hidden" if sc.get("local") else "", text_html, '<div id="scanpages">%s</div>' % pages_html if sc.get("local") else ""))
+        body = ('<div class="st-bar" lang="en">%s<label class="pg-sw" id="pgsw" hidden title="Laws, sections, cited judgements and questions for decision marked on the pages"><input type="checkbox" id="pgmarks" checked> Highlights</label><span id="dict-slot"></span>%s<button class="btn small" type="button" id="pgtoc" hidden>Contents</button><span class="fs hidden" id="fs" role="group" aria-label="Text size"><button type="button" data-fs="-1" title="Smaller text" aria-label="Smaller text">A−</button><button type="button" data-fs="1" title="Larger text" aria-label="Larger text">A+</button></span></div>'
+                '<div id="scantext"%s><p class="vw-note st-note" role="note" lang="en">%s</p><div class="scantext" lang="ne">%s</div></div>'
+                '%s' % (swap, '<button class="btn small" type="button" id="pgfind" title="Find a word on the scanned pages (/)" hidden>⌕ Find</button>' if sc.get("local") else "", " hidden" if sc.get("local") else "", note, text_html, '<div id="scanpages">%s</div>' % pages_html if sc.get("local") else ""))
     cite_text = ((c.get("party_line") or "") + ", " if c.get("party_line") else "") + "सर्वोच्च अदालत, " + ref
     head = f"""<article class="judgement scan" data-case="{cid}" data-no="">
 <header class="vw-head">
@@ -1094,7 +1119,8 @@ def render_scan(c):
 <aside class="vw-side">{aside}</aside>
 </div>
 </article>
-<script defer src="/static/pdfnotes.js?v={_asset_v('pdfnotes.js')}"></script>"""
+<script defer src="/static/pdfnotes.js?v={_asset_v('pdfnotes.js')}"></script>
+<script defer src="/static/scanfind.js?v={_asset_v('scanfind.js')}"></script>"""
     desc = cut(summ or c.get("subject") or "")
     work = {"@context": "https://schema.org", "@type": "CreativeWork", "name": c.get("subject") or ref, "identifier": ref,
             "url": site_url() + path, "inLanguage": "ne", "author": COURT, "isBasedOn": c["url"]}
@@ -1153,6 +1179,7 @@ def render_case(c, row_to_case=None):
     ])
     facts += _fact("अदालतको प्रति", "Court's own copy", " · ".join(
         '<a href="%s" target="_blank" rel="noopener">PDF, supremecourt.gov.np ↗</a>' % E(u) for u in c.get("court_pdf") or []))
+    facts += bulletin_fact(c)
     out = _fact("परिणाम", "Outcome", E(c.get("site_outcome") or ""))
     if out and 'gl-out' in glance_html:     # shown in "Holding at a glance" instead; still printed (that box isn't)
         out = out.replace("<div>", '<div class="fact-dup">', 1)
@@ -1597,7 +1624,8 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
             p = case_path(to) if to else None
         if not p:
             abort(404)
-        return redirect(p, 301)
+        q = request.query_string.decode("ascii", "ignore")      # ?hl=: the words to mark there
+        return redirect(p + ("?" + q if q else ""), 301)
 
     @app.route("/notes")
     def my_notes():

@@ -16,6 +16,14 @@ _state = {"mtime": None, "terms": {}, "vocab": set(), "stop": set()}
 SRC_LABEL = {"list": "word list", "court": "as the judgements write it", "dict": "Law Commission dictionary",
              "fix": "added by hand", "related": "a related term, added by hand", "form": "another form of the word", "spelling": "spelled differently in the source", "built": "put together word by word"}
 DEFAULT_STOP = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "by", "with", "at", "as", "is", "be", "from"}
+# the small words of a question ("can a daughter claim partition through her mother"): never a word to look for in
+# Nepali judgements, and never romanized Nepali ("can" is not चाचान)
+QUESTION_WORDS = set("""can could may might shall should would must do does did has have had was were are been being am
+    what when where which who whom whose why how whether if then than that this these those there it its he she him his
+    her they them their our your you we my me not no nor but so such any some all each every either neither only also
+    through during under over upon into onto between among within without against about before after above below until
+    because while per via""".split())
+FIXES = os.path.join(ROOT, "nkp", "en_terms_fixes.json")
 
 
 def _load():
@@ -28,10 +36,34 @@ def _load():
             with open(PATH, encoding="utf-8") as f:
                 d = json.load(f)
             _state.update({"mtime": mt, "terms": d.get("terms") or {}, "vocab": set(d.get("vocab") or ()),
-                           "stop": set(d.get("stop") or DEFAULT_STOP)})
+                           "stop": set(d.get("stop") or DEFAULT_STOP) | QUESTION_WORDS})
+            _apply_fixes()
         except (OSError, ValueError):
             pass
     return _state
+
+
+def _apply_fixes():
+    """The hand-made corrections (nkp/en_terms_fixes.json) on top of the table, so that a new pair works without
+    building the table again (the same rules as nkp/english_build.py: an added pair is sure and comes first)."""
+    try:
+        with open(FIXES, encoding="utf-8") as f:
+            fixes = json.load(f)
+    except (OSError, ValueError):
+        return
+    terms = _state["terms"]
+    for en, ne in fixes.get("drop", []):
+        k = key(en)
+        terms[k] = [it for it in terms.get(k, ()) if it[0] != ne]
+        if not terms[k]:
+            del terms[k]
+    added = {}
+    for en, ne in fixes.get("add", []):
+        added.setdefault(key(en), []).append(ne)
+        _state["vocab"].update(w for w in key(en).split() if len(w) >= 3)
+    for k, nes in added.items():
+        old = [it for it in terms.get(k, ()) if it[0] not in nes and (it[2] or it[1] == "related")]
+        terms[k] = [[ne, "fix", 1] for ne in nes] + old
 
 
 def ready():
@@ -110,11 +142,17 @@ def near(w):
     return _near.get(w)
 
 
+# people of a family: in Nepali they are not put right before the next noun ("daughter partition" is छोरीको अंश or
+# अंशमा छोरी, hardly ever "छोरी अंश"), so such a line is searched word by word
+PEOPLE = {"daughter", "daughters", "son", "sons", "mother", "father", "parents", "husband", "wife", "wives", "widow",
+          "sister", "sisters", "brother", "brothers", "girl", "woman", "child", "children", "grandmother", "granddaughter"}
+
+
 def phrase(q, exists=None, limit=8):
     """A phrase not in the table, put together from its words ("heinous crime" -> जघन्य + अपराध/कसुर).
     exists(nepali phrase) -> bool keeps only phrases the judgements really use. Returns [{"t","src","sure"}]."""
     words = [w for w in key(q).split() if not is_stop(w)]
-    if not 2 <= len(words) <= 3:
+    if not 2 <= len(words) <= 3 or PEOPLE & set(words):
         return []
     per = []
     for w in words:

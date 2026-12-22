@@ -22,6 +22,7 @@ EXE = os.environ.get("TESSERACT", r"C:\Program Files\Tesseract-OCR\tesseract.exe
 DATA = os.path.join(store.DIR, "tessdata_fast")   # 10x faster than tessdata_best and as accurate on these scans (2026-12-16)
 LANG = "nep+eng"
 ENGINE = "tesseract 5.4 fast, re-read"      # pages with another engine name were read the older way: see run()
+OWN_LETTERS = "the PDF's own letters"         # read exactly by digital.py (a PDF made on a computer): left alone here
 GOOD = 0.93
 UNREAD = "[…]"
 UNEVEN = ("-c", "thresholding_method=2")     # black and white decided patch by patch: for pages photographed in poor light,
@@ -260,7 +261,7 @@ def run(ids=None, weak=False):
     q = "SELECT * FROM docs WHERE status='ok' AND file LIKE '%.pdf' AND "
     rows = con.execute(q + ("id IN (%s)" % ",".join(map(str, ids)) if ids else "kind='faisala'") + " ORDER BY id").fetchall()
     for r in rows:
-        done = {x[0] for x in con.execute("SELECT page FROM ocr WHERE doc_id=? AND engine=?" + (" AND conf>=70" if weak else ""), (r["id"], ENGINE))}
+        done = {x[0] for x in con.execute("SELECT page FROM ocr WHERE doc_id=? AND engine IN (?,?)" + (" AND conf>=70" if weak else ""), (r["id"], ENGINE, OWN_LETTERS))}
         todo = [n for n in range(r["pages"]) if n not in done]
         if not todo:
             continue

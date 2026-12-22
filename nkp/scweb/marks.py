@@ -48,6 +48,12 @@ def _words(cid):
         con.close()
 
 
+def exact(cid):
+    """True when (nearly) all its pages come from a PDF made on a computer, whose letters were read exactly (digital.py)."""
+    ws = _words(cid)
+    return bool(ws) and sum(bool(w) and len(w[0]) > 6 for w in ws.values()) >= 0.9 * len(ws)
+
+
 def ready(cid):
     """How many of its pages have places so far."""
     return len(_words(cid))
@@ -145,10 +151,14 @@ def words(cid, page):
     con = db.connect()
     r = con.execute("SELECT text FROM sc_text WHERE id=? AND page=?", (cid, page)).fetchone()
     con.close()
-    ws = _words(cid).get(page)
-    if not r or not ws:
+    return _placed(r[0] or "" if r else "", _words(cid).get(page))
+
+
+def _placed(text, ws, check=True):
+    """check: say which words may be misread (it takes most of the time, and Find has no use for it)."""
+    if not text or not ws:
         return []
-    toks, tall = (r[0] or "").split(), _heights(ws)
+    toks, tall = text.split(), _heights(ws)
     out, used = [], set()
     for t, j in zip(toks, _align(toks, ws)):
         if j is None or j in used:
@@ -156,8 +166,51 @@ def words(cid, page):
             continue
         used.add(j)
         w, (top, foot) = ws[j], tall[ws[j][5]]
-        out.append([t, w[1] / 100, round(top / 100, 2), round((w[3] - w[1]) / 100, 2), round((foot - top) / 100, 2), w[5], int(_unsure(t, w[0]))])
+        out.append([t, w[1] / 100, round(top / 100, 2), round((w[3] - w[1]) / 100, 2), round((foot - top) / 100, 2), w[5], int(check and len(w) < 7 and _unsure(t, w[0]))])       # a 7th: not read by OCR (digital.py)
     return out
+
+
+_read = {}           # {(case, the database's date): its pages ready for searching}, the last few judgements
+
+
+def find(cid, groups):
+    """Where the search is on the scanned pages (static/scanfind.js, the map's case panel). groups: textfind.Form lists, one for
+    each part. {"n": places, "together": all parts side by side, "pages": [{"p", "hits": [[[left, top, width, height] in %,
+    one for each printed line], ...]}]}; a hit whose place on the page isn't known is an empty list."""
+    from .. import spelling, textfind
+    key = (cid, os.path.getmtime(db.DB_PATH))
+    rows = _read.get(key)
+    if rows is None:            # the next search in the same judgement answers at once
+        con = db.connect()
+        rows = []
+        for p, text in con.execute("SELECT page, text FROM sc_text WHERE id=? ORDER BY page", (cid,)).fetchall():
+            t = textfind.flat(text)
+            f = spelling.fold(t)
+            rows.append((p, text, t, f, f.replace(" ", "")))
+        con.close()
+        while len(_read) > 5:
+            _read.pop(next(iter(_read)), None)
+        _read[key] = rows
+    got = []
+    for p, text, t, f, solid in rows:
+        if any(w.within(t, f, solid) for g in groups for w in g):        # the word-by-word look only where it is worth it
+            sp, together = textfind.spans(textfind.Words(text), groups)
+            if sp:
+                got.append((p, text, sp, together))
+    if any(x[3] for x in got):
+        got = [x for x in got if x[3]]
+    places_, out = _words(cid) if got else {}, []
+    for p, text, sp, _ in got:
+        ws, hits = _placed(text, places_.get(p), check=False), []
+        for a, b in sp:
+            by = {}
+            for w in ws[a:b]:
+                if len(w) > 1:
+                    x = by.setdefault(w[5], [w[1], w[2], w[1] + w[3], w[4]])
+                    x[0], x[2] = min(x[0], w[1]), max(x[2], w[1] + w[3])
+            hits.append([[round(l, 2), t, round(r - l, 2), h] for l, t, r, h in by.values()])
+        out.append({"p": p, "hits": hits})
+    return {"n": sum(len(x["hits"]) for x in out), "together": all(x[3] for x in got), "pages": out}
 
 
 def _heights(ws):
@@ -258,7 +311,7 @@ def build(row, row_to_case):
     poor = []
     for p, to in spot.items():
         ws = [(t, places_[p][j][0] if j is not None else None) for t, j in zip(toks[p], to) if ocr.WORD.search(t) or t == ocr.UNREAD]
-        if len(ws) > 20 and sum(_unsure(*w) for w in ws) > 0.35 * len(ws):
+        if not any(len(w) > 6 for w in places_[p][:1]) and len(ws) > 20 and sum(_unsure(*w) for w in ws) > 0.35 * len(ws):
             poor.append(p)
     return {"pages": out, "ready": len(places_), "questions": qs[1:] or qs, "poor": poor,
             "contents": _contents(lines, where, secs, iss, len(toks), rects)}

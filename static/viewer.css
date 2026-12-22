@@ -337,6 +337,12 @@ mark.ft-issue { color: inherit; padding: 0 1px; background: linear-gradient(to b
    (and Patrika references with no नि.नं.) keep the dotted underline only */
 a.ft-cite { background: color-mix(in srgb, var(--nn-bg) 50%, transparent); padding: 0 2px; border-radius: 2px; }
 a.ft-cite:hover { background: color-mix(in srgb, var(--nn-bg) 85%, transparent); }
+@media screen {
+  .fulltext a.ft-cite.bul { background: none; text-decoration: underline 2px var(--issue); text-underline-offset: 4px; }
+  .fulltext a.ft-cite.bul.guess { text-decoration-style: dotted; }
+  .fulltext a.ft-cite.bul.guess::after { content: "?"; font-size: .75em; vertical-align: super; color: var(--ink-3); display: inline-block; }
+  .ann-box:not(:checked) ~ .fulltext a.ft-cite.bul::after { content: none; }
+}
 .ft-cite.nonum { font-weight: 400; text-decoration-color: var(--rule-strong); }
 
 /* case card on hover in the side lists (viewer.js): the same look as a card in the search page's list (style.css #keylist) */
@@ -442,3 +448,43 @@ a.ft-cite:hover { background: color-mix(in srgb, var(--nn-bg) 85%, transparent);
 /* a scanned judgement: the reading strip sits in the page bar as its top row (both are sticky at the top) */
 .st-bar.has-progress { flex-wrap: wrap; row-gap: 6px; padding-top: 0; }
 .st-bar.has-progress > .vw-progress { position: static; order: -1; flex-basis: 100%; margin: 0; }
+
+/* summaries from the Supreme Court Bulletin (nkp/bulletins/shown.py) */
+.bu-tag { display: inline-block; font: 600 11.5px/1.7 var(--grotesk); letter-spacing: .02em; color: var(--issue); border: 1px solid var(--issue); padding: 0 7px; margin-right: 6px; text-transform: none; }
+.bu-search { display: flex; gap: 8px; margin: 18px 0 26px; max-width: 640px; }
+.bu-search input { flex: 1; min-width: 0; font: 15px var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-strong); padding: 8px 12px; }
+.bu-search { flex-wrap: wrap; } .bu-search input { flex: 1 1 240px; }
+.bu-filters { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.bu-filters select { font: 14px var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-strong); padding: 6px 8px; max-width: 100%; }
+.bu-hit mark { background: var(--nn-bg); color: var(--nn-ink); padding: 0 1px; }
+.bu-issues { list-style: none; padding: 0; margin: 0 0 30px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 28px; }
+.bu-list { list-style: none; padding: 0; margin: 0 0 34px; max-width: 860px; }
+.bu-list li { padding: 12px 0; border-top: 1px solid var(--rule); }
+.bu-list a { text-decoration: none; font-weight: 600; } .bu-list a:hover { text-decoration: underline; }
+.bu-parties, .bu-meta, .bu-first { display: block; margin-top: 3px; }
+.bu-meta { font: 12.5px/1.6 var(--grotesk); color: var(--ink-3); }
+.bu-first { font: 15px/1.75 var(--serif); color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bu-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px; align-items: start; }
+.bu-grid > section:only-child { grid-column: 1 / -1; max-width: 78ch; }
+.bu-text { white-space: normal; } .bu-text p { margin: 0 0 12px; }
+.bu-text .bu-head { font-weight: 600; } .bu-text .bu-same { padding-left: 1.2em; text-indent: -1.2em; }
+.bu-pages figure { margin: 0 0 22px; }
+.bu-page { position: relative; border: 1px solid var(--rule); background: #fff; }
+.bu-page img { display: block; width: 100%; height: auto; }
+.bu-page i { position: absolute; background: rgba(255, 214, 64, .26); mix-blend-mode: multiply; pointer-events: none; }
+.bu-pages figcaption { font: 12.5px var(--grotesk); margin-top: 6px; }
+.bu-nav { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--rule); font: 14px var(--grotesk); }
+.bu-leaf { max-width: 900px; margin: 0 auto; }
+.bu-turn { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 20px; margin: 14px 0; font: 14px var(--grotesk); }
+.bu-turn form { display: flex; gap: 8px; align-items: center; } .bu-turn select { font: 14px var(--sans); color: var(--ink); background: var(--surface); border: 1px solid var(--rule-strong); padding: 5px 8px; }
+@media (max-width: 820px) { .bu-grid { grid-template-columns: minmax(0, 1fr); gap: 26px; } }
+@media print { .bu-search, .bu-nav, .bu-pages { display: none; } }
+/* Find on the scanned pages (scanfind.js) */
+.pf { position: absolute; display: block; background: rgba(255, 170, 40, .42); mix-blend-mode: multiply; border-radius: 2px; pointer-events: none; z-index: 2; }
+.pf.cur { background: rgba(255, 120, 0, .5); outline: 2px solid #b4470b; outline-offset: 1px; }
+.scan .rd-find { top: var(--pf-top, 60px); z-index: 4; }
+.pf-pages { flex-basis: 100%; line-height: 1.9; } .pf-pages:empty { display: none; }
+.pf-pages button { height: auto !important; min-width: 28px !important; padding: 1px 6px; margin-right: 3px; font-family: var(--mono); font-size: 12px; }
+.pf-pages button.on { background: var(--ink) !important; color: var(--paper) !important; }
+@media (max-width: 700px) { .pf-pages { position: relative; white-space: nowrap; overflow-x: auto; } }     /* one row to swipe, over the toolbar */
+@media print { .pf { display: none !important; } }

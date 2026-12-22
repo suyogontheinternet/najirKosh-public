@@ -91,7 +91,7 @@
       set(!m[1]);
       ($(location.hash.slice(1)) || swap).scrollIntoView();
     };
-    set(!new URLSearchParams(location.search).get("hl"));    // the PDF first; words to find (?hl=) are marked in the text
+    set(true);              // the PDF first; words to find (?hl=) are marked on its pages (static/scanfind.js)
     byHash();
     markPages(pdf);
     window.addEventListener("hashchange", byHash);
@@ -243,7 +243,7 @@
   // ?hl=word|word (from "Show in full judgement" in the map): mark each place in the text, step through them
   const hl = new URLSearchParams(location.search).get("hl");
   const ft = document.querySelector(".fulltext, .scantext");
-  if (hl && ft) {
+  if (hl && ft && !swap) {
     const DIG = "०१२३४५६७८९";
     const part = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[0-9०-९]/g, (d) => {
       const n = /[0-9]/.test(d) ? +d : DIG.indexOf(d); return `[${n}${DIG[n]}]`; });
@@ -433,7 +433,7 @@
     await ready;
     const kind = el.dataset.law, name = el.dataset.v;
     const shown = el.title || name;
-    const mapCites = `/search#case=${caseId}&cites=${kind}:${encodeURIComponent(name)}`;
+    const mapCites = caseId ? `/search#case=${caseId}&cites=${kind}:${encodeURIComponent(name)}` : null;      // none for a bulletin summary: it isn't a judgement
     // signed in (or the free edition): the law's official text opens in a sheet beside the judgement
     if (ME.statutes && !ME.locked && (kind === "prov" || kind === "act")) { openSheet(kind, name, shown, mapCites, el); return; }
     let official = "";
@@ -444,8 +444,8 @@
     pop = document.createElement("div");
     pop.className = "law-pop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", shown);
     pop.innerHTML = `<button class="lp-close" aria-label="Close">×</button><p class="lp-name">${esc(shown)}</p>
-      <div class="lp-row"><a class="btn small" href="${mapCites}">Where this judgement cites it</a>
-      <a class="btn small" href="${othersCiting(kind, name)}">Other judgements citing it</a></div>
+      <div class="lp-row">${mapCites ? `<a class="btn small" href="${mapCites}">Where this judgement cites it</a>` : ""}
+      <a class="btn small" href="${othersCiting(kind, name)}">${mapCites ? "Other judgements" : "Judgements"} citing it</a></div>
       ${official}`;
     document.body.appendChild(pop);
     const r = el.getBoundingClientRect();
@@ -468,7 +468,7 @@
       const s = document.createElement("script"); s.src = "/static/statutes.js?v=" + (v["statutes.js"] || 0);
       s.onload = () => {
         let cinf = {};
-        try { cinf = JSON.parse(art.dataset.const || "{}"); } catch (e) { /* none */ }
+        try { cinf = JSON.parse((art && art.dataset.const) || "{}"); } catch (e) { /* none */ }
         ok(window.najirKoshStatutes({ NE, esc, caseById: (id) => (String(id) === String(caseId) ? { const_inf: cinf } : null),
           actCounts: () => [], openEntity: () => {} }));
       };
@@ -494,10 +494,10 @@
       ? `<div class="statute st-act" data-act="${esc(name)}">
           <details class="st-pre" open><summary>प्रस्तावना <span class="st-label">preamble · official text</span></summary><div class="st-body" data-part="pre"></div></details>
           <details class="st-pre"><summary>प्रारम्भिक <span class="st-label">preliminary chapter · official text</span></summary><div class="st-body" data-part="prelim"></div></details></div>`
-      : `<section class="statute" data-prov="${esc(name)}" data-cid="${esc(caseId)}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section>`;
+      : `<section class="statute" data-prov="${esc(name)}" data-cid="${esc(caseId || "")}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section>`;
     sheet.innerHTML = `<div class="ls-top"><p class="lp-name">${esc(shown)}</p><button class="lp-close" aria-label="Close">×</button></div>
-      <div class="lp-row"><a class="btn small" href="${mapCites}">Where this judgement cites it</a>
-      <a class="btn small" href="${othersCiting(kind, name)}">Other judgements citing it</a></div>
+      <div class="lp-row">${mapCites ? `<a class="btn small" href="${mapCites}">Where this judgement cites it</a>` : ""}
+      <a class="btn small" href="${othersCiting(kind, name)}">${mapCites ? "Other judgements" : "Judgements"} citing it</a></div>
       ${box}`;
     document.body.appendChild(sheet);
     document.body.classList.add("sheet-open");

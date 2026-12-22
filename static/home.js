@@ -20,7 +20,7 @@
       plans: "Plans", allplans: "All plans and prices →", vat: "Prices in Nepali rupees, VAT included. Searching is always free.",
       about: "About", manual: "Manual", terms: "Terms", privacy: "Privacy", refunds: "Refunds", contact: "Contact", nav_account: "Account", nav_admin: "Admin", source: "Source: nkp.gov.np ↗",
       note: "A research tool, not legal advice",
-      row_ne: "नेपाली", row_rom: "Romanized", row_en: "English", row_dn: "नि.नं.",
+      row_family: "Family and property", row_crime: "Crime", row_rights: "Rights and the State", row_business: "Business and compensation", row_direct: "Go straight to",
       k_most_cited: "Most-cited precedent", k_new: "New from NKP", k_bench: "Landmark bench", k_week: "Landmark of the week",
       cited: (n) => `cited by ${n} judgements`, newcount: (n, m) => `${n} decisions in ${m}`, benchcount: (n) => `${n} full and special bench decisions`,
       free: "Free", student: "Student", pro: "Pro", month: "/ month", start: "Start free", choose: "Choose",
@@ -39,7 +39,7 @@
       plans: "योजना", allplans: "सबै योजना र मूल्य →", vat: "मूल्य नेपाली रुपैयाँमा, मू.अ.क. सहित। खोज सधैं निःशुल्क।",
       about: "बारेमा", manual: "सहायता", terms: "सर्तहरू", privacy: "गोपनीयता", refunds: "फिर्ता", contact: "सम्पर्क", nav_account: "खाता", nav_admin: "एडमिन", source: "स्रोत: nkp.gov.np ↗",
       note: "अनुसन्धानको साधन, कानूनी सल्लाह होइन",
-      row_ne: "नेपाली", row_rom: "रोमन", row_en: "अंग्रेजी", row_dn: "नि.नं.",
+      row_family: "परिवार र सम्पत्ति", row_crime: "फौजदारी", row_rights: "हक र राज्य", row_business: "व्यापार र क्षतिपूर्ति", row_direct: "सिधै जानुहोस्",
       k_most_cited: "सबैभन्दा बढी उद्धृत नजिर", k_new: "ने.का.प.मा नयाँ", k_bench: "पूर्ण/विशेष इजलास", k_week: "यस हप्ताको नजिर",
       cited: (n) => `${ne(n)} फैसलामा उद्धृत`, newcount: (n, m) => `${m} मा ${ne(n)} निर्णय`, benchcount: (n) => `${ne(n)} पूर्ण र विशेष इजलासका निर्णय`,
       free: "निःशुल्क", student: "विद्यार्थी", pro: "प्रो", month: "/ महिना", start: "निःशुल्क सुरु गर्नुहोस्", choose: "छान्नुहोस्",
@@ -130,18 +130,19 @@
   const fmt = (n) => (lang === "ne" ? ne(Number(n).toLocaleString("en-IN")) : Number(n).toLocaleString("en-IN"));
   function render(d) {
     const s = d.suggestions;
-    const rows = [["ne", "row_ne"], ["roman", "row_rom"], ["en", "row_en"], ["dn", "row_dn"]];
     const tr = $("try");
     for (const x of tr.querySelectorAll(".try-lab, .try-row")) x.remove();
-    if (s) {
-      for (const [k, lab] of rows) {
-        const list = (s[k] || []).slice(0, 6);
+    if (s && s.rows) {
+      // one row for each area of law, the same in both page languages, with the number of judgements each search finds
+      for (const row of s.rows) {
+        const list = row.items || [];
         if (!list.length) continue;
-        tr.insertAdjacentHTML("beforeend", `<div class="try-lab">${esc(t(lab))}</div><div class="try-row">${list.map((x) =>
-          `<a class="sug${k === "dn" ? " mono" : ""}" data-go="1" data-q="${esc(x.q)}" href="${esc(searchURL(x.q))}" title="${esc(x.label || x.q)}${x.n ? " · " + x.n + " judgements" : ""}">${esc(x.q)}</a>`).join("")}</div>`);
+        tr.insertAdjacentHTML("beforeend", `<div class="try-lab">${esc(t("row_" + row.key))}</div><div class="try-row">${list.map((x) => {
+          const small = x.note ? esc(x.note) : x.n ? `${esc(fmt(x.n))}<span class="sr"> ${esc(t("judgements"))}</span>` : "";
+          return `<a class="sug" data-go="1" data-q="${esc(x.q)}" href="${esc(searchURL(x.q))}"${x.n ? ` title="${esc(fmt(x.n) + " " + t("judgements"))}"` : ""}>${esc(x.show || x.q)}${small ? ` <small>${small}</small>` : ""}</a>`;
+        }).join("")}</div>`);
       }
-      const all = [].concat(...rows.map(([k]) => (s[k] || []).slice(0, 2).map((x) => x.q)));
-      if (all.length > 3) examples = all;
+      if ((s.examples || []).length > 3) examples = s.examples;
     }
     tr.hidden = !tr.querySelector(".try-row");        // no examples (yet): no empty heading either
     $("t-count").textContent = fmt(d.count);

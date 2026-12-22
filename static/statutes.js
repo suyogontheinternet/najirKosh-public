@@ -122,21 +122,64 @@ window.najirKoshStatutes = (core) => {
     }
   }
 
+  // ------------------------------------------------------------------ hover card for a law or section linked in the panel's text
+  // the same card as the reading page's (static/reader.js lawCards); only the map passes selCase, so only there is it set up
+  if (core.selCase && matchMedia("(hover: hover)").matches) {
+    const LINK = "#detail .ft-law[data-law]";
+    let card = null, cur = null, showT = 0, hideT = 0;
+    const drop = () => { clearTimeout(showT); clearTimeout(hideT); if (card) card.remove(); card = null; cur = null; };
+    const later = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(drop, 180); };
+    const place = (el) => {
+      const r = el.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight;
+      const y = r.bottom + 8 + h < innerHeight ? r.bottom + 8 : r.top - h - 8;
+      card.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+      card.style.top = Math.max(8, y) + "px";
+      if (y < 8) card.style.left = Math.max(8, r.left - w - 12) + "px";      // no room under or over it: beside it
+    };
+    document.addEventListener("mouseover", (e) => {
+      const el = e.target.closest && e.target.closest(LINK);
+      if (!el || (el.dataset.law === "prov" && !el.dataset.v.includes(" — "))) return;
+      clearTimeout(hideT);
+      if (el === cur) return;
+      cur = el; clearTimeout(showT);
+      showT = setTimeout(async () => {
+        if (cur !== el || !el.isConnected) return;
+        if (card) card.remove();
+        const c = card = document.createElement("div"), act = el.dataset.law === "act";
+        c.className = "lawcard"; c.setAttribute("role", "tooltip");
+        c.innerHTML = `<p class="lc-name">${esc(NE(el.title || el.dataset.v))}</p>
+          <section class="statute" ${act ? `data-act="${esc(el.dataset.v)}"` : `data-prov="${esc(el.dataset.v)}" data-cid="${core.selCase() || ""}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}`}></section>
+          <p class="lc-hint">Click the ${act ? "law" : "section"} for more, with the judgements citing it.</p>`;
+        document.body.append(c);
+        place(el);
+        c.addEventListener("mouseenter", () => clearTimeout(hideT));
+        c.addEventListener("mouseleave", later);
+        await loadStatute(c.querySelector(".statute"));
+        if (card === c) place(el);
+      }, 380);
+    });
+    document.addEventListener("mouseout", (e) => {
+      const el = e.target.closest && e.target.closest(LINK);
+      if (el && !el.contains(e.relatedTarget) && !(card && card.contains(e.relatedTarget))) later();
+    });
+    document.addEventListener("click", (e) => { if (cur && !(card && card.contains(e.target))) drop(); }, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") drop(); });
+    document.addEventListener("scroll", (e) => { if (card && !card.contains(e.target)) drop(); }, { capture: true, passive: true });
+  }
+
   // ------------------------------------------------------------------ a hint under a search for a law
   // "मुलुकी अपराध संहिता", "muluki ain", "संविधान धारा १६": offer the official text of that act (or section) when
   // NajirKosh has its file. Signed out on the hosted site, the hint is a reason to create a free account.
   const LAW_WORD = /ऐन|संहिता|संविधान|नियमावली|नियम|अध्यादेश|महासन्धि|प्रतिज्ञापत्र|घोषणापत्र|बडापत्र/;
-  const STOP = new Set(["को", "का", "की", "र", "तथा"]);
   function actFor(text) {
-    const words = core.NE(text).replace(/[,।()]/g, " ").split(/\s+/).filter((w) => w.length > 1 && !STOP.has(w));
-    if (!words.length) return null;
-    const hit = core.actCounts().find(([a]) => { const A = a.replace(/[,।()]/g, " "); return words.every((w) => A.includes(w)); });
+    const named = core.lawTest(text);      // (the Civil Code is not the Civil Procedure Code: static/app.js)
+    const hit = core.actCounts().find(([a]) => named(a));
     return hit ? hit[0] : null;
   }
   document.addEventListener("najirkosh:searched", async (e) => {
-    const { q, r, prov, seq, box, current } = e.detail;
+    const { q, r, prov, act: part, seq, box, current } = e.detail;
     const text = (r && r.converted ? r.converted.to : q).trim();
-    const act = prov ? prov.split(" — ")[0] : LAW_WORD.test(text) ? actFor(text) : null;
+    const act = part && !prov ? part : prov ? prov.split(" — ")[0] : LAW_WORD.test(text) ? actFor(text) : null;
     if (!act) return;
     const d = await fetch("/api/statute/has?act=" + encodeURIComponent(act)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
     if (!d || !d.found || current() !== seq || !box.isConnected) return;

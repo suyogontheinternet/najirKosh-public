@@ -165,8 +165,12 @@ def row_to_case(r, full=False, written=True):
         c["marks"]["unnumbered"] = [x for x in textmarks.unnumbered_spans(lines, textmarks.citation_spans(lines))
                                     if not (yr and x["line"] < 6 and yr in lines[x["line"]][x["start"]:x["end"]])]
         # English the page shows as meaningless Devanagari, with what it probably says (nkp/garbled.py)
+        # the court's own fortnightly bulletin ("स.अ. बुलेटिन 2069 … पृष्ठ 20"): the issue's PDF at that page
+        from nkp.bulletins import cite as _bcite, shown as _bshown
+        c["marks"]["bulletins"] = _bcite.marks(lines)
+        c["bulletins"] = _bshown.for_case(c["id"])          # the court's own summaries of this judgement
         c["marks"]["garbled"] = garbled.around(garbled.marks(r["full_text"] or ""),
-                                               c["marks"]["cites"] + c["marks"]["laws"] + c["marks"]["unnumbered"])
+                                               c["marks"]["cites"] + c["marks"]["laws"] + c["marks"]["unnumbered"] + c["marks"]["bulletins"])
     if pg:
         if full:
             show_as_written(c, pg, rt)
@@ -476,7 +480,7 @@ def show_as_written(c, pg, rt):
     if c.get("full_text") is not None and pg.aligned:
         marks = c.get("marks")
         if marks:
-            for kind in ("cites", "laws", "unnumbered", "garbled"):
+            for kind in ("cites", "laws", "unnumbered", "bulletins", "garbled"):
                 marks[kind] = [pg.spans(m["line"], [m])[0] for m in marks[kind]]
                 if kind == "laws":
                     for m in marks[kind]:
@@ -1234,7 +1238,13 @@ def search_data(q, drop):
                 data["ids"] = pids + [i for i in (data.get("ids") or []) if i not in have]
                 data["party_ids"] = pids
                 data["unmatched"] = []
-        if len(data.get("ids") or []) <= 2 and not names and not data.get("judges") and not data.get("party_ids"):
+            if not jm:
+                # a judge's name without its middle part (ईश्वर खतिवडा for ईश्वरप्रसाद खतिवडा): offered above the results
+                lm = payload.judge_matches(helpers(), judge_words(q), loose=True)
+                if 0 < len(lm) <= 3:
+                    data["maybe_judges"] = [{"v": it["v"], "n": len(it["ids"])} for it in lm]
+                    data["unmatched"] = []
+        if len(data.get("ids") or []) <= 2 and not names and not any(data.get(k) for k in ("judges", "maybe_judges", "party_ids")):
             dym = did_you_mean(q, drop)
             if dym and dym["n"] > len(data.get("ids") or []):
                 data["didyoumean"] = dym
@@ -1252,6 +1262,13 @@ JOIN_WORDS = {"by", "of", "the", "in", "on", "for", "with", "cases", "case", "ju
 JUDGE_CUES = {"by", "justice", "judge", "judges", "hon'ble", "honble", "न्यायाधीश", "न्या.", "न्या", "माननीय", "ले", "द्वारा"}
 JUDGE_TITLES = {"श्री", "श्रीमती", "मा.", "मा", "डा.", "डा", "सम्माननीय", "सम्मानित", "का.मु.", "shri", "shree", "hon.", "hon", "dr.", "dr", "mr.", "mr",
                 "ms.", "ms", "mrs.", "mrs", "j.", "j", "jj.", "jj", "c.j."}
+
+
+def judge_words(q):
+    """The line without a judge's titles and the words that only join parts ("justice ishwor khatiwada")."""
+    return " ".join(w for w in q.split() if w.lower().strip(",;:") not in JOIN_WORDS | JUDGE_TITLES)
+
+
 _VS = re.compile(r"\s+(?:v\.?|vs\.?|versus|विरुद्ध|वि\.)\s+", re.I)
 
 
@@ -1310,7 +1327,7 @@ def parse_api():
             rest = ""
     if not out["judges"] and not out["parties"]:
         # the whole line is a judge's name without its middle part ("babbar singh"): offered, not taken for granted
-        jm = payload.judge_matches(helpers(), " ".join(w for k, w in enumerate(words) if low[k] not in JOIN_WORDS | JUDGE_TITLES), loose=True)
+        jm = payload.judge_matches(helpers(), judge_words(q), loose=True)
         if len(jm) == 1:
             out["judges"].append({"v": jm[0]["v"], "n": len(jm[0]["ids"]), "words": q, "sure": False})
         return jsonify(out)
@@ -1519,8 +1536,11 @@ def _open_browser_when_ready(port):
 laws.register(app)
 from nkp.scweb import shown as _scweb  # noqa: E402
 from nkp import pages as _pages      # the judgement viewer, browse pages, sitemap and robots.txt (for search engines)
-_scweb.register(app, row_to_case)
+_scweb.register(app, row_to_case, terms)
 _pages.register(app, row_to_case, footer=site_footer, donate=donate_button, hosted=HOSTED)
+from nkp.bulletins import shown as _bulletins      # the summaries printed in the Supreme Court Bulletin
+_bulletins.register(app, terms, _pages.frame, _pages._fact,
+                    lambda ids: [{"id": i, "path": x["path"], "label": "%s, %s" % (x["title"], x["ref"])} for i, x in _pages.describe_cases(ids).items()])
 from nkp import reading as _reading     # "Continue reading": where the reader got to in each judgement
 _reading.register(app, _pages.describe_cases)
 from nkp import notes as _notes         # the reader's own highlights and notes in judgements, and the My notes page
@@ -1577,6 +1597,7 @@ if __name__ == "__main__":
     # ratio analysis + full index, cached on disk for next time; starts a moment later so the first page is served first
     threading.Timer(1.5, payload.finish_in_background, args=(helpers(),)).start()
     laws.start()
+    _bulletins.start()
     if PRO:
         PRO.start()
     if HOSTED:

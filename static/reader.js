@@ -2,7 +2,7 @@
    - Find in judgement: Devanagari, romanized Nepali ("jagga") and English ("murder"), next / previous
    - Reading comfort: line spacing, text width, focus mode (side panels hidden), label language
    - Copy with citation: copied words carry the parties, the ने.का.प. reference with नि.नं. and a link
-   - Hover card for a cited दफा / धारा / नियम: the section's official text
+   - Hover card for a cited law, दफा / धारा / नियम: its official text (in bulletin summaries too)
    - Highlights and notes of the reader's own, kept in their account (the local app: on this computer), and the
      My notes page (/notes)
    The judgement's text is never changed: highlights and found words are marks laid over it. None of this is printed. */
@@ -26,6 +26,7 @@
   myNotesPage();
   const art = $("article.judgement");
   const ft = $(".fulltext");
+  if (hover && ft) lawCards();
   if (!art || !ft) return;
   const caseId = +art.dataset.case;
   const here = encodeURIComponent(location.pathname);
@@ -275,43 +276,47 @@
     clearTimeout(toastEl.t); toastEl.t = setTimeout(() => toastEl.classList.remove("on"), 1800);
   }
 
-  // ---------------------------------------------------------------- hover card for a cited section
-  if (hover) {
+  // ---------------------------------------------------------------- hover card for a cited law or section
+  // in a judgement and in a bulletin summary (which is no judgement: no data-cid). A law's card shows its प्रस्तावना.
+  function lawCards() {
+    const LINK = ".ft-law[data-law]", caseId = art ? +art.dataset.case : "", ann = document.getElementById("ann");
     let card = null, showT = 0, hideT = 0, curEl = null;
-    const hideCard = () => { clearTimeout(showT); hideT = setTimeout(() => { if (card) card.remove(); card = null; curEl = null; }, 180); };
+    const drop = () => { clearTimeout(showT); clearTimeout(hideT); if (card) card.remove(); card = null; curEl = null; };
+    const hideCard = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(drop, 180); };
     ft.addEventListener("mouseover", (e) => {
-      const el = e.target.closest(".ft-law[data-law='prov']");
-      if (!el || el === curEl || (ann && !ann.checked) || document.body.classList.contains("sheet-open")) return;
-      curEl = el; clearTimeout(hideT); clearTimeout(showT);
+      const el = e.target.closest(LINK);
+      if (!el || (ann && !ann.checked) || document.body.classList.contains("sheet-open")) return;
+      clearTimeout(hideT);
+      if (el === curEl) return;
+      curEl = el; clearTimeout(showT);
       showT = setTimeout(async () => {
         const m = await me;
         if (curEl !== el) return;
-        if (card) card.remove();
-        card = document.createElement("div");
-        card.className = "rd-pop rd-seccard"; card.setAttribute("role", "tooltip");
-        const name = el.title || el.dataset.v;
-        if (m && m.statutes && !m.locked) {
-          card.innerHTML = `<p class="sc-name" lang="ne">${esc(name)}</p><section class="statute" data-prov="${esc(el.dataset.v)}" data-cid="${caseId}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section><p class="sc-hint" lang="en">Click the section for its full page and the judgements citing it.</p>`;
-        } else if (m && m.locked) {
-          card.innerHTML = `<p class="sc-name" lang="ne">${esc(name)}</p><p class="sc-hint" lang="en">The section's official text shows here with a free account. Click the section for options.</p>`;
-        } else { card = null; return; }
-        document.body.append(card);
-        place(card, el);
-        card.addEventListener("mouseenter", () => clearTimeout(hideT));
-        card.addEventListener("mouseleave", hideCard);
-        const box = card.querySelector(".statute");
-        if (box) {
-          try { (await window.najirKoshViewer.loadStatutes()).loadBox(box); place(card, el); }
-          catch (err) { box.innerHTML = `<div class="st-na"><b>Official text: information unavailable</b></div>`; }
-        }
+        if (card) { card.remove(); card = null; }
+        if (!m || !(m.locked || m.statutes)) return;
+        const c = card = document.createElement("div"), act = el.dataset.law === "act", what = act ? "law" : "section";
+        c.className = "rd-pop rd-seccard"; c.setAttribute("role", "tooltip");
+        const box = act ? `<section class="statute" data-act="${esc(el.dataset.v)}"></section>`
+          : `<section class="statute" data-prov="${esc(el.dataset.v)}" data-cid="${caseId}"${el.dataset.guess ? ` data-guess="${esc(el.dataset.guess)}"` : ""}></section>`;
+        c.innerHTML = `<p class="sc-name" lang="ne">${esc(el.title || el.dataset.v)}</p>` + (m.locked
+          ? `<p class="sc-hint" lang="en">The ${what}'s official text shows here with a free account. Click the ${what} for options.</p>`
+          : `${box}<p class="sc-hint" lang="en">Click the ${what} for ${act ? "more of its text" : "its full page"} and the judgements citing it.</p>`);
+        document.body.append(c);
+        place(c, el);
+        c.addEventListener("mouseenter", () => clearTimeout(hideT));
+        c.addEventListener("mouseleave", hideCard);
+        const st = c.querySelector(".statute");
+        if (!st) return;
+        try { await (await window.najirKoshViewer.loadStatutes()).loadBox(st); if (card === c) place(c, el); }      // again: the text made it taller
+        catch (err) { st.innerHTML = `<div class="st-na"><b>Official text: information unavailable</b></div>`; }
       }, 380);
     });
     ft.addEventListener("mouseout", (e) => {
-      const el = e.target.closest(".ft-law[data-law='prov']");
+      const el = e.target.closest(LINK);
       if (el && !el.contains(e.relatedTarget) && !(card && card.contains(e.relatedTarget))) hideCard();
     });
-    ft.addEventListener("click", (e) => { if (e.target.closest(".ft-law")) { clearTimeout(showT); if (card) card.remove(); card = null; curEl = null; } });
-    addEventListener("scroll", () => { if (card && !card.matches(":hover")) { card.remove(); card = null; curEl = null; } }, { passive: true });
+    ft.addEventListener("click", (e) => { if (e.target.closest(".ft-law")) drop(); });
+    addEventListener("scroll", () => { if (card && !card.matches(":hover")) drop(); }, { passive: true });
   }
   function place(pop, el) {
     const r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;

@@ -141,6 +141,7 @@
   let mode = "top";               // "top" | "all" | "focus"
   let focus = null;               // {type, key}
   const history = [];
+  let BUL = {};                   // summaries from the Supreme Court Bulletin (static/bulletins.js)
   let EXT = {};                   // hooks an add-on script provides (see "add-ons" near the end of this file)
   let LAWS = {};                  // the same for the official statute text (static/statutes.js)
   let restoring = location.hash.length > 1, panelPage = null;                  // the address keeps your place
@@ -467,9 +468,33 @@
 
   // ------------------------------------------------------------------ search
   // English and romanized ways of naming a law or a section, in the words the judgements use
+  // laws by their English names (each "... act" unless it ends otherwise); the procedure codes come before the codes
+  const EN_ACTS = [
+    ["evidence", "प्रमाण ऐन"], ["labou?r", "श्रम ऐन"], ["negotiable\\s+instruments?", "विनिमेय अधिकारपत्र ऐन"], ["contracts?", "करार ऐन"],
+    ["compan(?:y|ies)", "कम्पनी ऐन"], ["lands?", "भूमिसम्बन्धी ऐन"], ["land\\s+revenue", "मालपोत ऐन"], ["land\\s+acquisition", "जग्गा प्राप्ति ऐन"],
+    ["land\\s+(?:survey|measurement|survey\\s+and\\s+measurement)", "जग्गा नाप जाँच ऐन"],
+    ["(?:prevention\\s+of\\s+corruption|corruption\\s+prevention|anti-?\\s*corruption)", "भ्रष्टाचार निवारण ऐन"],
+    ["civil\\s+service", "निजामती सेवा ऐन"], ["(?:administration\\s+of\\s+justice|judicial\\s+administration|justice\\s+administration)", "न्याय प्रशासन ऐन"],
+    ["income\\s+tax", "आयकर ऐन"], ["(?:value\\s+added\\s+tax|vat)", "मूल्य अभिवृद्धि कर ऐन"], ["customs", "भन्सार ऐन"],
+    ["(?:narcotic\\s+)?drugs?(?:\\s+control)?", "लागू औषध नियन्त्रण ऐन"], ["narcotics?(?:\\s+control)?", "लागू औषध नियन्त्रण ऐन"],
+    ["human\\s+trafficking(?:\\s+and\\s+transportation)?(?:\\s*\\(?control\\)?)?", "मानव बेचबिखन तथा ओसारपसार नियन्त्रण ऐन"],
+    ["(?:children(?:['’]?s)?|child)", "बालबालिका ऐन"], ["education", "शिक्षा ऐन"], ["forests?", "वन ऐन"], ["(?:nepal\\s+)?citizenship", "नागरिकता ऐन"],
+    ["banking\\s+offen[cs]es?(?:\\s+and\\s+punishment)?", "बैङ्किङ कसुर तथा सजाय ऐन"], ["environment(?:al)?\\s+protection", "वातावरण संरक्षण ऐन"],
+    ["police", "प्रहरी ऐन"], ["arbitration", "मध्यस्थता ऐन"], ["special\\s+court", "विशेष अदालत ऐन"], ["guthi\\s+(?:corporation|sansthan)", "गुठी संस्थान ऐन"],
+    ["(?:state|government)\\s+cases?", "सरकारी मुद्दासम्बन्धी ऐन"], ["public\\s+procurement", "सार्वजनिक खरिद ऐन"], ["consumer\\s+protection", "उपभोक्ता संरक्षण ऐन"],
+    ["copyrights?", "प्रतिलिपि अधिकार ऐन"], ["patent,?\\s+designs?,?\\s+(?:and|&)\\s+trade\\s*marks?", "पेटेन्ट डिजाइन र ट्रेडमार्क ऐन"],
+    ["(?:electronic|e)\\s*-?transactions?", "विद्युतीय (इलेक्ट्रोनिक) कारोबार ऐन"], ["local\\s+administration", "स्थानीय प्रशासन ऐन"],
+    ["local\\s+self[\\s-]+governance", "स्थानीय स्वायत्त शासन ऐन"], ["(?:interpretation\\s+of\\s+(?:nepal\\s+)?laws?|nepal\\s+laws?\\s+interpretation)", "नेपाल कानून व्याख्यासम्बन्धी ऐन"],
+    ["(?:asset|money)\\s*-?(?:\\s*\\(money\\))?\\s*laundering(?:\\s+prevention)?", "सम्पत्ति शुद्धीकरण निवारण ऐन"], ["immigration", "अध्यागमन ऐन"], ["passports?", "राहदानी ऐन"],
+    ["domestic\\s+violence(?:\\s*\\(?(?:offen[cs]e|crime)\\s+and\\s+punishment\\)?)?", "घरेलु हिंसा ऐन"], ["right\\s+to\\s+information", "सूचनाको हकसम्बन्धी ऐन"], ["treaty", "सन्धि ऐन"],
+    ["(?:motor\\s+)?vehicles?\\s+(?:and|&)\\s+transport(?:ation)?(?:\\s+management)?", "सवारी तथा यातायात व्यवस्था ऐन"],
+  ].map(([re, v]) => [new RegExp(`\\b${re}\\s+act\\b`, "gi"), v]).sort((a, b) => b[0].source.length - a[0].source.length);
   const EN_LAW = [
+    [/\b(?:(?:muluki|national)\s+)?(?:criminal|fau?jdari|phau?jdari|fau?jadari)\s+(?:procedures?|karya?[vb]idhi)\s+(?:code|act|sanhita|samhita)\b|\bcode\s+of\s+criminal\s+procedure\b/gi, "मुलुकी फौजदारी कार्यविधि संहिता"],
+    [/\b(?:(?:muluki|national)\s+)?(?:civil|dewani|devani)\s+(?:procedures?|karya?[vb]idhi)\s+(?:code|act|sanhita|samhita)\b|\bcode\s+of\s+civil\s+procedure\b/gi, "मुलुकी देवानी कार्यविधि संहिता"],
     [/\b(?:muluki\s+)?(?:criminal|aparadh|apradh)\s+(?:code|sanhita|samhita)\b/gi, "मुलुकी अपराध संहिता"],
     [/\b(?:muluki\s+)?(?:civil|dewani|devani)\s+(?:code|sanhita|samhita)\b/gi, "मुलुकी देवानी संहिता"],
+    ...EN_ACTS, [/\bsupreme\s+court\s+(?:rules?|regulations?)\b/gi, "सर्वोच्च अदालत नियमावली"], [/\bcivil\s+service\s+(?:rules|regulations?)\b/gi, "निजामती सेवा नियमावली"],
     [/\b(?:muluki\s+)?ain\b/gi, "मुलुकी ऐन"],
     // which constitution: AD or BS year, "interim", "kingdom" (the act names carry the BS year)
     [/\b(?:constitution|sambidhan|samvidhan)\s*(?:of\s+(?:nepal\s*)?)?,?\s*(?:2015|2072)\b|\b(?:2015|2072)\s+constitution\b/gi, "संविधान, 2072"],
@@ -480,6 +505,35 @@
     [/\b(?:article|art\.|dhara)\s*/gi, "धारा "], [/\b(?:section|sec\.|s\.|dafa|daphaa?)\s*/gi, "दफा "], [/\b(?:rule|niyam)\s+/gi, "नियम "],
   ];
   const lawQuery = (q) => EN_LAW.reduce((s, [re, v]) => s.replace(re, v), q);
+  // Is an act (as the cases name it) the law these words name? Every word starts a word of its name ("वन ऐन" is not
+  // जीवन ..., "श्रम ऐन" is not पारिश्रमिक ...), and a word that makes it another law must have been typed: the Civil Code
+  // (मुलुकी देवानी संहिता) is not the Civil Procedure Code (मुलुकी देवानी कार्यविधि संहिता).
+  const OTHER_LAW = ["कार्यविधि", "सुधार", "विविध", "चिह्न", "चिन्ह"];
+  const lawWords = (t) => t.replace(/[,।()]/g, " ").split(/\s+/).filter((w) => w.length > 1 && !/^(?:को|का|की)$/.test(w));
+  let _laws = null;
+  function lawNames() {      // every law named in the cases' sections
+    if (!_laws || _laws.src !== CASES) {
+      const set = new Set();
+      for (const c of CASES) for (const p of c.provisions) set.add(p.split(" — ")[0]);
+      _laws = { src: CASES, v: [...set].map(ASCII) };
+    }
+    return _laws.v;
+  }
+  function lawTest(words) {
+    const memo = new Map();
+    const strict = (act) => {
+      const ws = act.replace(/[,।()]/g, " ").split(/\s+/);
+      return words.every((w) => ws.some((x) => x.startsWith(w)) || (/^स(?:म्|ं)बन्ध/.test(w) && act.includes(w))) &&
+        (!words.length || !OTHER_LAW.some((o) => ws.some((x) => x.startsWith(o)) && !words.some((w) => w.startsWith(o))));
+    };
+    // no law has just these words ("संवैधानिक परिषद् ऐन", whose name ends "... कार्यविधि सम्बन्धी ऐन"): any law with them all
+    const loose = words.length && !lawNames().some(strict);
+    return (act) => {
+      let ok = memo.get(act);
+      if (ok === undefined) memo.set(act, ok = loose ? words.every((w) => act.includes(w)) : strict(act));
+      return ok;
+    };
+  }
   function provisionMatch(q) {
     let s = ASCII(lawQuery(q)).replace(/^(?:नेपालको\s+)?संविधान\s+(\d{1,3}[क-ह]?)\s*$/, "संविधान धारा $1");
     // "मुलुकी अपराध संहिता 219": a bare section number after a law name
@@ -488,17 +542,20 @@
     const m = s.match(/(दफा|धारा|नियम)\s*([0-9]+(?:\.[0-9]+)*[क-ह]?(?:\s*\([^)]*\))?)/);
     if (!m) return null;
     const kind = m[1], num = m[2].replace(/\s+/g, "");
-    const actWords = s.slice(0, m.index).replace(/[,।]/g, " ").split(/\s+/).filter((w) => (w.length > 2 || w === "ऐन") && w !== "को");   // (ऐन kept: "मुलुकी ऐन" is not every मुलुकी code)
+    // words after the section are a topic ("evidence act section 18 forgery"), but not "को" or more numbers ("र 13")
+    const after = s.slice(m.index + m[0].length).trim(), tail = !/\d/.test(after) && /(?:^|\s)[^\s]{3,}/.test(after) ? after : "";
+    const actWords = lawWords(s.slice(0, m.index));   // (ऐन kept: "मुलुकी ऐन" is not every मुलुकी code)
+    const sameLaw = lawTest(actWords);
     let prov = null;      // the first matching provision, as the cases show it (for the official-text hint)
     const hits = CASES.filter((c) => c.provisions.some((p) => {
       const [act, sec] = ASCII(p).split(" — ");
       if (!sec) return false;
       const secOk = sec === `${kind} ${num}` || sec.startsWith(`${kind} ${num}(`);
-      const ok = secOk && actWords.every((w) => act.includes(w));
+      const ok = secOk && sameLaw(act);
       if (ok && !prov) prov = p;
       return ok;
     }));
-    return hits.length ? { ids: hits.map((c) => c.id), label: `${actWords.join(" ")} ${kind} ${num}`.trim(), prov } : null;
+    return hits.length ? { ids: hits.map((c) => c.id), label: `${actWords.join(" ")} ${kind} ${num}`.trim(), prov, tail } : null;
   }
   // every way of writing a decision number or an NKP reference (same rules as nkp/roman.py):
   // 10007 · १०००७ · नि.नं. १०००७ · नि.नं.१०००७ · ni.no. 10007 · ni no 10007 · #10007 ·
@@ -738,11 +795,12 @@
     if (yr) { parts.push({ id: "date", k: "date", from: yr.from, to: yr.to, bare: yr.bare, kind: "Decided", label: yrLabel(yr.from, yr.to).replace(/^Decided\s*/, ""), sure: true }); s = yr.rest; }
     // a section: the whole line ("मुलुकी अपराध संहिता 219"), or inside it ("rape दफा 219 of मुलुकी अपराध संहिता")
     const pmAll = s && provisionMatch(s);
-    if (pmAll) { parts.push({ id: "section", k: "section", text: s, pm: pmAll, kind: "Section", label: ASCII(lawQuery(s)).replace(/\s+/g, " ").trim(), sure: true }); s = ""; }
+    const wholeLine = () => { parts.push({ id: "section", k: "section", text: s, pm: pmAll, kind: "Section", label: ASCII(lawQuery(s)).replace(/\s+/g, " ").trim(), sure: true }); s = ""; };
+    if (pmAll && !pmAll.tail) wholeLine();
     else if (s) {
       const s2 = ASCII(lawQuery(s)).replace(/\s+/g, " ").trim();
       let sec = s2.match(/(दफा|धारा|नियम)\s*([0-9]+(?:\.[0-9]+)*[क-ह]?(?:\s*\([^)]*\))?)/);
-      const act = actBases().find(([b]) => s2.includes(b));
+      const act = actBases().find(([b]) => (" " + s2).includes(" " + b));      // (whole words: "वन ऐन" is not in "भवन ऐन")
       if (!sec && act) {      // a bare number right after the law's name: "criminal code 219 murder"
         const at = s2.indexOf(act[0]) + act[0].length, m = s2.slice(at).match(/^\s*,?\s*([0-9]{1,3}[क-ह]?(?:\s*\([^)]*\))?)(?=\s|$)/);
         if (m) { sec = [m[0], /संविधान$/.test(act[0]) ? "धारा" : "दफा", m[1].replace(/\s+/g, "")]; sec.index = at; }
@@ -753,8 +811,19 @@
         const pm = actText ? provisionMatch(`${actText} ${sec[1]} ${sec[2]}`) : null;
         if (pm) { parts.push({ id: "section", k: "section", text: `${actText} ${sec[1]} ${sec[2]}`, pm, kind: "Section", label: `${actText} ${sec[1]} ${sec[2]}`, sure: true }); s = cutText(cutText(s2, sec[0].trim()), actText).replace(/(?:^|\s)(?:of|को|in)(?=\s|$)/gi, " ").trim(); }
       } else if (act) {
-        parts.push({ id: "act", k: "act", v: act[1], kind: "Act", label: act[1], sure: true }); s = cutText(s2, act[0]);
+        // the year typed with it, or else the act most cited under that name. An English name can stand for several
+        // acts (company act: २०२१, २०५३, २०६३): with no year and none of them clearly meant, its Nepali name is searched as words
+        const ym = s2.slice(s2.indexOf(act[0]) + act[0].length).match(/^\s*,?\s*(?:of\s+)?(\d{4})(?=\s|$)/);
+        const named = lawTest(lawWords(act[0])), typed = s.includes(act[0]) || /संविधान/.test(act[0]);
+        const same = typed && !ym ? [] : counts((c) => c.acts).filter(([a]) => named(ASCII(a)));
+        const byYear = ym && !/संविधान/.test(act[0]) && same.find(([a]) => ASCII(a).includes(ym[1]));
+        const clear = typed || !same.length || same[0][1] >= same.reduce((t, [, n]) => t + n, 0) * 0.75;
+        if (byYear || clear) {
+          const v = byYear ? byYear[0] : typed || !same.length ? act[1] : same[0][0];
+          parts.push({ id: "act", k: "act", v, kind: "Act", label: v, sure: true }); s = cutText(s2, act[0] + (byYear ? ym[0] : ""));
+        } else s = s2;
       }
+      if (pmAll && !parts.some((p) => p.k === "section")) wholeLine();
     }
     for (const [re, name] of BENCH_WORDS) {
       const m = s.match(re); if (!m) continue;
@@ -845,6 +914,7 @@
       if (!cn.ids.length || (cn.ids.length === 1 && cn.casenum.own === 1 && !restoring)) {
         caseNoInfo(cn);
         if (cn.ids.length) focusCase(cn.ids[0]);
+        else if (BUL.alone) BUL.alone(raw, true);      // no full judgement: the court's bulletin may have a summary
         return;
       }
       addPill(s, { kind: "q", q: raw, label: raw, ids: new Set(cn.ids), terms: (cn.terms || []).flat(), exact: true }, how);
@@ -869,10 +939,12 @@
       q = restOf(parsed, parts);
     }
     const prov = (parts.find((p) => p.k === "section") || {}).pm?.prov || null;
+    const actPart = (parts.find((p) => p.k === "act") || {}).v || null;
     let r = null;
     const onlyP = $("q-principles").checked;
     if (q) {
       $("searchinfo").textContent = "searching…";
+      if (BUL.clear) BUL.clear();
       if (searchDrop.q !== q) searchDrop = { q, set: new Set() };
       const drop = [...searchDrop.set].join("|");
       const slow = setTimeout(() => { if (seq === searchSeq) $("searchinfo").textContent = "still searching… the first search after the app starts takes up to half a minute while its word index loads"; }, 3500);
@@ -893,11 +965,12 @@
     if (r) renderSearchInfo(q, r, onlyP, prov);
     else {
       $("searchinfo").innerHTML = info || `${NE(n)} judgement(s)`;
-      if (!info) searched(raw, null, prov);
+      if (!info) searched(raw, null, prov, actPart);
     }
     const ra = parts.length ? readAsLine(parts) : "";
     if (ra) $("searchinfo").insertAdjacentHTML("afterbegin", ra);
     wireReadAsLine();
+    if (!n && r && !r.ids.length && BUL.alone) BUL.alone(q);      // the court's bulletin may still have it
     if (!n) {
       // nothing left: keep the map and the search as they were, and say which part to drop
       if (r && !r.ids.length) $("searchinfo").querySelector(".searchtip:last-child")?.insertAdjacentHTML("beforeend", " The map stays as it was.");
@@ -911,7 +984,7 @@
         (yr ? ` · <button class="linkbtn inline" id="yr-asdn">open नि.नं. ${NE(yr.from)} instead</button>` : "");
       wireReadAsLine();
       if (yr) $("yr-asdn").onclick = () => { setYearFilter(null, null); refresh(); openNumber(yr.from); };
-      searched(raw, null, prov);
+      searched(raw, null, prov, actPart);
     }
     rememberSearch();
     goTop();
@@ -1029,6 +1102,10 @@
       html += `<div class="searchtip"><b>Few results?</b> ${um.map((w) => `“${esc(w)}”`).join(", ")} ${um.length > 1 ? "aren't" : "isn't"} in the English–Nepali word list, so ${um.length > 1 ? "they were" : "it was"} searched only in English, and most judgements are in Nepali. Try the Nepali word (or romanized Nepali, like <i>jagga</i>, <i>mohi</i>).` +
         (without ? ` <button class="linkbtn" data-retry="${esc(without)}">Search “${esc(without)}” instead</button>` : "") + `</div>`;
     }
+    if (r.maybe_judges) {
+      // the line is a judge's name without its middle part: offered, not taken for granted
+      html = `<div class="searchtip maybejudge">Did you mean the judge ${r.maybe_judges.map((j) => `<button class="linkbtn" data-judge="${esc(j.v)}" title="Show the judgements this judge heard">${esc(j.v)}</button> (${NE(j.n)} judgements)`).join(" or ")}?</div>` + html;
+    }
     if (r.didyoumean) {
       const d = r.didyoumean;
       html += `<div class="searchtip">Did you mean <button class="linkbtn" data-retry="${esc(d.q)}" title="Search this instead">${esc(d.q)}</button>? (“${esc(d.word)}” is in ${NE(d.n)} judgements)</div>`;
@@ -1043,14 +1120,20 @@
     const u = $("searchinfo").querySelector("[data-undrop]");
     if (u) u.onclick = () => { searchDrop.set.clear(); doSearch({ how: "same" }); };
     for (const rt of $("searchinfo").querySelectorAll("[data-retry]")) rt.onclick = () => { $("q").value = rt.dataset.retry; doSearch(); };
+    for (const b of $("searchinfo").querySelectorAll("[data-judge]")) b.onclick = () => {
+      // the judge in place of the words just searched (they would leave almost nothing together); the rest stays
+      const t = cloneState(stateNow());
+      t.pills = t.pills.filter((x) => !(isTopic(x) && x.q === q));
+      setState(t); $("q").value = b.dataset.judge; doSearch({ how: "and" });
+    };
     const ex = $("searchinfo").querySelector("[data-exact]");
     if (ex) ex.onclick = () => { $("q").value = ex.dataset.exact; doSearch({ how: "same", asTyped: true }); };
   }
   // after a search has filled the line under the box: the law texts (statutes.js, dictionary.js) may add a hint there,
   // such as the official text of the act searched for, or the word's meaning in the legal dictionary
   let searchedSeq = 0;
-  function searched(q, r, prov) {
-    document.dispatchEvent(new CustomEvent("najirkosh:searched", { detail: { q, r, prov, seq: ++searchedSeq, box: $("searchinfo"), current: () => searchedSeq } }));
+  function searched(q, r, prov, act) {
+    document.dispatchEvent(new CustomEvent("najirkosh:searched", { detail: { q, r, prov, act, seq: ++searchedSeq, box: $("searchinfo"), current: () => searchedSeq } }));
   }
   // ---- recent searches (this browser only), shown on the start screen
   const RECENT_KEY = "nkp-recent";
@@ -1659,6 +1742,7 @@
         link(ctr.id, n.id, "cite");
       }
       for (const i of citedBy.get(c.id) || []) { const t = byId.get(i); link(caseN(t, { wg: "citedby", ws: nCited(t) * 1e5 + (t.pub_order || 0) }).id, ctr.id, "cite"); }
+      for (const b of BUL.ofCase ? BUL.ofCase(c.id) : []) link(addN({ id: "b:" + b.id, kind: "bul", b, wg: "bul", ws: 1 }).id, ctr.id, "bul");
       return layoutWedges(f, { nodes, links }, tot);
     }
     if (f.type === "ext") {
@@ -1700,7 +1784,7 @@
   }
   // cap each wedge, then give every neighbour its place (wx, wy) on rows of arcs inside its wedge
   function layoutWedges(f, data, tot) {
-    const spec = f.type === "case" ? [["judge", "Judges"], ["act", "Acts & sections"], ["cite", "Cites"], ["citedby", "Cited by"], ["inst", "Institutions"]]
+    const spec = f.type === "case" ? [["judge", "Judges"], ["act", "Acts & sections"], ["cite", "Cites"], ["citedby", "Cited by"], ["bul", "Court's summary"], ["inst", "Institutions"]]
       : f.type === "ext" ? [["citer", "Cases citing it"], ["act", "Acts they share"]]
       : [["case", "Cases"], ["judge", "Judges"], ["act", "Acts"], ["prov", "Sections"]];
     const homeAng = f.type === "case" ? -Math.PI / 2 : Math.PI / 2;   // the first wedge's direction: judges up, or cases down
@@ -2285,11 +2369,13 @@
   function focusNode(n) {
     if (n.kind === "case") { if (!(mode === "focus" && focus.type === "case" && focus.key === n.c.id)) enterFocus("case", n.c.id); openCase(n.c.id); }
     else if (n.kind === "ext") { if (!(mode === "focus" && focus.type === "ext" && focus.key === n.ref.decision_no)) enterFocus("ext", n.ref.decision_no); openExt(n.ref.decision_no); }
+    else if (n.kind === "bul") BUL.open(n.b.id);
     else if (n.kind === "ent") { if (!(mode === "focus" && focus.type === n.ent && focus.key === n.label)) enterFocus(n.ent, n.label); openEntity(n.ent, n.label); }
   }
   function singleClick(n) {
       if (n.kind === "case") openCase(n.c.id);
       else if (n.kind === "ext") openExt(n.ref.decision_no);
+      else if (n.kind === "bul") BUL.open(n.b.id);
       else if (n.kind === "ent" && mode === "focus" && focus && focus.type === "case" && (n.ent === "act" || n.ent === "prov")) openMentions(focus.key, n.ent, n.label);
       else if (n.kind === "ent") openEntity(n.ent, n.label);
   }
@@ -2510,6 +2596,7 @@
       if (G.picked.size && mode === "all") return 3 + 10 * Math.pow(n.wn || 0, 0.75) * G.weight;
       return 3.5 + Math.sqrt((citedBy.get(n.c.id) || []).length) * 2;
     }
+    if (n.kind === "bul") return 4.5;
     if (n.kind === "ext") return 2.5 + Math.sqrt(n.deg || 1) * 1.4;
     return 4 + Math.min(8, Math.sqrt(n.deg || 1) * 1.5);
   }
@@ -3294,6 +3381,11 @@
       ctx.stroke(); ctx.setLineDash([]); ctx.lineDashOffset = 0;
       if (selected === n.id || n.centre) { ctx.beginPath(); ctx.arc(n.x, n.y, r + 2.2, 0, 2 * Math.PI); ctx.lineWidth = selected === n.id ? 2 : 1.2; ctx.strokeStyle = selected === n.id ? T.red : T.ink2; ctx.stroke(); }
       if (EXT.nodeBadge && !faded) EXT.nodeBadge(ctx, "x:" + n.ref.decision_no, n.x, n.y, r, scale, T);
+    } else if (n.kind === "bul") {      // a bulletin summary: a small open square, unlike any judgement
+      shapePath(ctx, "square", n.x, n.y, r);
+      ctx.fillStyle = T.paper; ctx.fill(); ctx.lineWidth = 1.3; ctx.strokeStyle = T.ink2; ctx.stroke();
+      if (selected === n.id) { shapePath(ctx, "square", n.x, n.y, r + 2.2); ctx.lineWidth = 2; ctx.strokeStyle = T.red; ctx.stroke(); }
+      if (!faded && (hoverNode === n || selected === n.id || (scale > 2.6 && onScreen(n)))) label(ctx, trunc(n.b.subject || "", 25), n.x, n.y + r + 2, scale, T.ink2, 10.5);
     } else {
       const st = ENT[n.ent] || ENT.prin;
       const ang = MOTION.k > 0.002 && onScreen(n) ? spinOf(n) : 0;
@@ -3398,7 +3490,7 @@
     CONN = { n, a, links: new Set(p.links), via: p.via };
     highlight = new Set([n.id, a.id, ...p.via]);
   }
-  const nodeName = (x) => !x ? "" : x.kind === "case" ? nn(x.c.decision_no) : x.kind === "ext" ? nn(x.ref.decision_no) : `<b>${esc(trunc(x.label, 34))}</b>`;
+  const nodeName = (x) => !x ? "" : x.kind === "case" ? nn(x.c.decision_no) : x.kind === "ext" ? nn(x.ref.decision_no) : x.kind === "bul" ? `<b>${esc(trunc(x.b.subject, 34))}</b>` : `<b>${esc(trunc(x.label, 34))}</b>`;
   const plainGeneric = (v) => GENERIC_ACTS.some((g) => v.startsWith(g));
   function sharedBits(c1, c2) {
     const inter = (x, y) => x.filter((v) => y.includes(v)), out = [];
@@ -3541,6 +3633,11 @@
         citers.slice(0, 3).map((c) => L("cite", `${nn(c.decision_no)} ${esc(trunc(c.subject, 34))}`)).join("") +
         L("hint", "Click: see who cites it" + (EXT.fetchButton ? " · fetch it from NKP" : ""));
     }
+    if (n.kind === "bul") {
+      const b = BUL.card(n);
+      return L("head", `<span class="tc-kind">Bulletin summary</span>`) + L("title", esc(b.title)) + L("parties", esc(b.parties)) + L("meta", esc(b.meta)) +
+        L("meta", esc(b.cite)) + L("prin", esc(trunc(b.first, 260))) + L("hint", "The court's own short summary, not the full judgement. Click: read it");
+    }
     // entities
     const st = ENT[n.ent] || ENT.prin, v = n.label;
     const all = casesOfEntity(n.ent, v), inView = viewCases().filter((c) => entityValues(n.ent, c).includes(v)).length;
@@ -3613,6 +3710,7 @@
       return `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">${s}</svg>`;
     };
     const rows = [];
+    if (BUL.on && BUL.on()) rows.push([`<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="4.5" y="4.5" width="9" height="9" fill="none" stroke="${T.ink2}" stroke-width="1.4"/></svg>`, "Bulletin summary — the court's own short summary, not a full judgement"]);
     if (mode === "top") {
       rows.push([sw("disc", { r: 7, col: PALETTE[0] }), "Key precedent — bigger = more relied on; colour as in the key above"]);
       rows.push([sw("dashed", { col: T.extKey }), "Key precedent not downloaded yet"]);
@@ -3738,6 +3836,13 @@
     else if (mode === "all") data = dataAll(vis);
     else data = dataTop(vis, ranked, n);
     syncGraphOptions();
+    if (BUL.view) {
+      const typed = STACK.filter((p) => p.kind === "q" && p.role !== "issue");
+      // the judge and the years narrow the summaries too; nothing else in the filters can (they have no acts, outcomes …)
+      const by = { judge: $(FILTERS.judge.el).value, from: $("f-from").value.trim(), to: $("f-to").value.trim() };
+      const other = Object.entries(FILTERS).some(([k, f]) => k !== "judge" && $(f.el).value) || !!$("f-prov").value.trim() || typed.length < STACK.length;
+      BUL.view(typed.map((p) => (p.alts || [p]).map((a) => a.q)), by, other, other || fewHits || STACK.some((p) => p.exact), data, mode);
+    }
     trailInto(data);   // a new view keeps the node you came from
     computeGravity(data.nodes);
     focusCases = data.nodes.filter((x) => x.kind === "case").length;
@@ -4415,7 +4520,9 @@
       catch (e) { b.textContent = "Copy failed"; }
       setTimeout(() => { b.textContent = "Copy"; }, 1600);
     };
-    for (const a of d.querySelectorAll(".ft-cite")) a.onclick = (ev) => { ev.preventDefault(); openExt(+a.dataset.cite); };
+    for (const a of d.querySelectorAll(".ft-cite:not(.bul)")) a.onclick = (ev) => { ev.preventDefault(); if (a.dataset.full) openCase(+a.dataset.full); else openExt(+a.dataset.cite); };
+    for (const e of d.querySelectorAll("button[data-full]")) e.onclick = () => openCase(+e.dataset.full);
+    for (const a of d.querySelectorAll(".ft-law[data-law]")) a.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); a.click(); } };
     for (const a of d.querySelectorAll(".ft-law")) a.onclick = () => {
       if (!a.dataset.v || (a.dataset.law === "prov" && !a.dataset.v.includes(" — "))) return;   // a section we couldn't tie to an act
       const curCase = selCase();
@@ -4444,6 +4551,7 @@
     if (fb) fb.onclick = () => { const i = fb.dataset.focus.indexOf("|"), t = fb.dataset.focus.slice(0, i), k = fb.dataset.focus.slice(i + 1); enterFocus(t, t === "case" || t === "ext" ? +k : k); };
     wireClusters(d);
     for (const bar of d.querySelectorAll(".citebar")) drawCiteBar(bar);
+    for (const b of d.querySelectorAll("[data-bulopen]")) b.onclick = () => BUL.open(+b.dataset.bulopen);
     if (EXT.wirePanel) EXT.wirePanel(d);
     if (LAWS.wirePanel) LAWS.wirePanel(d);
   }
@@ -4506,7 +4614,7 @@
         <dt>Outcome</dt><dd>${esc(c.site_outcome || "—")}</dd>
         <dt>Bench</dt><dd>${c.bench_type ? `<span class="badge clickable" data-filter="bench" data-v="${esc(c.bench_type)}" title="${c.sc ? "The bench named on the first scanned page" : "nkp.gov.np's इजलास type"}. Click for all cases of this bench type">${esc(c.bench_type)}</span>` : esc(c.bench || "—")}${benchUnc(c)}${c.bench_type && c.bench && c.bench.replace(/\s/g, "") !== benchNe(c).replace(/\s/g, "") ? `<span class="aswritten">as written in the judgement: ${esc(c.bench)}</span>` : ""}</dd>
         <dt>Decided</dt><dd>${NE(c.decision_date_bs || "?")} BS${c.decision_date_ad ? ` · ${c.decision_date_ad} AD` : ""}${dateUnc(c)}</dd>
-        <dt>Published</dt><dd>${c.sc ? `Supreme Court website (not found in ने.का.प.)` : `ने.का.प. ${NE(c.nkp_year || "")}, ${esc(c.nkp_month_name || "")}, अङ्क ${NE(c.nkp_issue || "")} (भाग ${NE(c.nkp_volume || "")})${volUnc(c)}`}${(c.court_pdf || []).map((u) => ` · <a href="${esc(u)}" target="_blank" rel="noopener">the court's own PDF ↗</a>`).join("")}</dd>
+        <dt>Published</dt><dd>${c.sc ? `Supreme Court website (not found in ने.का.प.)` : `ने.का.प. ${NE(c.nkp_year || "")}, ${esc(c.nkp_month_name || "")}, अङ्क ${NE(c.nkp_issue || "")} (भाग ${NE(c.nkp_volume || "")})${volUnc(c)}`}${(c.court_pdf || []).map((u) => ` · <a href="${esc(u)}" target="_blank" rel="noopener">the court's own PDF ↗</a>`).join("")}${(c.bulletins || []).map((b) => ` · <button class="linkbtn" data-bulopen="${b.id}" title="The court's own short summary of this judgement, in its bulletin">${esc(b.cite)}</button>`).join("")}</dd>
         <dt>Case no.</dt><dd>${c.case_numbers.map(esc).join(", ") || "—"}</dd>
         <dt>Case type</dt><dd>${c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(c.site_case_type)}" title="nkp.gov.np's मुद्दाको किसिम. Click for all cases of this type">${esc(c.site_case_type)}</span>` : ""}${procNe(c) && kindOf(c) !== c.site_case_type ? `<span class="badge clickable" data-filter="type" data-v="${esc(kindOf(c))}" title="${PROC_TIP}. Click for all cases of this type that came this way">${esc(procNe(c))}</span><span class="cmark" title="${PROC_TIP}">inferred</span>` : ""}${!c.site_case_type && !procNe(c) ? "—" : ""}</dd>
         <dt>Topics</dt><dd>${c.categories.map((x) => `<span class="badge clickable" data-filter="cat" data-v="${esc(x)}">${esc(x)}</span>`).join("") || "—"}${catUnc(c)}</dd>
@@ -4583,7 +4691,39 @@
   function scBlock(c) {
     const s = ((c.principles || [])[0] || {}).text;
     return `${s ? `<div class="ratio"><div class="rlabel">The court website's own summary <button class="btn small copyratio" data-copy="${esc(`${s} (सर्वोच्च अदालत, ${nkpRef(c)})`)}" title="Copy it with the case number">Copy</button></div><div class="rtext">${esc(s)}</div></div>` : ""}
+      ${scMatch(c)}
       <p class="cnote">This judgement is published as ${c.sc.pages ? `${c.sc.pages} scanned pages` : "scanned pages"}. Search, judges, laws and precedents here come from scanned text read by AI, so some may be missing or wrong. Quote only from the PDF.</p>`;
+  }
+  // where the searched words are on its scanned pages: the page numbers, and the first place as the court printed it (a strip
+  // of the page's own picture: what the machine read is not shown as text)
+  function scMatch(c) {
+    const ts = searchTerms.filter((t) => t && t.length > 1);
+    if (!ts.length || !(c.sc || {}).pages) return "";
+    const t = encodeURIComponent(ts.join("|")), id = "scm" + c.id;
+    fetch(`/api/court-find/${c.id}?t=${t}`).then((r) => (r.ok ? r.json() : null)).then((r) => {
+      const box = $(id); if (!box || !r || !r.n) return;
+      const to = (p) => `/c/${c.id}?hl=${t}#p-${p}`, first = r.pages.find((x) => x.hits.some((h) => h.length)), FEW = 12;
+      const link = (x) => `<a href="${to(x.p)}" target="_blank" rel="noopener" title="${x.hits.length} mention${x.hits.length === 1 ? "" : "s"} on this page">${NE(x.p)}</a>`;
+      box.classList.remove("hidden");
+      box.innerHTML = `<div class="rlabel">Where your search appears · ${NE(r.n)} mention${r.n === 1 ? "" : "s"}
+          <a class="btn small" href="${to(r.pages[0].p)}" target="_blank" rel="noopener" title="Open the scanned pages at the first mention; use ↑ ↓ there for the others">Show on the page ↗</a></div>
+        <div class="scpages">Page${r.pages.length === 1 ? "" : "s"} ${r.pages.slice(0, FEW).map(link).join(" ")}${r.pages.length > FEW ? ` <details><summary>+${NE(r.pages.length - FEW)} more</summary>${r.pages.slice(FEW).map(link).join(" ")}</details>` : ""}</div>
+        ${first && c.sc.local ? `<a class="scstrip" href="${to(first.p)}" target="_blank" rel="noopener" title="Page ${first.p} of the court's scan"><img alt="The place on page ${first.p} of the court's scan"></a>` : ""}`;
+      const im = box.querySelector(".scstrip img");
+      if (!im) return;
+      const hit = first.hits.find((h) => h.length), H = 9, y0 = Math.max(0, Math.min(100 - H, hit[0][1] - H / 2 + hit[0][3] / 2)), s = im.parentElement;
+      im.onload = () => { s.style.aspectRatio = `${im.naturalWidth} / ${im.naturalHeight * H / 100}`; s.classList.add("on"); };
+      im.onerror = () => s.remove();
+      im.style.top = -y0 / H * 100 + "%";
+      for (const [l, tp, w, h] of first.hits.flat()) {
+        if (tp + h < y0 || tp > y0 + H) continue;
+        const m = document.createElement("i");
+        m.style.cssText = `left:${l}%;width:${w}%;top:${(tp - y0) / H * 100}%;height:${h / H * 100}%`;
+        s.append(m);
+      }
+      im.src = `/court-pdf/${c.id}/${first.p}.jpg`;
+    }).catch(() => {});
+    return `<div class="matchbox scmatch hidden" id="${id}"></div>`;
   }
   const unmatchedNote = `<div class="aswritten unc">couldn't be matched word for word to the nkp.gov.np page: check the original</div>`;
   // ---- opened from a search: where the searched words appear in this judgement (the page's own text, marked),
@@ -4899,14 +5039,16 @@
   // The official statute text (static/statutes.js, loaded only when the laws are downloaded) uses the same parts.
   const CORE = {
     $, NE, esc, trunc, toast, nkpRef, nn, aboutLine, showPanel, select, saveHash, goTop, reloadCases, showSet,
-    openCase, drawCiteBar, markKeyList, panelStack, FILTERS, openEntity,
+    openCase, drawCiteBar, markKeyList, panelStack, FILTERS, openEntity, selCase,
     actCounts: () => counts((c) => c.acts),
+    lawTest: (text) => { const ws = lawWords(ASCII(lawQuery(text))), t = lawTest(ws); return (act) => ws.length > 0 && t(ASCII(act)); },   // is this act the law the text names?
     // reloading the cases replaces these maps, so they are looked up through functions
     caseById: (i) => byId.get(i), caseByDecision: (d) => byDec.get(d), extRef: (d) => extRef.get(d),
     showAll: () => { mode = "all"; $("topn").value = "all"; },
     clusters: () => ({ CL, DRILL, G, FIELD_LABEL, describe, pct, topicActive, topicLabel }),
   };
   if (window.najirKoshExt) EXT = window.najirKoshExt(CORE) || {};
+  if (window.najirKoshBulletins) BUL = window.najirKoshBulletins({ ...CORE, refresh: () => refresh(), refreshIfSearched: () => { if (STACK.length) refresh(); } }) || {};
   if (window.najirKoshStatutes) LAWS = window.najirKoshStatutes(CORE) || {};
 
   // ------------------------------------------------------------------ the address keeps your place

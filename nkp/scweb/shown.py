@@ -2,6 +2,7 @@
 scanned pages themselves. Light: no OCR, no downloads."""
 import os
 import re
+import threading
 
 from .. import db
 
@@ -95,15 +96,19 @@ def page_image(cid, n):
         pg = d[n - 1]
         zoom = 1300 / max(1, pg.rect.width)
         data = pg.get_pixmap(matrix=fitz.Matrix(zoom, zoom)).tobytes("jpeg", jpg_quality=72)
-    tmp = out + ".%d.tmp" % os.getpid()
+    tmp = out + ".%d.%d.tmp" % (os.getpid(), threading.get_ident())
     with open(tmp, "wb") as f:
         f.write(data)
-    os.replace(tmp, out)
+    try:
+        os.replace(tmp, out)
+    except PermissionError:         # Windows: the same page was drawn by another request, which is sending it now
+        os.remove(tmp)
     return out
 
 
-def register(app, row_to_case=None):
-    from flask import abort, jsonify, send_file
+def register(app, row_to_case=None, terms=None):
+    """terms(q, notes=…): a typed line as [[word forms], ...] (app.py)."""
+    from flask import abort, jsonify, request, send_file
 
     kept = {}          # {case id: ((pages whose places are known, the database's date), marks)}
 
@@ -130,6 +135,30 @@ def register(app, row_to_case=None):
         """Page n's words and where they are printed, so they can be selected on the scan."""
         from . import marks
         r = jsonify({"words": marks.words(cid, n) if is_sc(cid) else []})
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+    @app.route("/api/court-find/<int:cid>")
+    def court_find(cid):
+        """?q= a typed line (Nepali, romanized or English), or ?t=word|word the words the map searched: where they are on the
+        scanned pages (marks.find), and what q was read as."""
+        from .. import textfind
+        from . import marks
+        q, t = request.args.get("q", "").strip()[:120], request.args.get("t", "").strip()[:600]
+        if not is_sc(cid):
+            abort(404)
+        notes, groups = [], []
+        if t:
+            groups = [[x for x in t.split("|") if len(x.strip()) > 1]]
+        elif q:
+            try:
+                groups = terms(q, notes=notes)
+            except Exception:
+                groups = [[w] for w in q.split()]
+        forms = textfind.make(groups)
+        r = jsonify(dict(marks.find(cid, forms) if forms else {"n": 0, "pages": [], "together": True},
+                         notes=[{"from": n["from"], "to": n["to"]} for n in notes],
+                         forms=[w for alts in groups for w in alts][:12]))
         r.headers["Cache-Control"] = "no-cache"
         return r
 

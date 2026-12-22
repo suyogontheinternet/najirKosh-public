@@ -19,7 +19,7 @@ s.setProperty("--fz", e); s.setProperty("--fzo", innerWidth < 1100 ? 1 : Math.mi
 (function () { var u = new URLSearchParams(location.search), h = document.documentElement;
 h.dataset.arrive = location.hash.length > 1 ? "hash" : (u.get("q") || "").trim() || u.get("pick") ? "q" : "plain";
 h.classList.add("arriving"); })();</script>
-<link rel="stylesheet" href="/static/style.css?v=20261207m1">
+<link rel="stylesheet" href="/static/style.css?v=20261222a">
 </head>
 <body>
 <aside id="sidebar">
@@ -121,6 +121,7 @@ h.classList.add("arriving"); })();</script>
     <button id="moretopics" class="linkbtn">More topics +</button>
   </div>
 
+  <div id="bulbox" class="bulbox hidden"></div>
   <section id="keybox">
     <div class="sectitle"><span id="keytitle">Key precedents</span>
       <span class="kview" role="group" aria-label="How much to show for each precedent"><button id="kv-compact" class="linkbtn" title="One line per precedent, so more fit on screen">Compact</button> · <button id="kv-detailed" class="linkbtn" title="Show tags, parties and the headnote too">Detailed</button></span>
@@ -188,6 +189,7 @@ h.classList.add("arriving"); })();</script>
         <label class="chk"><input type="checkbox" id="e-act"> Link cases sharing an act</label>
         <label class="chk"><input type="checkbox" id="e-inst"> Link cases sharing an institution</label>
         <label class="chk"><input type="checkbox" id="e-prin"> Link cases sharing a principle tag</label>
+        <label class="chk hidden" title="Small open squares: the court's own short summaries from its bulletin, for your search and for the judgements in view. They are not full judgements"><input type="checkbox" id="e-bul"> Bulletin summaries</label>
         <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
         <div id="go-allnote" class="hint hidden">The two greyed options change the “all cases” view only (tick <b>all cases</b> at the top).</div>
         <label>Colour cases by<select id="colorby">
@@ -218,7 +220,8 @@ h.classList.add("arriving"); })();</script>
 
 <script defer src="/static/vendor/force-graph-1.43.5.min.js"></script>
 <script defer src="/static/suggest.js"></script>
-<script defer src="/static/app.js?v=20261209e1"></script>
+<script defer src="/static/bulletins.js?v=20261222d"></script>
+<script defer src="/static/app.js?v=20261222c"></script>
 <script defer src="/static/continue.js"></script>
 <script>/* "Continue reading": judgements started in the reader and not finished (static/continue.js) */
 addEventListener("DOMContentLoaded", () => { if (window.najirKoshContinue) najirKoshContinue(document.getElementById("continue"), { max: 3 }); });</script>

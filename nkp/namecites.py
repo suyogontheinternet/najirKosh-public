@@ -441,4 +441,6 @@ def sync(con, ids=None):
             old[i] = r["cited"]
             con.execute("UPDATE cases SET cited=? WHERE id=?", (json.dumps(cited, ensure_ascii=False), i))
     con.commit()
+    from .bulletins import links
+    links.sync(con, ix)              # the court's bulletin summaries name judgements the same way
     return old
