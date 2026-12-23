@@ -56,7 +56,7 @@
       const title = x.title || x.t || "";
       const ref = x.ref || x.r || "";
       return `<li><a href="${esc(x.path || x.u)}"><span class="cr-t" lang="ne">${esc(NE(title))}</span>
-        <span class="cr-m"><span lang="ne">${esc(ref)}</span>${x.section ? ` · <span lang="ne">${esc(x.section)}</span>` : ""} · ${pct}%</span>
+        <span class="cr-m"><span lang="ne">${esc(ref)}</span>${x.later ? ` <span class="lbm lbm-${x.later.s}" title="${esc(NE(x.later.t))}">${esc(x.later.w)}</span>` : ""}${x.section ? ` · <span lang="ne">${esc(x.section)}</span>` : ""} · ${pct}%</span>
         <span class="cr-bar" aria-hidden="true"><i style="width:${pct}%"></i></span></a>
         <button type="button" class="cr-x" data-id="${x.case_id}" title="Remove from this list" aria-label="Remove from this list">×</button></li>`;
     }).join("")}</ul>`;

@@ -22,8 +22,9 @@ CREATE TABLE IF NOT EXISTS issues (
 );
 CREATE TABLE IF NOT EXISTS entries (
     id INTEGER PRIMARY KEY,
-    number INTEGER, seq INTEGER,       -- पूर्णाङ्क and the summary's own printed number
+    number INTEGER, seq INTEGER,       -- पूर्णाङ्क and the summary's place in the issue
     page INTEGER,                      -- printed page it starts on
+    no INTEGER,                        -- the number printed over it; until 2080 it starts again under every bench. NULL: none
     bench TEXT,                        -- the bench heading it stands under
     judges TEXT, case_numbers TEXT, subject TEXT, parties TEXT,   -- as printed; case_numbers a JSON list, digits in ASCII
     decided TEXT,                      -- "2080-06-19"
@@ -40,6 +41,10 @@ def connect(path=None):
     con = sqlite3.connect(path or DB, timeout=60)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    if "no" not in [r[1] for r in con.execute("PRAGMA table_info(entries)")]:
+        with con:
+            con.execute("ALTER TABLE entries ADD COLUMN no INTEGER")
+            con.execute("UPDATE entries SET no=seq")
     return con
 
 

@@ -24,7 +24,7 @@ import urllib.parse
 
 from flask import Response, abort, jsonify, redirect, request
 
-from . import db
+from . import db, laterbench
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(os.path.dirname(HERE), "static")
@@ -199,6 +199,9 @@ def describe_cases(ids, brief=False):
         r = by_id[i]
         ref = nkp_ref({"nkp_year": r["year"], "nkp_issue": r["issue"], "decision_no": r["dn"]}) if r["dn"] else "सर्वोच्च अदालतको वेबसाइट"
         out[i] = {"title": names.get(i) or "", "ref": ref, "path": case_path(i)}
+        m = laterbench.mark(i)
+        if m:                               # a later full or larger bench overruled it or disagreed with it
+            out[i]["later"] = {"s": m["say"], "w": m["word"], "t": m["tip"]}
     return out
 
 
@@ -248,15 +251,20 @@ def _cache_key():
     # running older code (one not restarted after an update) must not file its pages under the newer code's key
     parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
     parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "garbled.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
-    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"), os.path.join("bulletins", "cite.py"), os.path.join("bulletins", "links.py"), os.path.join("bulletins", "shown.py"))]   # how sections and parties are read
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"), os.path.join("bulletins", "cite.py"), os.path.join("bulletins", "links.py"), os.path.join("bulletins", "shown.py"), "laterbench.py")]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(_content(os.path.join(HERE, "printed_brackets.json")))      # brackets read off the printed magazine
     parts.append(_content(os.path.join(HERE, "english_readings.json")))      # readings of garbled English (nkp/garbled.py)
+    parts.append(_content(os.path.join(HERE, "later_bench.json")))           # later benches on the same question
+    if os.path.exists(laterbench.ADDED):
+        parts.append(_content(laterbench.ADDED))                             # and those confirmed since
     parts.append(_content(os.path.join(HERE, "bulletins", "issues.json")))   # which bulletin PDF is which issue
     from .bulletins import store as _bs
     parts.append(_content(_bs.DB))                                           # and the summaries, which a judgement links to
     parts.append(site_url())
+    if laterbench.ONLY_FOR:
+        parts.append("warnings for the administrator only")
     return "|".join(parts)
 
 
@@ -291,7 +299,10 @@ def _cache_dir():
 
 
 def cached(name, build):
-    """The gzipped page kept under this name, made by build() the first time."""
+    """The gzipped page kept under this name, made by build() the first time. On the website the administrator's pages,
+    which carry the later-bench warnings, are kept apart from everyone else's."""
+    if laterbench.ONLY_FOR and laterbench.visible():
+        name += "-admin"
     path = os.path.join(_cache_dir(), name + ".html.gz")
     try:
         with open(path, "rb") as f:
@@ -319,8 +330,13 @@ def send_page(gz, status=200):
     else:
         resp = Response(gzip.decompress(gz), status=status, mimetype="text/html")
     resp.headers["Vary"] = "Accept-Encoding"
-    resp.headers["Cache-Control"] = "public, max-age=300"
+    resp.headers["Cache-Control"] = _keep(300)
     return resp
+
+
+def _keep(seconds):
+    """How long a browser or a cache on the way may keep an answer: never one with the administrator's warnings in it."""
+    return "private, no-store" if laterbench.ONLY_FOR and laterbench.visible() else "public, max-age=%d" % seconds
 
 
 # ---------------------------------------------------------------- the frame every page shares
@@ -1059,8 +1075,8 @@ def render_scan(c):
     def case_li(i, sure=True):
         r = ix["by_id"][i]
         y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
-        return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s</li>' % (
-            case_path(i), i, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(i) or ""), y,
+        return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s%s</li>' % (
+            case_path(i), i, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(i) or ""), laterbench.mark_html(i, ix), y,
             "" if sure else _uncertain("Only the parties' names match"))
     cites_li = [case_li(ix["by_dn"][d][0]) for d in refs] + [case_li(i, sure) for i, d, sure in more]
     citers_li = [case_li(i, sure) for i, sure in citers]
@@ -1126,6 +1142,39 @@ def render_scan(c):
             "url": site_url() + path, "inLanguage": "ne", "author": COURT, "isBasedOn": c["url"]}
     return frame(path, "%s | %s | नजिरकोश NajirKosh" % (cut(c.get("party_line") or c.get("subject") or "", 70), ref), desc, head,
                  crumbs=[("सर्वोच्च अदालतको वेबसाइट", path)], ld=[work], og_type="article")
+
+
+def _later_box(rows):
+    """The warning that a later full or larger bench decided on this judgement's question (nkp/laterbench.py)."""
+    if not rows:
+        return ""
+    subj, out = subjects([x["id"] for x in rows]), []
+    for x in rows:
+        quote = ('<blockquote lang="ne">%s <a class="gl-go" href="%s" lang="en">read it there ↗</a></blockquote>' % (E(x["quote"]), E(x["spot"]))) if x["quote"] else ""
+        out.append('<li class="lb-%s"><p class="lb-what"><span lang="ne">%s</span> <span class="en" lang="en">%s</span>%s</p>'
+                   '<p class="lb-case"><a href="%s" data-card="%d"><span class="nn">नि.नं. %s</span> %s</a> <span class="meta">%s</span></p>%s%s</li>' % (
+                       x["say"], E(x["ne"]), E(x["en"]), _uncertain(x["note"]) if x["unsure"] else "",
+                       E(x["path"]), x["id"], ne(x["no"]), E(subj.get(x["id"]) or ""), E(ne(x["date"] or "")), quote,
+                       '<p class="lb-note" lang="en">%s</p>' % E(x["note"]) if x["note"] else ""))
+    return '<aside class="vw-later" aria-label="Later bench on the same question"><ul>%s</ul></aside>\n' % "".join(out)
+
+
+def _overrules_box(rows):
+    """On the later judgement: the earlier rulings it overruled or disagreed with (nkp/laterbench.py)."""
+    if not rows:
+        return ""
+    subj = subjects([x["id"] for x in rows])
+    return '<aside class="vw-later vw-over" aria-label="Earlier rulings this judgement overruled"><ul>%s</ul></aside>\n' % "".join(
+        '<li><p class="lb-what"><span lang="ne">%s</span> <span class="en" lang="en">%s</span></p><p class="lb-case"><a href="%s" data-card="%d">'
+        '<span class="nn">नि.नं. %s</span> %s</a> <span class="meta">%s</span>%s</p></li>' % (
+            E(x["ne"]), E(x["en"]), E(x["path"]), x["id"], ne(x["no"]), E(subj.get(x["id"]) or ""), E(ne(x["date"] or "")),
+            ' <a class="gl-go" href="%s" lang="en">read where ↓</a>' % E(x["spot"]) if x["spot"] else "") for x in rows)
+
+
+def _cite_warn(cid):
+    """Beside Copy citation, on a ruling a later bench overruled or disagreed with."""
+    m = laterbench.mark(cid)
+    return '<span class="citewarn lbm-%s" lang="en">Before citing: %s</span>' % (m["say"], E(ne(m["tip"][0].lower() + m["tip"][1:]))) if m else ""
 
 
 def render_case(c, row_to_case=None):
@@ -1201,8 +1250,8 @@ def render_case(c, row_to_case=None):
         r = ix["by_id"][cid2]
         y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
         j = ' <a class="jump" href="#%s" title="Where it is cited in this text">↓</a>' % jump if jump else ""
-        return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s</li>' % (
-            case_path(cid2), cid2, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), y, j)
+        return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s%s</li>' % (
+            case_path(cid2), cid2, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), laterbench.mark_html(cid2, ix), y, j)
 
     cites_li = []
     for d in cited_refs:
@@ -1233,9 +1282,9 @@ def render_case(c, row_to_case=None):
                 why.append("%d precedent%s both cite" % (nc, "s" if nc > 1 else ""))
             if nl:
                 why.append("%d act%s and sections in common" % (nl, "s" if nl > 1 else ""))
-            lis.append('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a> <span class="meta">%s</span>'
+            lis.append('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s <span class="meta">%s</span>'
                        '<span class="why" lang="en">%s</span></li>'
-                       % (case_path(o), o, ne(r["dn"] if r["dn"] is not None else ""), E(nn_names.get(o) or ""),
+                       % (case_path(o), o, ne(r["dn"] if r["dn"] is not None else ""), E(nn_names.get(o) or ""), laterbench.mark_html(o, ix),
                           E(ne((r["bs"] or "")[:4])), E(" · ".join(why))))
         next_html = ('<section class="vw-next" aria-labelledby="h-next"><h2 id="h-next"><span lang="ne">अब पढ्नुहोस्</span> '
                      '<span class="en" lang="en">Read next</span></h2><p class="meta" lang="en">Judgements that rely on the same '
@@ -1291,12 +1340,12 @@ def render_case(c, row_to_case=None):
     <a class="btn primary" href="{E(c['url'])}" target="_blank" rel="noopener"><span lang="ne">nkp.gov.np मा हेर्नुहोस्</span> <span lang="en" class="en">View on nkp.gov.np</span> ↗</a>
     <a class="btn" href="/search#focus=case:{cid}&amp;case={cid}"><span lang="ne">नक्सामा खोल्नुहोस्</span> <span lang="en" class="en">Open in the map</span></a>
     <button class="btn" type="button" id="copycite" data-cite="{E(cite_text)}" hidden><span lang="en">Copy citation</span></button>
-    <button class="btn" type="button" id="pdfbtn" data-file="{E(pdf_name(c))}" hidden title="Opens your browser's print window: choose &quot;Save as PDF&quot;"><span lang="ne">PDF डाउनलोड</span> <span lang="en" class="en">Download as PDF</span></button>
+    <button class="btn" type="button" id="pdfbtn" data-file="{E(pdf_name(c))}" hidden title="Opens your browser's print window: choose &quot;Save as PDF&quot;"><span lang="ne">PDF डाउनलोड</span> <span lang="en" class="en">Download as PDF</span></button>{_cite_warn(cid)}
   </div>
   <img class="vw-wm" alt="" aria-hidden="true" src="/static/watermark.png?v={_asset_v('watermark.png')}">
   <p class="vw-printsrc" lang="en">Text as published by the Supreme Court of Nepal on nkp.gov.np: {E(c['url'])}<br>NajirKosh: {E(site_url() + path)}</p>
 </header>
-<dl class="vw-facts">{facts}</dl>
+{_later_box(c.get("later_bench"))}{_overrules_box(c.get("overrules"))}<dl class="vw-facts">{facts}</dl>
 {glance_html}
 <div class="vw-grid">
 <section class="vw-text" aria-labelledby="h-text">
@@ -1342,8 +1391,8 @@ def render_shared(dn):
     ix = index()
     ids = ix["by_dn"][dn]
     names = subjects(ids)
-    lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a> <span class="meta">%s</span></li>' % (
-        case_path(i), ne(dn), E(names.get(i) or ""), E(ne(ix["by_id"][i]["bs"] or ""))) for i in ids)
+    lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a>%s <span class="meta">%s</span></li>' % (
+        case_path(i), ne(dn), E(names.get(i) or ""), laterbench.mark_html(i, ix), E(ne(ix["by_id"][i]["bs"] or ""))) for i in ids)
     body = ('<header class="vw-head"><h1>नि.नं. %s</h1><p class="vw-note" lang="en">nkp.gov.np lists %d judgements under this '
             'decision number. Pick one.</p></header><ul class="vw-cases">%s</ul>' % (ne(dn), len(ids), lis))
     return frame("/case/%d" % dn, "नि.नं. %s (NKP %d) | नजिरकोश NajirKosh" % (ne(dn), dn),
@@ -1389,8 +1438,8 @@ def render_issue(y, i):
         return None
     ids = sorted(v["ids"], key=lambda c: (ix["by_id"][c]["dn"] or 0))
     names = subjects(ids)
-    lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a> <span class="meta">%s</span></li>' % (
-        case_path(c), ne(ix["by_id"][c]["dn"] if ix["by_id"][c]["dn"] is not None else ""), E(names.get(c) or ""),
+    lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a>%s <span class="meta">%s</span></li>' % (
+        case_path(c), ne(ix["by_id"][c]["dn"] if ix["by_id"][c]["dn"] is not None else ""), E(names.get(c) or ""), laterbench.mark_html(c, ix),
         E(ne(ix["by_id"][c]["bs"] or ""))) for c in ids)
     month = " (%s)" % v["month"] if v.get("month") else ""
     body = ('<header class="vw-head"><h1>नेपाल कानून पत्रिका %s, अङ्क %s%s</h1><p class="vw-cite"><span lang="en">Nepal Kanoon Patrika %d, '
@@ -1709,9 +1758,10 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
                "tags": [{"t": t.get("t"), "l": t.get("l"), "en": t.get("en") or "", "s": t.get("s") or "", "u": bool(t.get("u")),
                          "law": t.get("f") == "prov" and "prov" or "act"} for t in top],
                "fam": _family_of(cat), "key": c.get("key_principle") or "",
+               "later": laterbench.mark(cid),
                "cited_by": len(index()["citers"].get(c.get("decision_no"), [])), "path": case_path(cid)}
-        resp = jsonify(out)
-        resp.headers["Cache-Control"] = "public, max-age=3600"
+        resp = jsonify({k: v for k, v in out.items() if k != "later" or v})
+        resp.headers["Cache-Control"] = _keep(3600)
         return resp
 
     @app.route("/api/viewer/me")

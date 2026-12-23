@@ -698,7 +698,7 @@
       for (const n of items) { if (!by.has(n.case_id)) by.set(n.case_id, []); by.get(n.case_id).push(n); }
       box.innerHTML = [...by.values()].map((ns) => {
         const c = ns[0];
-        return `<article class="mn-case"><h2><a href="${esc(c.path)}" lang="ne">${esc(c.title || c.ref)}</a></h2><p class="meta" lang="ne">${esc(c.ref)} · ${NE(ns.length)}</p>
+        return `<article class="mn-case"><h2><a href="${esc(c.path)}" lang="ne">${esc(c.title || c.ref)}</a></h2><p class="meta" lang="ne">${esc(c.ref)} · ${NE(ns.length)}${c.later ? ` <span class="lbm lbm-${c.later.s}" title="${esc(NE(c.later.t))}">${esc(c.later.w)}</span>` : ""}</p>
           <ul>${ns.sort((a, b) => a.start - b.start).map((n) => `<li class="c-${n.colour}"><a href="${esc(c.path)}#n-${n.id}"><span class="mq" lang="ne">${esc(n.quote)}</span>${n.page ? `${n.quote ? " " : ""}<span class="meta" lang="en">${n.quote ? "" : "Pinned note, "}page ${NE(n.page)}${n.from_scan ? " of the court's scan (now nkp.gov.np's text)" : ""}</span>` : ""}</a>${
             n.note ? `<p class="mn">${esc(n.note)}</p>` : ""}</li>`).join("")}</ul></article>`;
       }).join("");

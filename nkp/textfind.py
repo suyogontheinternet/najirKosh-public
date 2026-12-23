@@ -9,7 +9,8 @@ from . import spelling
 _JOIN = re.compile("[\u200b-\u200d]")
 _EDGE = r"(?<![\u0900-\u097f])"
 LONG = 6        # a word this long (folded) may be followed by anything (करणीको, करणीसमेत); a shorter one only by a case ending
-ENDS = "(?:%s)?" % "|".join(sorted({spelling.fold(e.replace(" ", "")) for e in spelling.ENDINGS if e}, key=len, reverse=True))
+_ENDS = sorted({spelling.fold(e.replace(" ", "")) for e in spelling.ENDINGS if e}, key=len, reverse=True)
+ENDS = "(?:%s)?" % "|".join(_ENDS)
 
 
 def flat(s):
@@ -29,12 +30,13 @@ class Form:
         f = spelling.fold(self.t)
         self.f = f if spelling.is_deva(self.t) and len(f.replace(" ", "")) >= spelling.MIN_LEN else None
         self.joined = self.f.replace(" ", "") if self.f and len(self.f.replace(" ", "")) >= 8 else None
+        self.parts = self.f.split() if self.f else []
         if self.f:
             tail = "" if len(self.f.split()[-1]) >= LONG else ENDS + r"(?![\u0900-\u097f])"
             self.rx = re.compile(_EDGE + " ?".join(map(re.escape, self.f.split())) + tail)
 
-    def within(self, text, folded, solid):
-        """text: flat(). folded: spelling.fold(text). solid: folded without spaces."""
+    def within(self, text, folded, solid=None):
+        """text: flat(). folded: spelling.fold(text). solid: folded without spaces (made here when needed)."""
         if not self.t:
             return False
         if self.t in text and (not self.num or self.num.search(text)):
@@ -43,9 +45,57 @@ class Form:
             return False
         if not self.f:
             return False
-        if self.rx.search(folded):
+        if all(w in folded for w in self.parts) and self.rx.search(folded):        # the plain look first: it is much faster
             return True
-        return bool(self.joined and self.joined in solid)       # सम्बन्धविच्छेद for सम्बन्ध विच्छेद and the other way round
+        return bool(self.joined and self.joined in (folded.replace(" ", "") if solid is None else solid))       # सम्बन्धविच्छेद for सम्बन्ध विच्छेद and the other way round
+
+
+class Code:
+    """Text at one byte a letter instead of two to four, so that tens of thousands of texts can be searched from a file without
+    being held in memory. extra: the letters other than plain and Devanagari ones that the texts have, as they were met (the few
+    beyond the 31st share one byte). A letter that is in no text becomes byte 0, which no text has."""
+
+    def __init__(self, extra=""):
+        self.map = {i: i for i in range(32, 127)}
+        self.map.update({0x900 + i: 128 + i for i in range(128)})
+        self.extra = ""
+        self.learn(extra)
+
+    def learn(self, s):
+        """Gives the new letters of a text their byte."""
+        for c in sorted(set(map(ord, s)) - self.map.keys(), key=lambda c: s.index(chr(c))):       # in the order met: a list of them read again gives the same bytes
+            self.extra += chr(c)
+            self.map[c] = len(self.extra) if len(self.extra) < 32 else 127
+
+    def __call__(self, s):
+        return bytes([self.map.get(c, 0) for c in map(ord, s)])
+
+
+class Coded:
+    """A Form for texts written with a Code: finds the same."""
+
+    def __init__(self, form, code):
+        self.t, self.f = code(form.t), code(form.f) if form.f else None
+        self.parts, self.joined = [code(p) for p in form.parts], code(form.joined) if form.joined else None
+        self.num = self.rx = None
+        t = form.t
+        if form.num:
+            self.num = re.compile((rb"(?<![0-9])" if t[0].isdigit() else b"") + re.escape(self.t) + (rb"(?![0-9])" if t[-1].isdigit() else b""))
+        if form.f:
+            tail = b"" if len(form.parts[-1]) >= LONG else b"(?:%s)?" % b"|".join(code(e) for e in _ENDS) + rb"(?![\x80-\xff])"
+            self.rx = re.compile(rb"(?<![\x80-\xff])" + b" ?".join(map(re.escape, self.parts)) + tail)
+
+    def within(self, text, folded):
+        """As Form.within."""
+        if not self.t:
+            return False
+        if self.t in text and (not self.num or self.num.search(text)):
+            return True
+        if self.num or not self.f:
+            return False
+        if all(w in folded for w in self.parts) and self.rx.search(folded):
+            return True
+        return bool(self.joined and self.joined in folded.replace(b" ", b""))
 
 
 def make(groups):

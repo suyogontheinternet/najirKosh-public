@@ -59,7 +59,9 @@
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   // the decision number (नि.नं.) is always shown as the same highlighted badge
-  const nn = (dn, cls = "") => (dn ? `<span class="nn ${cls}">नि.नं. ${NE(dn)}</span>` : "");
+  // a ruling that a later full or larger bench overruled or disagreed with says so beside its number (nkp/laterbench.py)
+  const laterMark = (dn) => { const m = (window.NK_LATER || {})[dn]; return m ? `<span class="lbm lbm-${m.s}" title="${esc(NE(m.t))}">${esc(m.w)}</span>` : ""; };
+  const nn = (dn, cls = "") => (dn ? `<span class="nn ${cls}">नि.नं. ${NE(dn)}</span>${laterMark(dn)}` : "");
   const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
   const id = (x) => (typeof x === "object" ? x.id : x);
   const instNames = (c) => c.institutions.map((i) => i.name);
@@ -107,6 +109,29 @@
       ["shared_no", (l) => `Another decision carries this same number: ${links(l)}. Check the parties and date before citing.`],
     ];
     return rows.filter(([k]) => f[k]).map(([k, say]) => `<p class="cnote">${say(f[k])}</p>`).join("");
+  }
+  // a later full, special or larger bench on the same question (nkp/laterbench.py): the statement, the later case, and
+  // that judgement's own sentence where it overrules or disagrees
+  function laterBench(c) {
+    const l = c.later_bench || [];
+    if (!l.length) return "";
+    return `<ul class="laterbench">${l.map((x) => {
+      const t = byId.get(x.id);
+      return `<li class="lb-${x.say}"><b>${esc(x.en)}</b>${x.unsure ? ` <span class="cmark unc" title="${esc(x.note)}">uncertain</span>` : ""}
+        <div class="lb-case">${nn(x.no)}<span class="clickable" data-case="${x.id}">${esc(t ? trunc(t.subject, 60) : "Open it")}</span> <span class="lb-date">${NE(x.date || "")} · ${esc(x.bench || "")}</span></div>
+        ${x.quote ? `<blockquote lang="ne">${esc(x.quote)} <a href="${esc(x.spot)}" target="_blank" rel="noopener">read it there ↗</a></blockquote>` : ""}
+        ${x.note ? `<div class="hint">${esc(x.note)}</div>` : ""}</li>`;
+    }).join("")}</ul>`;
+  }
+  // the other way round, on the later judgement: the rulings it overruled or disagreed with
+  function overrulesList(c) {
+    const l = c.overrules || [];
+    if (!l.length) return "";
+    return `<ul class="laterbench over">${l.map((x) => {
+      const t = byId.get(x.id);
+      return `<li><b>${esc(x.en)}</b>
+        <div class="lb-case"><span class="nn">नि.नं. ${NE(x.no)}</span><span class="clickable" data-case="${x.id}">${esc(t ? trunc(t.subject, 60) : "Open it")}</span> <span class="lb-date">${NE(x.date || "")}</span>${x.spot ? ` <a href="${esc(x.spot)}" target="_blank" rel="noopener">read where ↗</a>` : ""}</div></li>`;
+    }).join("")}</ul>`;
   }
   // one "case type": nkp.gov.np's own मुद्दाको किसिम, then the route to this court read from the judgement
   // (पुनरावेदन, मुद्दा दोहोर्‍याई, साधक ...), left out when it only repeats the type ("रिट · रिट").
@@ -2501,6 +2526,7 @@
       ctx.globalAlpha = (faded ? 0.25 : 1) * fadeIn(n);
       ctx.fillStyle = T.nnBg; ctx.fillRect(bx.x0, bx.y0, w, h);
       ctx.fillStyle = T.nnInk; ctx.fillText(txt, cx, cy + 0.5 / scale);
+      if (laterOf(dn)) { ctx.strokeStyle = laterCol(dn); ctx.lineWidth = 1.4 / scale; ctx.strokeRect(bx.x0, bx.y0, w, h); }
       budget--;
     }
     ctx.globalAlpha = 1;
@@ -3327,6 +3353,18 @@
   const onScreen = (n) => !VIEW || (n.x >= VIEW.x0 && n.x <= VIEW.x1 && n.y >= VIEW.y0 && n.y <= VIEW.y1);
   // in a focus view the centre is selected, which lights every neighbour: name only each wedge's top three then
   const wedgeQuiet = (n) => mode === "focus" && (n.wr != null || n.wp) && (!hoverNode || hoverNode.centre);
+  // a ruling a later bench overruled (red) or disagreed with (gold): a stroke through its dot, and its number framed
+  const laterOf = (dn) => (window.NK_LATER || {})[dn];
+  const laterCol = (dn) => (laterOf(dn).s === "overruled" ? T.red : T.gold);
+  function laterStroke(ctx, dn, x, y, r, scale) {
+    const d = (r + Math.max(2.5, 3 / scale)) * 0.71;
+    ctx.lineCap = "round";
+    for (const [w, col] of [[4.6, T.paper], [2.2, laterCol(dn)]]) {
+      ctx.beginPath(); ctx.moveTo(x - d, y + d); ctx.lineTo(x + d, y - d);
+      ctx.lineWidth = Math.max(w * Math.min(1, r / 6), w * 0.55 / scale); ctx.strokeStyle = col; ctx.stroke();
+    }
+    ctx.lineCap = "butt";
+  }
   function drawNode(n, ctx, scale) {
     if (isCollapsed(n)) return;
     const target = radius(n) * (n.small || n.kind === "ent" || n.centre ? 1 : 1 + 0.9 * (n.cn || 0) ** 1.5);
@@ -3360,6 +3398,7 @@
       else { ctx.fillStyle = col; ctx.fill(); }
       if (n.role) { ctx.lineWidth = 2; ctx.strokeStyle = n.role === "petitioner" ? T.olive : T.red; ctx.stroke(); }
       if (selected === n.id || n.centre) { ctx.beginPath(); ctx.arc(n.x, n.y, r + 1.8, 0, 2 * Math.PI); ctx.lineWidth = selected === n.id ? 2 : 1.2; ctx.strokeStyle = selected === n.id ? T.red : T.ink2; ctx.stroke(); }
+      if (laterOf(n.c.decision_no)) laterStroke(ctx, n.c.decision_no, n.x, n.y, r, scale);
       // labels only where they help: hover, selection, the focus centre, a few key precedents, or when zoomed in
       const show = onScreen(n, ctx) && (hoverNode === n || selected === n.id || n.centre || (lit && keyPick == null && !wedgeQuiet(n)) || scale > 2.6) ||
         (n.key && n.prec && n.prec.rank < 6) || (mode === "focus" && (n.wr != null ? n.wr < 3 : focusCases <= 12));
@@ -3704,6 +3743,7 @@
         diamond: `<polygon points="9,2 16,9 9,16 2,9" fill="${col}"/>`, square: `<rect x="3" y="3" width="12" height="12" fill="${col}"/>`,
         triangle: `<polygon points="9,2 16,15 2,15" fill="${col}"/>`,
         glow: `<defs><radialGradient id="lg"><stop offset="0" stop-color="${PALETTE[0]}" stop-opacity=".6"/><stop offset="1" stop-color="${PALETTE[0]}" stop-opacity="0"/></radialGradient></defs><circle cx="9" cy="9" r="9" fill="url(#lg)"/><circle cx="9" cy="9" r="4" fill="${PALETTE[0]}"/>`,
+        struck: `<circle cx="9" cy="9" r="5" fill="${PALETTE[0]}"/><line x1="3" y1="15" x2="15" y2="3" stroke="${T.paper}" stroke-width="4.4" stroke-linecap="round"/><line x1="3" y1="15" x2="15" y2="3" stroke="${T.red}" stroke-width="2" stroke-linecap="round"/>`,
         ring: `<circle cx="9" cy="9" r="4.5" fill="${PALETTE[0]}"/><circle cx="9" cy="9" r="7.5" fill="none" stroke="${T.gold}" stroke-width="1.5"/>`,
         arrow: `<line x1="1" y1="9" x2="13" y2="9" stroke="${T.red}" stroke-width="1.3"/><polygon points="17,9 12,6 12,12" fill="${T.red}"/>`,
       }[shape];
@@ -3728,6 +3768,7 @@
     rows.push([sw("arrow"), "Cites — the arrow points at the cited judgement"]);
     rows.push([sw("glow"), "Glow + bigger = most connected in this view"]);
     rows.push([sw("ring"), "Gold ring — published in the latest NKP issue(s)"]);
+    if (window.NK_LATER) rows.push([sw("struck"), "Struck through — overruled by a later full or larger bench (gold: it disagreed)"]);
     return colourKeyHTML(sw) + rows.map(([a, b]) => `${a}<span>${b}</span>`).join("");
   }
   // the colour key: every colour in this view with its number of cases; click a row to highlight those cases
@@ -4628,6 +4669,7 @@
       <div class="nnhead">${nn(c.decision_no, "big")}${scMark(c)}<button class="btn small focusbtn" data-focus="case|${c.id}" title="Focus in graph: this case with its judges, laws, institutions and citations">◎ Focus</button><a class="nkplink" href="${c.url}" target="_blank" rel="noopener" title="Open on ${c.sc ? "supremecourt.gov.np" : "nkp.gov.np"}">↗</a></div>
       <h2>${esc(c.subject)}</h2>
       ${recordNotes(c)}
+      ${laterBench(c)}${overrulesList(c)}
       ${c.not_verbatim && !c.sc ? `<p class="cnote">The original page for this judgement couldn't be matched, so the text below is the app's cleaned copy, not the exact nkp.gov.np wording. Check it on nkp.gov.np (↗).</p>` : ""}
       ${citeBar("c:" + c.id, citeOf(c), c.decision_no)}
       <div class="abouttags">${aboutTags({ ...c, about: c.about && c.about.length ? c.about : (lc && lc.about) || [] }).map((t) => aboutChip(t)).join("")}</div>
@@ -5015,7 +5057,8 @@
   function drawCiteBar(bar) {
     // a judgement in NajirKosh ("c:<id>") also gets its own page: the judgement viewer (nkp/pages.py), easy to share
     const page = bar.dataset.key.startsWith("c:") ? `<a class="btn small" href="/c/${bar.dataset.key.slice(2)}" target="_blank" rel="noopener" title="The whole judgement on a page of its own (annotated), to read, print or share">Read full judgement ↗</a>` : "";
-    bar.innerHTML = `<div class="citerow"><button class="btn small cite-copy" title="Copy: ${esc(bar.dataset.cite)}">Copy citation</button>${page}</div>`;
+    const lm = (window.NK_LATER || {})[bar.dataset.dn];
+    bar.innerHTML = `<div class="citerow"><button class="btn small cite-copy" title="Copy: ${esc(bar.dataset.cite)}">Copy citation</button>${page}</div>${lm ? `<div class="citewarn lbm-${lm.s}">Before citing: ${esc(NE(lm.t.charAt(0).toLowerCase() + lm.t.slice(1)))}</div>` : ""}`;
     const b = bar.querySelector(".cite-copy");
     b.onclick = async () => {
       try { await navigator.clipboard.writeText(bar.dataset.cite); b.textContent = "Copied ✓"; } catch (e) { b.textContent = "Copy failed"; }

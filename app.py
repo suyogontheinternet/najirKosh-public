@@ -169,6 +169,9 @@ def row_to_case(r, full=False, written=True):
         from nkp.bulletins import cite as _bcite, shown as _bshown
         c["marks"]["bulletins"] = _bcite.marks(lines)
         c["bulletins"] = _bshown.for_case(c["id"])          # the court's own summaries of this judgement
+        from nkp import laterbench
+        c["later_bench"] = laterbench.for_case(c["id"])     # a later full or larger bench on the same question
+        c["overrules"] = laterbench.overrules(c["id"])      # and, on that later one, the rulings it overruled
         c["marks"]["garbled"] = garbled.around(garbled.marks(r["full_text"] or ""),
                                                c["marks"]["cites"] + c["marks"]["laws"] + c["marks"]["unnumbered"] + c["marks"]["bulletins"])
     if pg:
@@ -606,6 +609,11 @@ def _page(name, extra=None):
         except OSError:
             return m.group(0)
         return f"{m.group(1)}?v={v}"
+    if name in ("index.html", "home.html"):             # which rulings a later bench overruled: marked wherever a case is listed
+        from nkp import laterbench
+        marks = laterbench.page_marks()                 # on the website: none, except for the administrator
+        if marks:
+            html = html.replace("</head>", "<script>window.NK_LATER = %s;</script>\n</head>" % json.dumps(marks, ensure_ascii=False).replace("<", "\\u003c"), 1)
     html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css|suggest\.js|continue\.js))(\?v=[^"]*)?', stamp, html)
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"

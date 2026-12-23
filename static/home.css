@@ -239,3 +239,36 @@ body.leaving .hsearch { transform: translateY(-6px); transition: transform .22s 
 .home #savedcases .cr-list a { padding-right: 12px; }
 .home .sv-mark { display: inline-block; margin-left: 8px; font-size: 11.5px; border: 1px solid var(--rule-strong); padding: 0 5px; color: var(--ink-2); }
 .home .sv-mark.done { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+/* the shelf of years (home.js shelf): a volume for each year of Nepal Kanoon Patrika, with the court's bulletins as booklets */
+.home .years { max-width: 1520px; margin: 40px auto 0; padding: 0 32px; min-height: 200px; }
+.shelf { display: flex; align-items: flex-end; gap: 1px; height: 200px; padding: 16px 6px 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  border-bottom: 12px solid #5a3b27; box-shadow: 0 13px 11px -12px rgba(28, 16, 8, .6); }
+.shelf::-webkit-scrollbar { display: none; }
+.site .vol { --c: #4a1f1c; flex: 1 0 17px; min-width: 0; height: var(--h); position: relative; display: flex; justify-content: center; align-items: flex-end; padding-bottom: 17px;
+  border-radius: 2px 2px 0 0; color: #efd3a0; text-decoration: none; transition: transform .22s var(--ease);
+  background: linear-gradient(90deg, rgba(0, 0, 0, .5), transparent 20%, rgba(255, 255, 255, .17) 40%, transparent 64%, rgba(0, 0, 0, .42)),
+    linear-gradient(transparent 10px, rgba(217, 176, 111, .8) 10px 11px, transparent 11px 14px, rgba(217, 176, 111, .5) 14px 15px, transparent 15px),
+    linear-gradient(0deg, transparent 9px, rgba(217, 176, 111, .8) 9px 10px, transparent 10px), var(--c); }
+.vol span { writing-mode: vertical-rl; transform: rotate(180deg); font: 600 13px/1 var(--display); letter-spacing: .03em; white-space: nowrap; }
+.site .vol:hover, .site .vol:focus-visible { transform: translateY(-9px); }
+.site .vol:focus-visible { outline-offset: -2px; outline-color: #f4dcae; }
+/* paper-covered: a year's bulletins, and the current year, which Nepal Kanoon Patrika has not printed yet */
+.site .vol.booklet, .site .vol.loose { color: #2b211a; background: linear-gradient(90deg, rgba(60, 35, 15, .3), transparent 24% 72%, rgba(60, 35, 15, .24)), var(--c); }
+.site .vol.booklet { --c: #d9c49c; border-top: 5px solid #a8322d; padding-bottom: 8px; }
+.site .vol.loose { --c: #c9b48c; }
+/* while the volumes load: pale stand-ins on the shelf and one line of text over them */
+.home .years { position: relative; }
+.site .vol.ghost { background: var(--rule-strong); opacity: .3; pointer-events: none; animation: ghost 2.5s ease-in-out infinite; }
+@keyframes ghost { 0%, 30%, 100% { opacity: .3; } 12% { opacity: .85; } }
+.shelf-wait { position: absolute; left: 0; right: 0; top: 14px; margin: 0; text-align: center; font-family: var(--grotesk); font-size: 14px; color: var(--ink-2); }
+/* a thin line between the shelf and the example searches, as wide as the search box */
+.home .years:not(.hidden) + .wrap .try { margin-top: 48px; padding-top: 36px; border-top: 1px solid var(--rule-strong); }
+@media (max-width: 1240px) and (hover: hover) { .shelf { scrollbar-width: thin; scrollbar-color: #8a6a4c transparent; height: 212px; } .shelf::-webkit-scrollbar { display: block; height: 8px; } }
+@media (max-width: 1240px) { .site .vol { flex-basis: 24px; } .vol span { font-size: 14px; } }
+@media (max-width: 640px) { .home .years { padding: 0; margin-top: 28px; } .home .years:not(.hidden) + .wrap .try { margin-top: 36px; padding-top: 26px; } .site .vol { flex-basis: 32px; } .vol span { font-size: 15px; } }
+@media (prefers-reduced-motion: reduce) { .site .vol { transition: none; } .site .vol.ghost { animation: none; opacity: .6; } }
+
+/* a ruling that a later full or larger bench overruled or disagreed with, in the suggestions and lists (as on the map) */
+.lbm { display: inline-block; font: 600 10.5px/1.5 var(--grotesk); color: var(--red); border: 1px solid currentColor; padding: 0 5px; margin: 0 6px 0 0; white-space: nowrap; }
+.lbm-disagreed { color: var(--olive); }
+.cr-m .lbm { margin: 0 6px; }

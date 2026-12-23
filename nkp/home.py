@@ -45,6 +45,43 @@ def _updated():
         return ""
 
 
+def _bs_year(day=None):
+    """The Bikram Sambat year now: it turns in mid-April."""
+    day = day or date.today()
+    return day.year + (57 if (day.month, day.day) >= (4, 14) else 56)
+
+
+def _volumes(cases):
+    """The shelf of years: how many judgements each year of Nepal Kanoon Patrika holds (as on /nkp), then the years after
+    the last one, up to the current year, with the decisions the Supreme Court's website already has ("court")."""
+    from . import pages
+    n = Counter()
+    for (y, _), v in pages.index()["issues"].items():
+        n[y] += len(v["ids"])
+    out = [{"y": y, "n": n[y]} for y in sorted(n)]
+    now = _bs_year()
+    later = Counter(str(c.get("decision_date_bs") or "")[:4] for c in cases)
+    for y in range(max(n, default=now) + 1, now + 1):
+        if later[str(y)]:
+            out.append({"y": y, "n": later[str(y)], "court": True})
+    return out
+
+
+def _bulletins():
+    """[{"y": year, "n": summaries, "issues": issues}] of the Supreme Court Bulletin, when this machine has them."""
+    from .bulletins import store
+    con = store.read()
+    if con is None:
+        return []
+    try:
+        return [{"y": y, "n": n, "issues": i} for y, i, n in con.execute(
+            "SELECT i.year, COUNT(DISTINCT i.number), COUNT(DISTINCT e.id) FROM entries e JOIN issues i ON i.number = e.number GROUP BY i.year ORDER BY i.year")]
+    except Exception:           # half-made file: as if there were none
+        return []
+    finally:
+        con.close()
+
+
 def build(helpers):
     cases = payload.cases_list(helpers)
     cites = Counter(k["decision_no"] for c in cases for k in c["cited"])
@@ -71,7 +108,7 @@ def build(helpers):
     if pool:
         week = date.today().isocalendar()[1] + 53 * date.today().year
         cards.append(_card("week", pool[week % len(pool)], cites))
-    return {"count": len(cases), "updated": _updated(), "cards": cards,
+    return {"count": len(cases), "updated": _updated(), "cards": cards, "volumes": _volumes(cases),
             "years": [min((c["nkp_year"] for c in cases if c.get("nkp_year")), default=None),
                       max((c["nkp_year"] for c in cases if c.get("nkp_year")), default=None)]}
 
@@ -96,4 +133,5 @@ def data(helpers):
             _cache["key"] = key
         out = dict(_cache["data"])
     out["suggestions"] = suggestions()
+    out["bulletins"] = _bulletins()
     return out

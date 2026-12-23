@@ -4,9 +4,11 @@ data/bulletins.sqlite3. A summary is never counted or listed as a judgement."""
 import glob
 import html
 import json
+import mmap
 import os
 import pickle
 import re
+import shutil
 import threading
 
 from .. import casenum, db, spelling, textfind
@@ -47,15 +49,18 @@ def _load():
     key = _stamp()
     with _lock:
         if _state.get("key") == key:
-            return _state["d"]
+            return _older(_state["d"])
         d = {"by": {}, "case_of": {}, "of_case": {}, "issues": {}, "order": [], "numbers": {}, "marks": {}}
         con = store.read()
         if con is not None:
             try:
-                for r in con.execute("SELECT * FROM issues WHERE number IN (SELECT DISTINCT number FROM entries) ORDER BY pos"):
+                for r in con.execute("SELECT * FROM issues WHERE number IN (SELECT DISTINCT number FROM entries) ORDER BY status IS NOT 'ok', pos"):
                     d["issues"].setdefault(r["number"], dict(r))
-                for r in con.execute("SELECT * FROM entries ORDER BY number DESC, seq"):
-                    x = dict(r, body=json.loads(r["body"]), boxes=json.loads(r["boxes"]), case_numbers=json.loads(r["case_numbers"]))
+                same = {}               # a judge's line or a bench printed a thousand times is kept once
+                for r in con.execute("SELECT id, number, seq, no, page, bench, judges, case_numbers, subject, parties, decided, head, doubt"
+                                     " FROM entries ORDER BY number DESC, seq"):
+                    x = {k: same.setdefault(v, v) if isinstance(v, str) else v for k, v in zip(r.keys(), r)}
+                    x["case_numbers"] = json.loads(r["case_numbers"])
                     d["by"][x["id"]] = x
                     d["order"].append(x["id"])
             except Exception:           # half-made file: as if there were none
@@ -66,37 +71,119 @@ def _load():
             for b, cs in d["case_of"].items():
                 for c in cs:
                     d["of_case"].setdefault(c, []).append(b)
-        _state.update(key=key, d=d)
+        _state.update(key=key, d=_older(d))
         return d
 
 
+def _older(d):
+    """The judgements of before about 2069 as well: their case number is only in their text ("2062 सालको फौ.पु.नं. 3691"), which
+    nkp/casenum.py reads. The same rule, one number and one decision date; done once, as soon as that index is there."""
+    if d.get("older") or not d["by"]:
+        return d
+    ix = casenum.ready()
+    if ix is None:
+        return d
+    con = db.connect()
+    try:
+        day = {c: _date(bs) for c, bs in con.execute("SELECT id, decision_date_bs FROM cases").fetchall()}
+    finally:
+        con.close()
+    same = lambda code, lab: bool(code) and casenum.SAME.get(code) == lab        # "रिट नं." is what became WO
+    cases = dict(d["case_of"])
+    for b, x in d["by"].items():
+        when = x["decided"] and _date(x["decided"])
+        if b in cases or not when:
+            continue
+        hit = {c for y, code, lab, n, _ in casenum.own_numbers("", x["case_numbers"]) + casenum.own_numbers("\n".join(x["case_numbers"]))
+               for c, y2, code2, lab2, _ in ix["own"].get(n, ()) if day.get(c) == when and y == y2 and y
+               and (code and code == code2 or lab and lab == lab2 or same(code, lab2) or same(code2, lab))}
+        if hit:
+            cases[b] = sorted(hit)
+    of = {}
+    for b, cs in cases.items():
+        for c in cs:
+            of.setdefault(c, []).append(b)
+    d["case_of"], d["of_case"], d["older"] = cases, of, True
+    return d
+
+
+def _whole(ids):
+    """The text and the printed places of some summaries, which are too much to keep in memory: {id: ([paragraph], [[page, box]])}"""
+    ids, out, con = list(ids), {}, store.read()
+    try:
+        for k in range(0, len(ids), 500):
+            some = ids[k:k + 500]
+            for r in con.execute("SELECT id, body, boxes FROM entries WHERE id IN (%s)" % ",".join("?" * len(some)), some):
+                out[r[0]] = (json.loads(r[1]), json.loads(r[2]))
+    finally:
+        con.close()
+    return out
+
+
+class Texts:
+    """Every summary for searching, from a file in data/cache: heading and text, and both with every spelling of a word made one
+    (spelling.fold), written with a textfind.Code. The file is read through mmap, so it takes no memory of its own."""
+
+    def __init__(self, path):
+        with open(path, "rb") as h:
+            n = int.from_bytes(h.read(8), "little")
+            extra, self.at, self.own, self.named = pickle.loads(h.read(n))
+            self.base = 8 + n
+            self.map = mmap.mmap(h.fileno(), 0, access=mmap.ACCESS_READ)
+        self.code = textfind.Code(extra)
+
+    def get(self, b):
+        """(length of the heading, heading + text, length of the folded heading, the folded whole)"""
+        p, h, n, hf, nf = self.at[b]
+        p += self.base
+        return h, self.map[p:p + n], hf, self.map[p + n:p + n + nf]
+
+
+def _write_texts(d, path):
+    """Makes that file, some hundred summaries at a time."""
+    ids, own, named, at, p, code = d["order"], {}, {}, {}, 0, textfind.Code()
+    with open(path + ".txt", "wb") as out:
+        for k in range(0, len(ids), 500):
+            bodies = _whole(ids[k:k + 500])
+            for b in ids[k:k + 500]:
+                h = _flat(d["by"][b]["head"])
+                w = h + " " + _flat(" ".join(bodies[b][0]))
+                code.learn(w)
+                hf, wf = spelling.fold(h), spelling.fold(w)
+                at[b] = (p, len(h), len(w), len(hf), len(wf))
+                p += out.write(code(w)) + out.write(code(wf))
+                o = _keys(d["by"][b]["case_numbers"])
+                more = _keys([w]) - o
+                if o:
+                    own[b] = o
+                if more:
+                    named[b] = more
+    head = pickle.dumps((code.extra, at, own, named))
+    with open(path, "wb") as out, open(path + ".txt", "rb") as h:
+        out.write(len(head).to_bytes(8, "little") + head)
+        shutil.copyfileobj(h, out)
+    os.remove(path + ".txt")
+
+
 def _texts():
-    """{summary id: (heading, heading + text, both with every spelling of a word made one (spelling.fold), own case numbers,
-    every case number in it)}, for searching. Takes seconds to make, so it is kept
-    in data/cache until the summaries change."""
+    """The Texts of the summaries. Takes a minute to make, so the file is kept until the summaries change."""
     d = _load()
     with _lock:
         if "text" not in d:
-            f = os.path.join(db.ROOT, "data", "cache", "bulletin-text-3-%d.pkl" % int(_stamp()[0]))
+            f = os.path.join(db.ROOT, "data", "cache", "bulletin-text-4-%d.bin" % int(_stamp()[0]))
             try:
-                with open(f, "rb") as h:
-                    d["text"] = pickle.load(h)
+                d["text"] = Texts(f)
             except Exception:
-                d["text"] = {}
-                for b, x in d["by"].items():
-                    h, t = _flat(x["head"]), _flat(" ".join(x["body"]))
-                    w = h + " " + t
-                    d["text"][b] = (h, w, spelling.fold(h), spelling.fold(w), _keys(x["case_numbers"]), _keys([w]))
-                if d["by"]:
-                    os.makedirs(os.path.dirname(f), exist_ok=True)
-                    for old in glob.glob(os.path.join(os.path.dirname(f), "bulletin-text-*.pkl")):
-                        try:
-                            os.remove(old)
-                        except OSError:
-                            pass
-                    with open(f + ".%d.tmp" % os.getpid(), "wb") as h:
-                        pickle.dump(d["text"], h)
-                    os.replace(f + ".%d.tmp" % os.getpid(), f)
+                os.makedirs(os.path.dirname(f), exist_ok=True)
+                for old in glob.glob(os.path.join(os.path.dirname(f), "bulletin-text-*")):
+                    try:
+                        os.remove(old)
+                    except OSError:
+                        pass
+                tmp = f + ".%d.tmp" % os.getpid()
+                _write_texts(d, tmp)
+                os.replace(tmp, f)
+                d["text"] = Texts(f)
         return d["text"]
 
 
@@ -130,7 +217,7 @@ def issue_name(i):
 
 
 def cite(x, i):
-    return "सअ बुलेटिन, %s, पृष्ठ %s" % (issue_name(i), ne(x["page"]))
+    return "सअ बुलेटिन, %s" % issue_name(i) + (", पृष्ठ %s" % ne(x["page"]) if x["page"] else "")      # (a few issues' page numbers aren't known)
 
 
 def path(x):
@@ -138,17 +225,36 @@ def path(x):
 
 
 def court_url(x, i, n=None):
-    p = n or (x["page"] + i["offset"] if i["offset"] is not None else None)
+    p = n or (x["page"] + i["offset"] if i["offset"] is not None and x["page"] else None)
     return i["url"] + ("#page=%d" % p if p else "")
 
 
-def brief(x, d=None):
+def brief(x, d=None, body=None):
+    """body: its text when the caller has it; [] leaves the first paragraph out."""
     d = d or _load()
+    body = x.get("body") if body is None else body
+    body = _whole([x["id"]])[x["id"]][0] if body is None else body
     i = d["issues"][x["number"]]
     return {"id": x["id"], "path": path(x), "cite": cite(x, i), "subject": x["subject"] or "", "parties": x["parties"] or "",
             "head": x["head"], "judges": x["judges"] or "", "bench": x["bench"] or "", "case_numbers": [ne(c) for c in x["case_numbers"]],
             "decided": ne(x["decided"].replace("-", "/")) if x["decided"] else "", "number": x["number"], "seq": x["seq"],
-            "cases": d["case_of"].get(x["id"], []), "first": x["body"][0] if x["body"] else ""}
+            "cases": d["case_of"].get(x["id"], []), "first": body[0] if body else ""}
+
+
+def years():
+    """[first, last] year of the issues read into summaries."""
+    y = [i["year"] for i in _load()["issues"].values()]
+    return [min(y), max(y)] if y else None
+
+
+def _linked():
+    """The summaries of judgements NajirKosh has, with only what the map needs to draw one."""
+    d = _load()
+    if "linked" not in d:
+        keep = ("id", "cases", "subject", "parties", "case_numbers", "decided", "cite")
+        d["linked"] = [dict({k: v for k, v in brief(d["by"][b], d, []).items() if k in keep and v}, **({} if d["by"][b]["subject"] else {"head": d["by"][b]["head"][:90]}))
+                       for b in d["case_of"]]
+    return d["linked"]
 
 
 def for_case(cid):
@@ -204,7 +310,8 @@ def find(groups_of, judge="", since="", until=""):
     (every word, in any of its forms), a set of case-number keys, or a frozenset of ids (a judge's). judge, since, until: the
     filters. Those with the words in the heading (judges, case number, subject, parties) come first, then the newest issue."""
     d, texts = _load(), _texts()
-    head, rest = [], []
+    groups_of = [[[[textfind.Coded(w, texts.code) for w in forms] for forms in g] if isinstance(g, list) else g for g in alts] for alts in groups_of]
+    head, rest, none = [], [], frozenset()
     a, z, only = _bound(since, False), _bound(until, True), _judged(judge) if judge else None
     for b in d["order"]:
         if only is not None and b not in only:
@@ -213,8 +320,9 @@ def find(groups_of, judge="", since="", until=""):
             day = d["by"][b]["decided"] or ""
             if not day or (a and day < a) or (z and day > z):
                 continue
-        h, whole, hf, wf, own, named = texts[b]
-        in_head, ws = True, None
+        h, whole, hf, wf = texts.get(b)
+        own, named = texts.own.get(b, none), texts.named.get(b, none)
+        in_head = True
         for alts in groups_of:                  # each part of the search: any of its alternatives
             ok = top = False
             for g in alts:
@@ -223,9 +331,8 @@ def find(groups_of, judge="", since="", until=""):
                 elif isinstance(g, set):        # a case number: its own, or one listed as decided the same way
                     ok, top = bool(g & own or g & named), bool(g & own)
                 else:
-                    ws = ws or wf.replace(" ", "")
-                    ok = all(any(w.within(whole, wf, ws) for w in forms) for forms in g)
-                    top = ok and all(any(w.within(h, hf, hf.replace(" ", "")) for w in forms) for forms in g)
+                    ok = all(any(w.within(whole, wf) for w in forms) for forms in g)
+                    top = ok and all(any(w.within(whole[:h], wf[:hf]) for w in forms) for forms in g)
                 if ok:
                     break
             if not ok:
@@ -238,7 +345,7 @@ def find(groups_of, judge="", since="", until=""):
 
 def _any_issue(number):
     """An issue on the court's site, read into summaries or not."""
-    return _load()["issues"].get(number) or next((x for x in cite_.ISSUES if x["number"] == number), None)
+    return _load()["issues"].get(number) or next((x for x in cite_.ISSUES if x["number"] == number and not x.get("wrong")), None)
 
 
 def _pdf(i):
@@ -279,18 +386,18 @@ def page_image(number, n):
 NOTE = ("The court's own short summary, printed in the Supreme Court Bulletin. It is not the full judgement and has no नि.नं.")
 
 
-def _excerpt(x, groups_of):
+def _excerpt(body, groups_of):
     """Where the search is in the summary's text (not when it is only in the heading, which is shown anyway)."""
     forms = [f for alts in groups_of or [] for g in alts if isinstance(g, list) for f in g]
-    return textfind.excerpt(x["body"], forms) if forms else None
+    return textfind.excerpt(body, forms) if forms else None
 
 
-def _li(x, d, quote=True, groups_of=None):
-    b, hit = brief(x, d), None
-    if groups_of:
-        hit = _excerpt(x, groups_of)
+def _li(x, d, quote=True, groups_of=None, body=None):
+    b, hit = brief(x, d, body or (None if quote else [])), None
+    if groups_of and body:
+        hit = _excerpt(body, groups_of)
     return ('<li><a href="%s"><span class="nn">%s</span> %s</a>%s<span class="bu-meta">%s</span>%s</li>'
-            % (b["path"], ne(x["seq"]), E(b["subject"] or b["head"]), '<span class="bu-parties">%s</span>' % E(b["parties"]) if b["parties"] else "",
+            % (b["path"], ne(x["no"]) if x["no"] else "•", E(b["subject"] or b["head"]), '<span class="bu-parties">%s</span>' % E(b["parties"]) if b["parties"] else "",
                E(" · ".join(v for v in (", ".join(b["case_numbers"]), b["decided"], b["cite"]) if v)),
                '<span class="bu-first bu-hit">%s</span>' % "".join("<mark>%s</mark>" % E(t) if on else E(t) for t, on in hit) if hit
                else '<span class="bu-first">%s</span>' % E(b["first"]) if quote and b["first"] else ""))
@@ -312,11 +419,12 @@ def render_list(frame, q, ids, groups_of=None, judge="", since="", until=""):
     d = _load()
     if q or judge or since or until:
         n = len(ids)
+        whole = _whole(ids[:CAP])
         said = ("with “%s”" % E(q) if q else "") + (" by %s" % E(judge) if judge else "") + (" decided %s" % (
             "in %s" % ne(since) if since == until else "from %s to %s" % (ne(since), ne(until)) if since and until else "in %s or later" % ne(since) if since else "in %s or earlier" % ne(until)) if since or until else "")
         body = ('<p class="meta" lang="en"><b>%s</b> summar%s %s%s%s</p><ol class="bu-list">%s</ol>'
                 % (ne(n), "y" if n == 1 else "ies", said.strip(), ", the first %s shown" % ne(CAP) if n > CAP else "",
-                   ". Other spellings of the words are searched too." if q else "", "".join(_li(d["by"][b], d, groups_of=groups_of) for b in ids[:CAP])))
+                   ". Other spellings of the words are searched too." if q else "", "".join(_li(d["by"][b], d, groups_of=groups_of, body=whole.get(b, (None,))[0]) for b in ids[:CAP])))
     else:
         by_year, count = {}, {}
         for x in d["by"].values():
@@ -324,7 +432,8 @@ def render_list(frame, q, ids, groups_of=None, judge="", since="", until=""):
         for n, i in sorted(d["issues"].items(), reverse=True):
             by_year.setdefault(i["year"], []).append('<li><a href="/bulletin/%d">%s</a> <span class="meta">पूर्णाङ्क %s · %s</span></li>'
                                                     % (n, E(issue_name(i)), ne(n), ne(count[n])))
-        body = "".join('<section><h2>%s</h2><ul class="bu-issues">%s</ul></section>' % (ne(y), "".join(v)) for y, v in by_year.items())
+        body = ('<nav class="bu-years" aria-label="Years">%s</nav>' % " ".join('<a href="#y%d">%s</a>' % (y, ne(y)) for y in by_year) if len(by_year) > 3 else "") + "".join(
+            '<section id="y%d"><h2>%s</h2><ul class="bu-issues">%s</ul></section>' % (y, ne(y), "".join(v)) for y, v in by_year.items())
     head = ('<header class="vw-head"><p class="eyebrow"><span lang="ne">सर्वोच्च अदालत बुलेटिन</span> · <span lang="en">Supreme Court Bulletin</span></p>'
             '<h1>बुलेटिन सारांश <span class="en" lang="en">Bulletin summaries</span></h1>'
             '<p class="meta" lang="en">%s summaries from %s issues. %s</p></header>'
@@ -352,6 +461,16 @@ def render_leaf(frame, fact, number, page):
     return i, n, total, name, to, word, have, url, cite, d
 
 
+def _of_issue(d, number):
+    """An issue's summaries, in the order they are printed."""
+    if "in" not in d:
+        by = {}
+        for x in d["by"].values():
+            by.setdefault(x["number"], []).append(x)
+        d["in"] = {n: sorted(v, key=lambda x: x["seq"]) for n, v in by.items()}
+    return d["in"].get(number, [])
+
+
 def leaf_page(frame, fact, number, page=None, pdf=None):
     got = render_leaf(frame, fact, number, page)
     if not got:
@@ -359,7 +478,9 @@ def leaf_page(frame, fact, number, page=None, pdf=None):
     i, n, total, name, to, word, have, url, cite, d = got
     if pdf and 1 <= pdf <= total:
         n, url = pdf, i["url"] + "#page=%d" % pdf
-    here = sorted((x for x in d["by"].values() if x["number"] == number and any(b[0] == n for b in x["boxes"])), key=lambda x: x["seq"])
+    here = _of_issue(d, number)
+    whole = _whole(x["id"] for x in here)
+    here = [x for x in here if any(b[0] == n for b in whole[x["id"]][1])]
     if have:
         turn = ('<nav class="bu-turn" lang="en">%s<form method="get" action="/bulletin/%d"><label>Page <select name="pdf" onchange="this.form.submit()">%s</select></label>'
                 '<noscript><button class="btn" type="submit">Go</button></noscript></form>%s</nav>'
@@ -391,7 +512,7 @@ def render_issue(frame, number):
     if not i:
         return None
     body, bench = "", None
-    for x in sorted((x for x in d["by"].values() if x["number"] == number), key=lambda x: x["seq"]):
+    for x in _of_issue(d, number):
         if x["bench"] != bench:
             body += ("</ol>" if body else "") + '<h2>%s</h2><ol class="bu-list">' % E(x["bench"] or "")
             bench = x["bench"]
@@ -406,7 +527,7 @@ def render_issue(frame, number):
                  crumbs=[("बुलेटिन", "/bulletins"), (issue_name(i), "/bulletin/%d" % number)], robots="noindex")
 
 
-def linked_text(x):
+def linked_text(x):            # x with its "body"
     """[[mark, ...] for each paragraph of the summary]: links.marks with where each leads and what it says when pointed at."""
     from .. import pages
     d = _load()
@@ -458,9 +579,17 @@ def printed(x):
     return sorted(out.items())
 
 
+def _one(bid):
+    """A summary with its text and places, or None."""
+    x = _load()["by"].get(bid)
+    if x:
+        body, boxes = _whole([bid])[bid]
+        x = dict(x, body=body, boxes=boxes)
+    return x
+
+
 def render_summary(frame, fact, number, seq, describe):
-    d = _load()
-    x = d["by"].get(number * 1000 + seq)
+    d, x = _load(), _one(number * 1000 + seq)
     if not x:
         return None
     i, b = d["issues"][number], brief(x, d)
@@ -481,7 +610,7 @@ def render_summary(frame, fact, number, seq, describe):
         marks = "".join('<i style="left:%s%%;top:%s%%;width:%.2f%%;height:%.2f%%"></i>' % (v[0], v[1], v[2] - v[0], v[3] - v[1]) for v in boxes)
         pages += ('<figure><div class="bu-page"><img src="/bulletin-page/%d/%d.jpg" alt="Page %d of the bulletin as printed">%s</div>'
                   '<figcaption lang="en"><a href="%s" target="_blank" rel="noopener">Page %s in the court\'s PDF ↗</a></figcaption></figure>'
-                  % (number, n, n - i["offset"], marks, E(court_url(x, i, n)), ne(n - i["offset"])))
+                  % (number, n, n - (i["offset"] or 0), marks, E(court_url(x, i, n)), ne(n - (i["offset"] or 0))))
     if pages:
         pages = '<section class="bu-pages"><h2><span lang="ne">छापिएको पृष्ठ</span> <span class="en" lang="en">As printed</span></h2>%s</section>' % pages
     prev, nxt = d["by"].get(x["id"] - 1), d["by"].get(x["id"] + 1)
@@ -497,7 +626,7 @@ def render_summary(frame, fact, number, seq, describe):
   <p class="vw-cite">{E(b['cite'])}</p>
   {'<p class="vw-parties">%s</p>' % E(b['parties']) if b['parties'] else ''}
   <div class="vw-actions">
-    <a class="btn primary" href="{E(court_url(x, i))}" target="_blank" rel="noopener"><span lang="en">Open page {ne(x['page'])} in the court's PDF</span> ↗</a>
+    <a class="btn primary" href="{E(court_url(x, i))}" target="_blank" rel="noopener"><span lang="en">Open {"page " + ne(x['page']) + " in " if x['page'] else ""}the court's PDF</span> ↗</a>
     <button class="btn" type="button" id="copycite" data-cite="{E(((b['parties'] + ', ') if b['parties'] else '') + b['cite'])}" hidden><span lang="en">Copy citation</span></button>
   </div>
   <p class="vw-note" lang="en">{NOTE}</p>
@@ -554,19 +683,19 @@ def register(app, terms, frame, fact, describe):
         ps, fs = parts(request.args.getlist("q")[:8]) if d["by"] else [], filters()
         ids = find(ps, **fs) if ps or fs["judge"] else []
         lim = min(CAP, max(1, request.args.get("limit", 40, type=int)))
-        r = jsonify({"n": len(ids), "rows": [dict(brief(d["by"][b], d), hit=_excerpt(d["by"][b], ps)) for b in ids[:lim]], "ready": bool(d["by"]),
-                     **({"linked": [brief(d["by"][b], d) for b in d["case_of"]]} if request.args.get("linked") else {})})
+        whole = _whole(ids[:lim])
+        r = jsonify({"n": len(ids), "rows": [dict(brief(d["by"][b], d, whole.get(b, ([],))[0]), hit=_excerpt(whole.get(b, ([],))[0], ps)) for b in ids[:lim]], "ready": bool(d["by"]),
+                     "years": years(), **({"linked": _linked()} if request.args.get("linked") else {})})
         r.headers["Cache-Control"] = "no-cache"
         return r
 
     @app.route("/api/bulletin/<int:bid>")
     def bulletin_api(bid):
-        d = _load()
-        x = d["by"].get(bid)
+        d, x = _load(), _one(bid)
         if not x:
             abort(404)
         i = d["issues"][x["number"]]
-        return jsonify(dict(brief(x, d), body=x["body"], marks=linked_text(x), url=court_url(x, i), page=ne(x["page"]), full=describe(d["case_of"].get(bid, []))))
+        return jsonify(dict(brief(x, d), body=x["body"], marks=linked_text(x), url=court_url(x, i), page=ne(x["page"] or ""), full=describe(d["case_of"].get(bid, []))))
 
     @app.route("/bulletins")
     def bulletins_page():

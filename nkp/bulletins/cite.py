@@ -91,6 +91,8 @@ def issue_of(x):
     hits = [s for s in ISSUES if fits(s)]
     if len(hits) == 1 and hits[0].get("one_page"):
         return None, "the court's file for this issue holds only one page of it"
+    if len(hits) == 1 and hits[0].get("wrong"):
+        return None, "the court's site has another publication's file in this issue's place"
     if len(hits) == 1:
         return hits[0], None
     if hits:

@@ -12,6 +12,9 @@
     en: {
       nav_search: "Search", nav_pricing: "Pricing", nav_signin: "Sign in", eyebrow: "Nepal Kanoon Patrika · Supreme Court of Nepal",
       h1: "Find Supreme Court precedents.", go: "Search", hint: "Nepali, romanized Nepali, English, or a number (नि.नं., दर्ता नं., र.नं.).",
+      shelf_label: "Judgements by year", shelf_wait: "Loading the volumes…",
+      vol: (y, n) => `Nepal Kanoon Patrika ${y}: ${n} judgements`, vol_court: (y, n) => `${y}: ${n} decisions so far, from the Supreme Court's website`,
+      vol_bul: (y, n, i) => `Supreme Court Bulletin ${y}: ${n} summaries in ${i} issues`,
       try: "Try one of these", explore: "Worth exploring", how: "How it helps",
       s1h: "Search your way", s1p: "Type a topic, a section, a judge or a नि.नं. in Nepali, romanized Nepali or English. All find the same judgements.",
       s2h: "See what the court relies on", s2p: "The map puts the most-cited precedents for your topic first, with the citations between them drawn as lines.",
@@ -31,6 +34,9 @@
     ne: {
       nav_search: "खोज", nav_pricing: "मूल्य", nav_signin: "साइन इन", eyebrow: "नेपाल कानून पत्रिका · सर्वोच्च अदालत, नेपाल",
       h1: "सर्वोच्च अदालतका नजिर खोज्नुहोस्।", go: "खोज्नुहोस्", hint: "नेपाली, रोमन नेपाली, अंग्रेजी वा नम्बर (नि.नं., दर्ता नं., र.नं.)।",
+      shelf_label: "वर्षअनुसार फैसला", shelf_wait: "ठेलीहरू खुल्दै…",
+      vol: (y, n) => `नेपाल कानून पत्रिका ${y}: ${n} फैसला`, vol_court: (y, n) => `${y}: सर्वोच्च अदालतको वेबसाइटबाट हालसम्म ${n} फैसला`,
+      vol_bul: (y, n, i) => `सर्वोच्च अदालत बुलेटिन ${y}: ${i} अङ्कमा ${n} सारांश`,
       try: "यीमध्ये एउटा खोजेर हेर्नुहोस्", explore: "हेर्न लायक", how: "यसले कसरी मद्दत गर्छ",
       s1h: "आफ्नै तरिकाले खोज्नुहोस्", s1p: "विषय, दफा, न्यायाधीश वा नि.नं. नेपाली, रोमन वा अंग्रेजीमा लेख्नुहोस्। सबैले उही फैसला भेट्टाउँछन्।",
       s2h: "अदालत केमा भर पर्छ, हेर्नुहोस्", s2p: "नक्साले तपाईंको विषयका सबैभन्दा बढी उद्धृत नजिर अगाडि राख्छ, र तिनबीचका उद्धरण रेखाले देखाउँछ।",
@@ -145,6 +151,7 @@
       if ((s.examples || []).length > 3) examples = s.examples;
     }
     tr.hidden = !tr.querySelector(".try-row");        // no examples (yet): no empty heading either
+    shelf(d);
     $("t-count").textContent = fmt(d.count);
     $("t-years").textContent = d.years && d.years[0] ? `${lang === "ne" ? ne(d.years[0]) : d.years[0]}–${lang === "ne" ? ne(d.years[1]) : d.years[1]}` : "";
     $("t-upd").textContent = d.updated ? (lang === "ne" ? ne(d.updated) : d.updated) : "";
@@ -170,6 +177,39 @@
       if (vat) vat.textContent = t(site.sales ? "vat" : "vat_soon");
     }
   }
+  // ------------------------------------------------------------------ the shelf: one volume for each year
+  // Nepal Kanoon Patrika by year, then the current year's decisions so far; a year's Supreme Court Bulletins stand beside it.
+  // A volume opens the search page with that year's judgements, all of them on the map; the "to" year is a filter, and a filter
+  // keeps the key list to that year's own judgements (without one it also lists the older precedents they cite)
+  const LEATHER = ["#4a1f1c", "#5b3420", "#2b3d63", "#3c2318", "#6f4527", "#46202a", "#233047", "#7d5a36", "#331d18"];
+  function shelf(d) {
+    const box = $("shelf"), vols = d.volumes || [], bul = new Map((d.bulletins || []).map((b) => [b.y, b]));
+    $("years").classList.toggle("hidden", !vols.length);
+    $("shelfwait").classList.add("hidden");
+    if (!vols.length) return;
+    $("years").setAttribute("aria-label", t("shelf_label"));
+    const yr = (y) => (lang === "ne" ? ne(y) : String(y)), first = box.getAttribute("aria-busy") === "true";
+    box.setAttribute("aria-busy", "false");
+    const book = (cls, href, y, h, says, style = "") => `<a class="vol${cls}" href="${esc(href)}" tabindex="-1" aria-label="${esc(says)}" title="${esc(says)}" style="--h:${h}px;${style}"><span lang="ne">${ne(y)}</span></a>`;
+    box.innerHTML = vols.map((v) => {
+      const b = bul.get(v.y), h = Math.round(92 + Math.min(v.n, 400) * 0.2);
+      return (v.court ? book(" loose", `/search#from=${v.y}&to=${v.y}&n=all`, v.y, h, t("vol_court")(yr(v.y), fmt(v.n)))
+        : book("", `/search#q=${encodeURIComponent("ने.का.प. " + v.y)}&to=${v.y}&n=all`, v.y, h, t("vol")(yr(v.y), fmt(v.n)), `--c:${LEATHER[(v.y * 7 + Math.floor(v.y / 3) * 5) % LEATHER.length]}`)) +
+        (b ? `<a class="vol booklet" href="/bulletins#y${b.y}" tabindex="-1" aria-label="${esc(t("vol_bul")(yr(b.y), fmt(b.n), fmt(b.issues)))}" title="${esc(t("vol_bul")(yr(b.y), fmt(b.n), fmt(b.issues)))}" style="--h:118px"><span lang="ne">बुलेटिन ${ne(b.y)}</span></a>` : "");
+    }).join("");
+    box.lastElementChild.tabIndex = 0;         // one stop for the Tab key; the arrow keys walk along the shelf
+    if (first) box.scrollLeft = box.scrollWidth;                  // where it doesn't all fit, the newest years show first
+  }
+  // until the figures arrive: pale volumes of the same size, with a light running along them
+  $("shelf").innerHTML = Array.from({ length: 71 }, (_, i) => `<i class="vol ghost" aria-hidden="true" style="--h:${88 + (i * i * 7 + i * 3) % 23}px;animation-delay:${(i * 0.035).toFixed(2)}s"></i>`).join("");
+  $("shelf").addEventListener("keydown", (e) => {
+    const all = [...$("shelf").children], i = all.indexOf(document.activeElement);
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined || !all[to]) return;
+    e.preventDefault();
+    all[i].tabIndex = -1; all[to].tabIndex = 0; all[to].focus();
+  });
+
   // signed in (or a copy that keeps saved cases): the newest saved cases, how far each has been read, and a link to all of them
   async function savedCases() {
     const box = $("savedcases");
@@ -181,14 +221,14 @@
         <a class="cr-all" href="/search#page=research">See all ${d.total} saved →</a></div>
       <ul class="cr-list">${d.items.map((x) => {
         const mark = x.read && x.read.done ? `<span class="sv-mark done">✓ Read</span>` : x.read && x.read.pct ? `<span class="sv-mark">${x.read.pct}% read</span>` : "";
-        const inner = `<span class="cr-t" lang="ne">${esc(NE(x.title || x.ref))}</span><span class="cr-m"><span lang="ne">${esc(x.ref)}</span>${mark}</span>`;
+        const inner = `<span class="cr-t" lang="ne">${esc(NE(x.title || x.ref))}</span><span class="cr-m"><span lang="ne">${esc(x.ref)}</span>${x.later ? ` <span class="lbm lbm-${x.later.s}" title="${esc(NE(x.later.t))}">${esc(x.later.w)}</span>` : ""}${mark}</span>`;
         return `<li>${x.path ? `<a href="${esc(x.path)}">${inner}</a>` : `<a href="/search#page=research">${inner}</a>`}</li>`;
       }).join("")}</ul>`;
     box.classList.remove("hidden");
   }
   const load = (tries = 30) => fetch("/api/home").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then((d) => { DATA = d; render(d); })
-    .catch(() => { if (tries > 0) setTimeout(() => load(tries - 1), 1500); });   // the server may still be starting
+    .catch(() => { if (tries > 0) setTimeout(() => load(tries - 1), 1500); else if (!DATA) $("years").classList.add("hidden"); });   // the server may still be starting
   applyLang();
   load();
 })();

@@ -765,7 +765,7 @@
       const col = t.t === "area" ? `var(--fam-${d.fam})` : t.t === "law" ? `var(--${t.law === "prov" ? "sec" : "act"})` : "";
       return `<span class="atag ${t.t}${t.s ? " " + t.s : ""}${t.u ? " unc" : ""}${col ? " col" : ""}"${col ? ` style="--tc:${col}"` : ""} title="${esc(t.en)}">${esc(NE(t.l))}</span>`;
     };
-    card.innerHTML = `<div class="kt"><span class="nn">नि.नं. ${esc(NE(d.dn))}</span> ${esc(d.subject)}</div>
+    card.innerHTML = `<div class="kt"><span class="nn">नि.नं. ${esc(NE(d.dn))}</span> ${esc(d.subject)}${d.later ? ` <span class="lbm lbm-${d.later.say}">${esc(d.later.word)}</span>` : ""}</div>
       ${d.tags.length ? `<div class="rtags">${d.tags.map(tag).join("")}</div>` : ""}
       <div class="kr">${esc(d.ref)}${d.year ? ` · ${esc(NE(d.year))}` : ""}${d.bench ? ` · ${esc(d.bench)}` : ""}${d.outcome ? ` · ${esc(d.outcome)}` : ""}</div>
       <div class="kc"><i class="fam" style="background:var(--fam-${d.fam})"></i><span>cited by later judgements</span><span class="dots"></span><b>${esc(NE(d.cited_by))}</b></div>

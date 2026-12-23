@@ -9,7 +9,9 @@
   const NE = (s) => String(s ?? "").replace(/[0-9]/g, (d) => "०१२३४५६७८९"[d]);
   const ASCII = (s) => String(s ?? "").replace(/[०-९]/g, (d) => "०१२३४५६७८९".indexOf(d));
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const nn = (dn, cls = "") => (dn ? `<span class="nn ${cls}">नि.नं. ${NE(dn)}</span>` : "");
+  // a ruling that a later full or larger bench overruled or disagreed with says so beside its number (nkp/laterbench.py)
+  const laterMark = (dn) => { const m = (window.NK_LATER || {})[dn]; return m ? `<span class="lbm lbm-${m.s}" title="${esc(NE(m.t))}">${esc(m.w)}</span>` : ""; };
+  const nn = (dn, cls = "") => (dn ? `<span class="nn ${cls}">नि.नं. ${NE(dn)}</span>${laterMark(dn)}` : "");
   const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
 
   // ---- decision-year filter (BS): "2079", "२०७९", "2060-2070", "२०६०–२०७०", "2060 to 2070", "२०६० देखि २०७० सम्म",

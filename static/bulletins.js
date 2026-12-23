@@ -4,27 +4,27 @@
 window.najirKoshBulletins = (core) => {
   const { $, NE, esc, trunc } = core;
   const ON = "nkp-bulletins", ROWS = 40, MAP_CAP = 20;
-  let linked = [], key = "", got = null, ready = false, seq = 0, shown = 5, open = false, number = "", drawn = 0;
+  let linked = [], years = null, key = "", got = null, ready = false, seq = 0, shown = 5, open = false, number = "", drawn = 0;
   const box = $("bulbox"), sw = $("e-bul");
   sw.checked = localStorage.getItem(ON) !== "0";
   sw.onchange = () => {
     localStorage.setItem(ON, sw.checked ? "1" : "0");
     core.refresh();
   };
-  fetch("/api/bulletins?limit=1&linked=1").then((r) => r.json()).then((r) => { ready = !!r.ready; linked = r.linked || []; sw.closest("label").classList.toggle("hidden", !ready); if (ready) core.refreshIfSearched(); }).catch(() => {});
+  fetch("/api/bulletins?limit=1&linked=1").then((r) => r.json()).then((r) => { ready = !!r.ready; linked = r.linked || []; years = r.years; sw.closest("label").classList.toggle("hidden", !ready); if (ready) core.refreshIfSearched(); }).catch(() => {});
 
   const NOBY = { judge: "", from: "", to: "" };
   const byArgs = (by) => ["judge", "from", "to"].filter((k) => by[k]).map((k) => `&${k}=` + encodeURIComponent(by[k])).join("");
   const url = (parts, by, n) => "/api/bulletins?limit=" + n + parts.map((p) => "&q=" + encodeURIComponent(p.join("||"))).join("") + byArgs(by);
   const hit = (h) => (h ? `<span class="bulhit" lang="ne">${h.map(([t, on]) => (on ? `<mark>${esc(t)}</mark>` : esc(t))).join("")}</span>` : "");
   const digits = (s) => (String(s).replace(/[०-९]/g, (d) => "०१२३४५६७८९".indexOf(d)).match(/\d+/g) || []).map(Number).join("-");
-  const line = (b) => [b.case_numbers.join(", "), b.decided && "decided " + b.decided].filter(Boolean).join(" · ");
+  const line = (b) => [(b.case_numbers || []).join(", "), b.decided && "decided " + b.decided].filter(Boolean).join(" · ");
   function draw(parts, by, other) {
     box.classList.toggle("hidden", !(got && got.n));
     if (!got || !got.n) { box.innerHTML = ""; return; }
     const more = got.n - Math.min(shown, got.rows.length), one = parts.length < 2 && (parts[0] || [""]).length === 1;
     box.innerHTML = `<details${open ? " open" : ""}><summary>Bulletin summaries <span lang="ne">बुलेटिन सारांश</span> <b>${NE(got.n)}</b></summary>
-      <p class="hint">The court's own short summaries of decisions, from its fortnightly bulletin (2081–2082). Not full judgements${other ? "; of your filters, only the judge and the years apply to them" : ""}.</p>
+      <p class="hint">The court's own short summaries of decisions, from its fortnightly bulletin${years ? ` (${NE(years[0])}–${NE(years[1])})` : ""}. Not full judgements${other ? "; of your filters, only the judge and the years apply to them" : ""}.</p>
       <ol>${got.rows.slice(0, shown).map((b) => `<li data-bul="${b.id}" tabindex="0"><b>${esc(b.subject || trunc(b.head, 80))}</b>${b.parties ? `<span>${esc(trunc(b.parties, 90))}</span>` : ""}${hit(b.hit)}<small>${esc(line(b))}${number && !b.case_numbers.some((c) => digits(c) === digits(number)) ? ` · names ${esc(number)} in its text` : ""}</small></li>`).join("")}</ol>
       ${more > 0 ? (shown < got.rows.length ? `<button class="linkbtn" data-more="1">Show more</button>` : "") + (one ? ` <a class="linkbtn" href="/bulletins?q=${encodeURIComponent((parts[0] || [""])[0])}${esc(byArgs(by))}">See all ${NE(got.n)}</a>` : "") : ""}</details>`;
     box.querySelector("details").ontoggle = (e) => { open = e.target.open; };
@@ -69,7 +69,7 @@ window.najirKoshBulletins = (core) => {
       <div class="meta"><b>${esc(b.cite)}</b></div>
       <dl class="kv">${row("Case no.", esc(b.case_numbers.join(", ")))}${row("Decided", esc(b.decided))}${row("Judges", esc(b.judges))}${row("Bench", esc(b.bench))}
         ${row("Full judgement", b.full.map((c) => `<button class="linkbtn" data-full="${c.id}">${esc(c.label)}</button>`).join(" ") || "not in NajirKosh")}</dl>
-      <div class="actions"><a class="btn primary" href="${esc(b.path)}">Read Bulletin</a> <a class="btn" href="${esc(b.url)}" target="_blank" rel="noopener">Page ${esc(b.page)} in the court's PDF ↗</a></div>
+      <div class="actions"><a class="btn primary" href="${esc(b.path)}">Read Bulletin</a> <a class="btn" href="${esc(b.url)}" target="_blank" rel="noopener">${b.page ? `Page ${esc(b.page)} in the` : "The"} court's PDF ↗</a></div>
       <h3>Summary, as printed</h3>
       <div class="bultext">${b.body.map((p, i) => `<p>${marked(p, (b.marks || [])[i])}</p>`).join("")}</div>`);
   }
@@ -96,7 +96,7 @@ window.najirKoshBulletins = (core) => {
     clear() { seq++; key = ""; got = null; open = false; number = ""; draw([], NOBY, false); },      // a new search has started
     ofCase: (id) => (sw.checked ? linked.filter((b) => b.cases.includes(id)) : []),
     open: openOne,
-    card: (n) => ({ title: n.b.subject || trunc(n.b.head, 80), parties: n.b.parties, meta: line(n.b), cite: n.b.cite, first: n.b.first }),
+    card: (n) => ({ title: n.b.subject || trunc(n.b.head || "", 80), parties: n.b.parties || "", meta: line(n.b), cite: n.b.cite, first: n.b.first || "" }),
     on: () => drawn > 0,
   };
 };
