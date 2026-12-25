@@ -6,8 +6,8 @@
 <title>नजिरकोश - नेपाली कानूनको नक्सा</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 fill=%27%23ebe5d8%27/%3E%3Ctext x=%2716%27 y=%2725%27 font-size=%2726%27 text-anchor=%27middle%27 fill=%27%231b1a17%27 font-family=%27serif%27%3E%E0%A4%A8%3C/text%3E%3C/svg%3E">
 <link rel="preload" as="font" type="font/woff2" href="/static/fonts/Mukta-800-devanagari-823418.woff2" crossorigin>
-<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSansDevanagari-400-devanagari-f73095.woff2" crossorigin>
-<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSansDevanagari-nepali-400-devanagari-89bf5d.woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts/fonts.css?v=20261225">
 <script>/* apply the saved theme before first paint; paper is always the default */
 document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
 /* and the saved text size (Advanced › Text size) */
@@ -122,7 +122,7 @@ h.classList.add("arriving"); })();</script>
   </div>
 
   <div id="bulbox" class="bulbox hidden"></div>
-  <section id="keybox">
+  <section id="keybox" data-view="compact">
     <div class="sectitle"><span id="keytitle">Key precedents</span>
       <span class="kview" role="group" aria-label="How much to show for each precedent"><button id="kv-compact" class="linkbtn" title="One line per precedent, so more fit on screen">Compact</button> · <button id="kv-detailed" class="linkbtn" title="Show tags, parties and the headnote too">Detailed</button></span>
       <button id="keyreset" type="button" class="linkbtn keyreset hidden" title="Back to the key precedents of the whole view">whole view ×</button>
@@ -148,7 +148,7 @@ h.classList.add("arriving"); })();</script>
     <span class="inline topnwrap" title="How many key precedents to draw — drag the slider">Show
       <input id="topn-range" type="range" min="5" max="100" step="1" value="15" aria-label="Number of precedents to show">
       <output id="topn-val">top 15</output>
-      <label class="topn-all"><input type="checkbox" id="topn-all" title="Draw every matching case instead of the top precedents"> all cases</label>
+      <label class="topn-all"><input type="checkbox" id="topn-all" title="Draw every matching case instead of the top precedents"> All cases</label>
       <input type="hidden" id="topn" value="15"></span>
   </div>
 
@@ -191,7 +191,7 @@ h.classList.add("arriving"); })();</script>
         <label class="chk"><input type="checkbox" id="e-prin"> Link cases sharing a principle tag</label>
         <label class="chk hidden" title="Small open squares: the court's own short summaries from its bulletin, for your search and for the judgements in view. They are not full judgements"><input type="checkbox" id="e-bul"> Bulletin summaries</label>
         <label class="chk"><input type="checkbox" id="hide" checked> Hide non-matching cases (else dim)</label>
-        <div id="go-allnote" class="hint hidden">The two greyed options change the “all cases” view only (tick <b>all cases</b> at the top).</div>
+        <div id="go-allnote" class="hint hidden">The two greyed options change the “All cases” view only (tick <b>All cases</b> at the top).</div>
         <label>Colour cases by<select id="colorby">
           <option value="category">Case family · विषय समूह</option>
           <option value="kind">Case type · मुद्दाको किसिम</option>

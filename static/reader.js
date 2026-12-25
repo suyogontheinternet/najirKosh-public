@@ -26,7 +26,8 @@
   myNotesPage();
   const art = $("article.judgement");
   const ft = $(".fulltext");
-  if (hover && ft) lawCards();
+  const lawText = ft || $(".bu-pages");              // a bulletin summary: the links stand on the printed page
+  if (hover && lawText) lawCards();
   if (!art || !ft) return;
   const caseId = +art.dataset.case;
   const here = encodeURIComponent(location.pathname);
@@ -251,8 +252,13 @@
     const canon = $('link[rel="canonical"]');
     return { cite: b ? b.dataset.cite : "", url: canon ? canon.href : location.origin + location.pathname };
   };
-  function citedCopy(words) {
-    const { cite, url } = citeText();
+  // an add-on may name the paragraph the words stand in (window.najirKoshPara: the text and where they begin and end in it)
+  function paraOf(range) {
+    if (!window.najirKoshPara) return "";
+    try { return window.najirKoshPara(index().text, offsetOf(range.startContainer, range.startOffset), offsetOf(range.endContainer, range.endOffset)); } catch (e) { return ""; }
+  }
+  function citedCopy(words, range) {
+    const { cite: ref, url } = citeText(), para = paraOf(range), cite = ref + (para ? ", " + para : "");
     const plain = `“${words.trim()}”\n— ${cite}\n${url}`;
     const rich = `<blockquote>${esc(words.trim()).replace(/\n/g, "<br>")}</blockquote><p>— ${esc(cite)}<br><a href="${esc(url)}">${esc(url)}</a></p>`;
     return { plain, rich };
@@ -263,7 +269,7 @@
     if (!sel || sel.isCollapsed || !ft.contains(sel.anchorNode) || !ft.contains(sel.focusNode)) return;
     const words = sel.toString();
     if (words.trim().length < 12) return;
-    const { plain, rich } = citedCopy(words);
+    const { plain, rich } = citedCopy(words, sel.getRangeAt(0));
     e.clipboardData.setData("text/plain", plain);
     e.clipboardData.setData("text/html", rich);
     e.preventDefault();
@@ -283,7 +289,7 @@
     let card = null, showT = 0, hideT = 0, curEl = null;
     const drop = () => { clearTimeout(showT); clearTimeout(hideT); if (card) card.remove(); card = null; curEl = null; };
     const hideCard = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(drop, 180); };
-    ft.addEventListener("mouseover", (e) => {
+    lawText.addEventListener("mouseover", (e) => {
       const el = e.target.closest(LINK);
       if (!el || (ann && !ann.checked) || document.body.classList.contains("sheet-open")) return;
       clearTimeout(hideT);
@@ -311,11 +317,11 @@
         catch (err) { st.innerHTML = `<div class="st-na"><b>Official text: information unavailable</b></div>`; }
       }, 380);
     });
-    ft.addEventListener("mouseout", (e) => {
+    lawText.addEventListener("mouseout", (e) => {
       const el = e.target.closest(LINK);
       if (el && !el.contains(e.relatedTarget) && !(card && card.contains(e.relatedTarget))) hideCard();
     });
-    ft.addEventListener("click", (e) => { if (e.target.closest(".ft-law")) drop(); });
+    lawText.addEventListener("click", (e) => { if (e.target.closest(".ft-law")) drop(); });
     addEventListener("scroll", () => { if (card && !card.matches(":hover")) drop(); }, { passive: true });
   }
   function place(pop, el) {
@@ -332,7 +338,7 @@
     const t = document.getElementById(a.getAttribute("href").slice(1));
     if (!t) return;
     e.preventDefault();
-    history.replaceState(null, "", a.getAttribute("href"));
+    history.replaceState(history.state, "", a.getAttribute("href"));
     smooth(t, "start");
     flashAt(t);
   });
@@ -530,7 +536,7 @@
       return;
     }
     if (b.dataset.copy) {
-      const { plain, rich } = citedCopy(selRange.toString());
+      const { plain, rich } = citedCopy(selRange.toString(), selRange);
       try {
         if (window.ClipboardItem) await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([plain], { type: "text/plain" }), "text/html": new Blob([rich], { type: "text/html" }) })]);
         else await navigator.clipboard.writeText(plain);

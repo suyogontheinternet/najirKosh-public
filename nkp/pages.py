@@ -26,6 +26,8 @@ from flask import Response, abort, jsonify, redirect, request
 
 from . import db, laterbench
 
+goodlaw, oldlaws = laterbench.part("goodlaw"), laterbench.part("oldlaws")      # not in the free edition
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(os.path.dirname(HERE), "static")
 CACHE = os.path.join(os.path.dirname(db.DB_PATH), "cache", "pages")
@@ -199,7 +201,7 @@ def describe_cases(ids, brief=False):
         r = by_id[i]
         ref = nkp_ref({"nkp_year": r["year"], "nkp_issue": r["issue"], "decision_no": r["dn"]}) if r["dn"] else "सर्वोच्च अदालतको वेबसाइट"
         out[i] = {"title": names.get(i) or "", "ref": ref, "path": case_path(i)}
-        m = laterbench.mark(i)
+        m = laterbench.mark(i) or oldlaws.mark(i)
         if m:                               # a later full or larger bench overruled it or disagreed with it
             out[i]["later"] = {"s": m["say"], "w": m["word"], "t": m["tip"]}
     return out
@@ -251,12 +253,16 @@ def _cache_key():
     # running older code (one not restarted after an update) must not file its pages under the newer code's key
     parts = [VERSION, str(_db_mtime()), _code(__file__), _code(os.path.join(root, "app.py"))]
     parts += [_content(os.path.join(STATIC, n)) for n in ("viewer.css", "viewer.js", "garbled.js", "reader.css", "reader.js", "pdfnotes.js", "home.css", "donate.css")]
-    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"), os.path.join("bulletins", "cite.py"), os.path.join("bulletins", "links.py"), os.path.join("bulletins", "shown.py"), "laterbench.py")]   # how sections and parties are read
+    parts += [_code(os.path.join(HERE, n)) for n in ("textmarks.py", "brackets.py", "garbled.py", "verbatim.py", "seclink.py", "partycheck.py", "mahal.py", "lawfind.py", "treaty.py", "citecontext.py", "constitution.py", "tags.py", os.path.join("scweb", "shown.py"), os.path.join("bulletins", "cite.py"), os.path.join("bulletins", "links.py"), os.path.join("bulletins", "shown.py"), "laterbench.py", "goodlaw.py", "oldlaws.py")]   # how sections and parties are read
     frame_bits = re.sub(r"\?v=\d+", "", CTX["footer"]() + CTX["donate"]())
     parts.append(hashlib.sha1(frame_bits.encode("utf-8")).hexdigest()[:12])
     parts.append(_content(os.path.join(HERE, "printed_brackets.json")))      # brackets read off the printed magazine
     parts.append(_content(os.path.join(HERE, "english_readings.json")))      # readings of garbled English (nkp/garbled.py)
     parts.append(_content(os.path.join(HERE, "later_bench.json")))           # later benches on the same question
+    if oldlaws.FILE:
+        parts.append(_content(oldlaws.FILE))                                     # laws since replaced
+    if goodlaw.DB_PATH and os.path.exists(goodlaw.DB_PATH):
+        parts.append(str(os.path.getmtime(goodlaw.DB_PATH)))                 # and how later judgements used a ruling
     if os.path.exists(laterbench.ADDED):
         parts.append(_content(laterbench.ADDED))                             # and those confirmed since
     parts.append(_content(os.path.join(HERE, "bulletins", "issues.json")))   # which bulletin PDF is which issue
@@ -394,8 +400,8 @@ def frame(path, title, description, body, crumbs=(), ld=(), robots=None, og_type
 <link rel="icon" href="{FAVICON}">
 <script>document.documentElement.dataset.theme = localStorage.getItem("nkp-theme") === "ink" ? "ink" : "paper";
 if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setProperty("--fs", localStorage.getItem("najirkosh-fs"));</script>
-<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSerifDevanagari-400-devanagari-cffc5e.woff2" crossorigin>
-<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="preload" as="font" type="font/woff2" href="/static/fonts/NotoSerifDevanagari-nepali-400-devanagari-6f831a.woff2" crossorigin>
+<link rel="stylesheet" href="/static/fonts/fonts.css?v=20261225">
 <link rel="stylesheet" href="{v('home.css')}">
 <link rel="stylesheet" href="{v('viewer.css')}">
 <link rel="stylesheet" href="{v('reader.css')}">
@@ -403,6 +409,8 @@ if (+localStorage.getItem("najirkosh-fs")) document.documentElement.style.setPro
 <body class="site viewer">
 <header class="site-head"><div class="wrap">
   <a class="logo" href="/" aria-label="NajirKosh home"><span class="en">NajirKosh</span><span class="dot">·</span><span class="ne">नजिरकोश</span></a>
+  <form class="hd-search" action="/search" method="get" role="search"><input type="search" name="q" enterkeyhint="search" autocomplete="off"
+    placeholder="नि.नं., पक्ष, विषय वा दफा… / Search" aria-label="Search judgements"><button type="submit" aria-label="Search">⌕</button></form>
   <nav class="site-nav" aria-label="Main">
     <a href="/search"><span lang="ne">खोज</span><span lang="en">Search</span></a>
     <a href="/nkp" class="hide-sm"><span lang="ne">ने.का.प. अङ्कहरू</span><span lang="en">NKP issues</span></a>
@@ -1076,7 +1084,7 @@ def render_scan(c):
         r = ix["by_id"][i]
         y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
         return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s%s</li>' % (
-            case_path(i), i, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(i) or ""), laterbench.mark_html(i, ix), y,
+            case_path(i), i, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(i) or ""), _marks(i, ix), y,
             "" if sure else _uncertain("Only the parties' names match"))
     cites_li = [case_li(ix["by_dn"][d][0]) for d in refs] + [case_li(i, sure) for i, d, sure in more]
     citers_li = [case_li(i, sure) for i, sure in citers]
@@ -1171,6 +1179,25 @@ def _overrules_box(rows):
             ' <a class="gl-go" href="%s" lang="en">read where ↓</a>' % E(x["spot"]) if x["spot"] else "") for x in rows)
 
 
+def _old_box(rows):
+    """The laws its headnote names that were replaced since (nkp/oldlaws.py); a new law's name opens its official text."""
+    if not rows:
+        return ""
+    many = len(rows) > 1
+    return ('<aside class="vw-later vw-oldlaw" aria-label="Laws since replaced"><p class="lb-what"><span lang="ne">यस नजिरको सिद्धान्तमा उल्लेख भएको कानून पछि बदलिएको छ।</span> '
+            '<span class="en" lang="en">The headnote names %s since been replaced. Check whether the rule is still the same.</span></p><ul>%s</ul></aside>\n') % (
+        "laws that have" if many else "a law that has",
+        "".join('<li title="%s"><b lang="ne">%s</b> <span lang="en">%s</span> %s%s</li>' % (
+            E(ne(r["tip"])), E(r["law"]), E(r["en"]),
+            ", ".join('<span class="ft-law act" role="button" tabindex="0" data-law="act" data-new="1" data-v="%s" lang="ne">%s</span>' % (E(b["v"]), E(b["t"])) for b in r["by"]),
+            "" if r["sure"] else _uncertain(ne(r["tip"]))) for r in rows))
+
+
+def _marks(cid, ix=None):
+    """Beside a judgement in a list: overruled or disagreed with (red), and a law in its headnote since replaced (grey)."""
+    return laterbench.mark_html(cid, ix) + ne(oldlaws.mark_html(cid))
+
+
 def _cite_warn(cid):
     """Beside Copy citation, on a ruling a later bench overruled or disagreed with."""
     m = laterbench.mark(cid)
@@ -1251,7 +1278,7 @@ def render_case(c, row_to_case=None):
         y = ' <span class="meta">%s</span>' % E(ne(r["bs"][:4])) if r.get("bs") else ""
         j = ' <a class="jump" href="#%s" title="Where it is cited in this text">↓</a>' % jump if jump else ""
         return '<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s%s%s</li>' % (
-            case_path(cid2), cid2, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), laterbench.mark_html(cid2, ix), y, j)
+            case_path(cid2), cid2, ne(r["dn"] if r["dn"] is not None else ""), E(names.get(cid2) or ""), _marks(cid2, ix), y, j)
 
     cites_li = []
     for d in cited_refs:
@@ -1269,7 +1296,19 @@ def render_case(c, row_to_case=None):
             if not x["sure"]:
                 li = li.replace("</li>", _uncertain("Only the parties' names match") + "</li>")
             cites_li.append(li)
-    citers_li = [case_li(i) for i in citer_ids[:200]]
+    used = c.get("used") or {"sum": [], "of": {}}      # how each later judgement used it (nkp/goodlaw.py)
+    citers_li = []
+    for i in citer_ids[:200]:
+        u, li = used["of"].get(i), case_li(i)
+        if u:
+            li = li[:-5] + ' <button type="button" class="usedtag us-%s" data-used="%d/%d" title="%s" lang="en">%s</button></li>' % (u[0], dn, i, E(u[2]), E(u[1]))
+        citers_li.append(li)
+    used_html = ""
+    if used["sum"]:
+        left = len(citer_ids) - len(used["of"])
+        used_html = ('<p class="usedsum" lang="en">Used by %s later judgement%s: %s%s. <span class="meta">Labels are made by a program from the wording. Click one to read the sentence.</span></p>' % (
+            ne(len(citer_ids)), "" if len(citer_ids) == 1 else "s", ", ".join('<span class="us-%s">%s <b>%s</b></span>' % (k, E(en), ne(n)) for k, en, n in used["sum"]),
+            ", scanned and not read <b>%s</b>" % ne(left) if left > 0 else ""))
     nxt = related(cid)
     next_html = ""
     if nxt:
@@ -1284,17 +1323,17 @@ def render_case(c, row_to_case=None):
                 why.append("%d act%s and sections in common" % (nl, "s" if nl > 1 else ""))
             lis.append('<li><a href="%s" data-card="%d"><span class="nn">%s</span> %s</a>%s <span class="meta">%s</span>'
                        '<span class="why" lang="en">%s</span></li>'
-                       % (case_path(o), o, ne(r["dn"] if r["dn"] is not None else ""), E(nn_names.get(o) or ""), laterbench.mark_html(o, ix),
+                       % (case_path(o), o, ne(r["dn"] if r["dn"] is not None else ""), E(nn_names.get(o) or ""), _marks(o, ix),
                           E(ne((r["bs"] or "")[:4])), E(" · ".join(why))))
         next_html = ('<section class="vw-next" aria-labelledby="h-next"><h2 id="h-next"><span lang="ne">अब पढ्नुहोस्</span> '
                      '<span class="en" lang="en">Read next</span></h2><p class="meta" lang="en">Judgements that rely on the same '
                      'precedents and laws as this one.</p><ul>%s</ul></section>' % "".join(lis))
     more = len(citer_ids) - 200
-    def block(ne_t, en_t, items, extra=""):
+    def block(ne_t, en_t, items, extra="", top=""):
         if not items:
             return ""
         return ('<section class="vw-list"><h2><span lang="ne">%s</span> <span class="en" lang="en">%s</span> <span class="count">%s</span></h2>'
-                '<ul>%s</ul>%s</section>' % (ne_t, en_t, ne(len(items) + (max(more, 0) if extra else 0)), "".join(items), extra))
+                '%s<ul>%s</ul>%s</section>' % (ne_t, en_t, ne(len(items) + (max(more, 0) if extra else 0)), top, "".join(items), extra))
     more_html = ('<p class="meta"><a href="/search#case=%d">+%s more in the map</a></p>' % (cid, ne(more))) if more > 0 else ""
     # the reading outline: the judgement's parts, a click away; viewer.js shows it to readers whose plan has it
     # (Student, Pro, admins; the local app always), ticks the parts read and keeps the place
@@ -1314,7 +1353,7 @@ def render_case(c, row_to_case=None):
         toc = ('<nav class="vw-toc" aria-labelledby="h-toc" hidden><h2 id="h-toc"><span lang="ne">विषयसूची</span> <span class="en" lang="en">Contents</span></h2>'
                '<ol>%s</ol><p class="vw-tocnote meta" lang="en">Parts with an English name are NajirKosh\'s labels; the rest are the judgement\'s own headings.</p></nav>') % "".join(lis)
     aside = (toc + block("उद्धृत नजिरहरू", "Precedents it cites", cites_li)
-             + block("पछि उद्धृत गर्ने फैसलाहरू", "Later judgements citing it", citers_li, more_html))
+             + block("पछि उद्धृत गर्ने फैसलाहरू", "Later judgements citing it", citers_li, more_html, used_html))
 
     # jump links inside the text
     jumps = []
@@ -1345,7 +1384,7 @@ def render_case(c, row_to_case=None):
   <img class="vw-wm" alt="" aria-hidden="true" src="/static/watermark.png?v={_asset_v('watermark.png')}">
   <p class="vw-printsrc" lang="en">Text as published by the Supreme Court of Nepal on nkp.gov.np: {E(c['url'])}<br>NajirKosh: {E(site_url() + path)}</p>
 </header>
-{_later_box(c.get("later_bench"))}{_overrules_box(c.get("overrules"))}<dl class="vw-facts">{facts}</dl>
+{_later_box(c.get("later_bench"))}{_overrules_box(c.get("overrules"))}{_old_box(c.get("old_note"))}<dl class="vw-facts">{facts}</dl>
 {glance_html}
 <div class="vw-grid">
 <section class="vw-text" aria-labelledby="h-text">
@@ -1392,7 +1431,7 @@ def render_shared(dn):
     ids = ix["by_dn"][dn]
     names = subjects(ids)
     lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a>%s <span class="meta">%s</span></li>' % (
-        case_path(i), ne(dn), E(names.get(i) or ""), laterbench.mark_html(i, ix), E(ne(ix["by_id"][i]["bs"] or ""))) for i in ids)
+        case_path(i), ne(dn), E(names.get(i) or ""), _marks(i, ix), E(ne(ix["by_id"][i]["bs"] or ""))) for i in ids)
     body = ('<header class="vw-head"><h1>नि.नं. %s</h1><p class="vw-note" lang="en">nkp.gov.np lists %d judgements under this '
             'decision number. Pick one.</p></header><ul class="vw-cases">%s</ul>' % (ne(dn), len(ids), lis))
     return frame("/case/%d" % dn, "नि.नं. %s (NKP %d) | नजिरकोश NajirKosh" % (ne(dn), dn),
@@ -1439,7 +1478,7 @@ def render_issue(y, i):
     ids = sorted(v["ids"], key=lambda c: (ix["by_id"][c]["dn"] or 0))
     names = subjects(ids)
     lis = "".join('<li><a href="%s"><span class="nn">%s</span> %s</a>%s <span class="meta">%s</span></li>' % (
-        case_path(c), ne(ix["by_id"][c]["dn"] if ix["by_id"][c]["dn"] is not None else ""), E(names.get(c) or ""), laterbench.mark_html(c, ix),
+        case_path(c), ne(ix["by_id"][c]["dn"] if ix["by_id"][c]["dn"] is not None else ""), E(names.get(c) or ""), _marks(c, ix),
         E(ne(ix["by_id"][c]["bs"] or ""))) for c in ids)
     month = " (%s)" % v["month"] if v.get("month") else ""
     body = ('<header class="vw-head"><h1>नेपाल कानून पत्रिका %s, अङ्क %s%s</h1><p class="vw-cite"><span lang="en">Nepal Kanoon Patrika %d, '
@@ -1758,9 +1797,9 @@ def register(app, row_to_case, footer=None, donate=None, hosted=None):
                "tags": [{"t": t.get("t"), "l": t.get("l"), "en": t.get("en") or "", "s": t.get("s") or "", "u": bool(t.get("u")),
                          "law": t.get("f") == "prov" and "prov" or "act"} for t in top],
                "fam": _family_of(cat), "key": c.get("key_principle") or "",
-               "later": laterbench.mark(cid),
+               "later": laterbench.mark(cid), "old": oldlaws.mark(cid),
                "cited_by": len(index()["citers"].get(c.get("decision_no"), [])), "path": case_path(cid)}
-        resp = jsonify({k: v for k, v in out.items() if k != "later" or v})
+        resp = jsonify({k: v for k, v in out.items() if k not in ("later", "old") or v})
         resp.headers["Cache-Control"] = _keep(3600)
         return resp
 

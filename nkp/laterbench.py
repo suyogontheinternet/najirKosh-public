@@ -41,6 +41,31 @@ def _load():
     return _data["of"]
 
 
+class _Nothing:
+    """Stands in for nkp/goodlaw.py and nkp/oldlaws.py in the free edition, which is published without them."""
+    FILE = DB_PATH = ""
+    mark = for_page = passage = staticmethod(lambda *a: None)
+    mark_html = staticmethod(lambda *a: "")
+    note = staticmethod(lambda *a: [])
+    page_marks = of_laws = staticmethod(lambda *a: {})
+
+
+def part(name):
+    """nkp/<name>.py, or a stand-in that says nothing."""
+    import importlib
+    try:
+        return importlib.import_module("nkp." + name)
+    except ImportError as e:
+        if getattr(e, "name", None) != "nkp." + name:
+            raise
+        return _Nothing
+
+
+def rows_of(cid):
+    """The pairs in which this judgement is the earlier ruling, as stored (nkp/goodlaw.py asks which later ones overruled it)."""
+    return _load().get(cid, ())
+
+
 def pairs():
     """Every pair said here: {(earlier id, later id)}."""
     return {(x["id"], x["later"]) for rows in _load().values() for x in rows}

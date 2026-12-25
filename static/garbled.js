@@ -7,9 +7,9 @@
   css.textContent = `
 .garb-pop { position: absolute; z-index: 2000; box-sizing: border-box; width: min(400px, calc(100vw - 24px)); max-height: min(70vh, 560px); overflow-y: auto;
   background: var(--surface, var(--paper)); color: var(--ink); border: 1px solid var(--ink); box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
-  padding: 14px 16px; font: 13.5px/1.5 var(--grotesk, var(--sans, sans-serif)); text-align: left; white-space: normal; }
+  padding: 14px 16px; font: 14px/1.5 var(--grotesk, var(--sans, sans-serif)); text-align: left; white-space: normal; }
 .garb-pop .gp-k { margin: 0 24px 4px 0; font-size: 12px; color: var(--ink-3); }
-.garb-pop .gp-en { margin: 0 0 10px; font-family: var(--serif); font-size: 16.5px; line-height: 1.55; overflow-wrap: anywhere; user-select: text; }
+.garb-pop .gp-en { margin: 0 0 10px; font-family: var(--serif); font-size: 17px; line-height: 1.55; overflow-wrap: anywhere; user-select: text; }
 .garb-pop .gp-en u { text-decoration: underline dotted var(--gold); text-underline-offset: 4px; }
 .garb-pop .gp-en u::after { content: "?"; font-size: .7em; vertical-align: super; color: var(--gold); }
 .garb-pop p.gp-why { margin: 8px 0 0; color: var(--ink-2); }
@@ -19,10 +19,10 @@
   background: none; border: 1px solid var(--rule, rgba(0,0,0,.25)); cursor: pointer; }
 .garb-pop .gp-go:hover, .garb-pop .gp-go:focus-visible { border-color: var(--ink); }
 .garb-pop .gp-go small { display: block; color: var(--ink-3); font-size: 12px; }
-.garb-pop .gp-x { position: absolute; top: 4px; right: 6px; width: 32px; height: 32px; background: none; border: 0; font-size: 20px; color: var(--ink-2); cursor: pointer; }
+.garb-pop .gp-x { position: absolute; top: 4px; right: 6px; width: 32px; height: 32px; background: none; border: 0; font-size: 21px; color: var(--ink-2); cursor: pointer; }
 @media (max-width: 900px) { .garb-pop { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; max-height: 55vh; border-width: 1px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); } }
 .garb-ask { max-height: none; width: min(380px, calc(100vw - 24px)); }
-.gp-opt { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
+.gp-opt { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 14px; line-height: 1.45; cursor: pointer; }
 .gp-opt input { margin-top: 3px; flex: none; }
 .garb-ask .gp-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .garb-notes { display: none; }

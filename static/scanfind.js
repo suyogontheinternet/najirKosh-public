@@ -44,7 +44,7 @@
     seq++; clear();
     if (bar) { bar.hidden = true; el("input").value = ""; for (const s of [".rf-pos", ".rf-note", ".pf-pages"]) el(s).textContent = ""; }
     btn.classList.remove("on");
-    if (new URLSearchParams(location.search).has("hl")) history.replaceState(null, "", location.pathname + location.hash);
+    if (new URLSearchParams(location.search).has("hl")) history.replaceState(history.state, "", location.pathname + location.hash);
   }
   function go(k) {
     if (!hits.length) return;

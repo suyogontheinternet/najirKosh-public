@@ -7,6 +7,31 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const here = () => encodeURIComponent(location.pathname + location.search + location.hash);
 
+  // opened from a search's results (app.js withResults): the way back to them, and to the result before and after. Which
+  // list it was goes with this browser entry, so the address stays clean and a refresh or Back keeps it
+  const from = location.hash.match(/^#r=(\w+)$/), art0 = document.querySelector("article.judgement");
+  if (from) history.replaceState({ ...history.state, r: from[1] }, "", location.pathname + location.search);
+  if (art0 && history.state && history.state.r) {
+    let list = null;
+    try { list = JSON.parse(localStorage.getItem("nkp-lists") || "[]").find((x) => x.k === history.state.r); } catch (e) { /* none */ }
+    const at = list ? list.ids.indexOf(+art0.dataset.case) : -1;
+    if (at >= 0) {
+      const ne = (n) => String(n).replace(/[0-9]/g, (d) => "०१२३४५६७८९"[d]);
+      const go = (step, rel, words) => {
+        let i = at + step;
+        while (list.ids[i] === 0) i += step;         // cited there, but not in NajirKosh
+        return list.ids[i] ? `<a rel="${rel}" href="/c/${list.ids[i]}#r=${list.k}">${words}</a>` : `<span class="off">${words}</span>`;
+      };
+      const nav = document.createElement("nav");
+      nav.id = "vw-trail"; nav.className = "vw-trail"; nav.lang = "en"; nav.setAttribute("aria-label", "Your search results");
+      nav.innerHTML = `<a class="back" href="/search${list.h ? "#" + esc(list.h) : ""}">← ${list.q ? `<span class="w">Results for </span>“${esc(list.q)}”` : esc(list.title)}</a>
+        <span class="steps"><span class="n">Result ${ne(at + 1)}</span>${go(-1, "prev", "‹ Previous")}${go(1, "next", "Next ›")}</span>`;
+      document.querySelector("main.vw").prepend(nav);
+      // a jump inside the page makes an entry of its own: it belongs to the same list
+      window.addEventListener("hashchange", () => { if (!(history.state && history.state.r)) history.replaceState({ ...history.state, r: list.k }, ""); });
+    }
+  }
+
   // phones: back to the top of a long judgement (the button shows once well down the page; CSS hides it on wider screens)
   const top = $("totop");
   if (top) {
@@ -279,7 +304,7 @@
         };
         bar.addEventListener("click", (e) => {
           const b = e.target.closest("button"); if (!b) return;
-          if (b.dataset.x) { marks.forEach((x) => x.replaceWith(x.textContent)); bar.remove(); history.replaceState(null, "", location.pathname); return; }
+          if (b.dataset.x) { marks.forEach((x) => x.replaceWith(x.textContent)); bar.remove(); history.replaceState(history.state, "", location.pathname); return; }
           go(+b.dataset.d);
         });
         go(1);
@@ -415,7 +440,7 @@
     for (const u of m.addons || []) { const s = document.createElement("script"); s.src = u; s.defer = true; document.body.appendChild(s); }
   });
   function loadDictionary(m) {
-    if (!document.querySelector(".fulltext, .judgement.scan")) return;
+    if (!document.querySelector(".fulltext, .judgement.scan, .bw")) return;
     if (m.locked) window.NAJIRKOSH_LAWS_LOCKED = true;
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "/static/dictionary.css?v=" + (m.v["dictionary.css"] || 0);
     document.head.appendChild(l);
@@ -433,7 +458,7 @@
     await ready;
     const kind = el.dataset.law, name = el.dataset.v;
     const shown = el.title || name;
-    const mapCites = caseId ? `/search#case=${caseId}&cites=${kind}:${encodeURIComponent(name)}` : null;      // none for a bulletin summary: it isn't a judgement
+    const mapCites = caseId && !el.dataset.new ? `/search#case=${caseId}&cites=${kind}:${encodeURIComponent(name)}` : null;      // none for a bulletin summary: it isn't a judgement
     // signed in (or the free edition): the law's official text opens in a sheet beside the judgement
     if (ME.statutes && !ME.locked && (kind === "prov" || kind === "act")) { openSheet(kind, name, shown, mapCites, el); return; }
     let official = "";
@@ -508,6 +533,42 @@
     catch (e) { b.innerHTML = `<div class="st-na"><b>Official text: information unavailable</b><div class="st-why">It couldn't be loaded just now.</div></div>`; }
   }
 
+  // the bulletin's lists: resting the mouse on a summary or an issue (or reaching it with Tab) shows what is inside
+  // (nkp/bulletins/shown.py peek). Phones have no hover: a tap opens the page.
+  if (matchMedia("(hover: hover)").matches && document.querySelector(".bu-list, .bu-issues")) {
+    const LINK = ".bu-list a[href^='/bulletin/'], .bu-issues a[href^='/bulletin/']", kept = new Map();
+    let card = null, cur = null, showT = 0, hideT = 0;
+    const on = (t) => { const p = t.closest(".bu-list .bu-parties"); return p ? p.closest("li").querySelector("a") : t.closest(LINK); };      // the parties' names under a heading count as it
+    const drop = () => { clearTimeout(showT); clearTimeout(hideT); if (card) card.remove(); card = cur = null; };
+    const later = () => { clearTimeout(showT); clearTimeout(hideT); hideT = setTimeout(drop, 200); };
+    const open = async (a) => {
+      const u = a.getAttribute("href").replace("/bulletin/", "/api/bulletin-peek/");
+      try { if (!kept.has(u)) { const r = await fetch(u); if (!r.ok) return; kept.set(u, (await r.json()).html); } } catch (e) { return; }
+      if (cur !== a) return;
+      if (card) card.remove();
+      card = document.createElement("div");
+      card.className = "bu-peek"; card.setAttribute("role", "tooltip");
+      card.innerHTML = `<div class="bp-in">${kept.get(u)}</div><p class="bp-hint" lang="en">Click to open ${/\/\d+\/\d+$/.test(u) ? "the summary with its printed page" : "the issue"}</p>`;
+      document.body.append(card);
+      const r = a.getBoundingClientRect(), under = innerHeight - r.bottom, up = under < card.offsetHeight + 12 && r.top > under;
+      card.style.maxHeight = Math.min(400, (up ? r.top : under) - 16) + "px";
+      card.style.left = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - card.offsetWidth - 8)) + scrollX + "px";
+      card.style.top = (up ? r.top - card.offsetHeight - 6 : r.bottom + 6) + scrollY + "px";
+      card.addEventListener("mouseenter", () => clearTimeout(hideT));
+      card.addEventListener("mouseleave", later);
+    };
+    const want = (a, ms) => {
+      clearTimeout(hideT);
+      if (a === cur) return;
+      clearTimeout(showT); cur = a; showT = setTimeout(() => open(a), ms);
+    };
+    document.addEventListener("mouseover", (e) => { const a = on(e.target); if (a) want(a, 300); });
+    document.addEventListener("mouseout", (e) => { const a = on(e.target); if (a && !(e.relatedTarget && on(e.relatedTarget) === a)) { if (card) later(); else drop(); } });
+    document.addEventListener("focusin", (e) => { const a = e.target.closest(LINK); if (a && a.matches(":focus-visible")) want(a, 300); else if (!(card && card.contains(e.target))) drop(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") drop(); });
+    addEventListener("scroll", () => { if (card && !card.matches(":hover")) drop(); }, { passive: true });
+  }
+
   document.addEventListener("click", (e) => {
     const el = e.target.closest && e.target.closest(".ft-law[data-law]");
     if (el) { if (ann && !ann.checked) return; e.preventDefault(); openPop(el); return; }
@@ -518,6 +579,20 @@
     if (e.key === "Escape") { closePop(); closeSheet(); }
     if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(".ft-law[data-law]")) { e.preventDefault(); openPop(e.target); }
   });
+  // the label beside a later judgement: a click shows the sentence it was read from (nkp/goodlaw.py)
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest && e.target.closest("[data-used]");
+    if (!b) return;
+    const li = b.closest("li"), was = li.querySelector(".usedtext");
+    if (was) { was.remove(); b.setAttribute("aria-expanded", "false"); return; }
+    const box = document.createElement("div"); box.className = "usedtext"; box.textContent = "Loading…"; li.append(box);
+    b.setAttribute("aria-expanded", "true");
+    try {
+      const r = await fetch("/api/used/" + b.dataset.used).then((x) => { if (!x.ok) throw 0; return x.json(); });
+      box.innerHTML = `<blockquote lang="ne">${r.html}</blockquote>${r.not_verbatim ? `<p class="meta" lang="en">From NajirKosh's cleaned copy, not the exact nkp.gov.np wording.</p>` : ""}<a href="${esc(r.path)}" lang="en">read it there ↗</a>`;
+    } catch (x) { box.textContent = "The sentence couldn't be loaded."; }
+  });
+
   // ---- reading progress: how far through, which part, time left; the place kept so the reader can carry on later.
   // The parts are nkp/pages.py sections(): the judgement's own headings, or NajirKosh's plain labels where it has none.
   // On the website (hosted/tiers.py): resume = any account (kept on the server, so on any device; signed out, a prompt
@@ -765,7 +840,7 @@
       const col = t.t === "area" ? `var(--fam-${d.fam})` : t.t === "law" ? `var(--${t.law === "prov" ? "sec" : "act"})` : "";
       return `<span class="atag ${t.t}${t.s ? " " + t.s : ""}${t.u ? " unc" : ""}${col ? " col" : ""}"${col ? ` style="--tc:${col}"` : ""} title="${esc(t.en)}">${esc(NE(t.l))}</span>`;
     };
-    card.innerHTML = `<div class="kt"><span class="nn">नि.नं. ${esc(NE(d.dn))}</span> ${esc(d.subject)}${d.later ? ` <span class="lbm lbm-${d.later.say}">${esc(d.later.word)}</span>` : ""}</div>
+    card.innerHTML = `<div class="kt"><span class="nn">नि.नं. ${esc(NE(d.dn))}</span> ${esc(d.subject)}${d.later ? ` <span class="lbm lbm-${d.later.say}">${esc(d.later.word)}</span>` : ""}${d.old ? ` <span class="lbm lbm-old">${esc(d.old.word)}</span>` : ""}</div>
       ${d.tags.length ? `<div class="rtags">${d.tags.map(tag).join("")}</div>` : ""}
       <div class="kr">${esc(d.ref)}${d.year ? ` · ${esc(NE(d.year))}` : ""}${d.bench ? ` · ${esc(d.bench)}` : ""}${d.outcome ? ` · ${esc(d.outcome)}` : ""}</div>
       <div class="kc"><i class="fam" style="background:var(--fam-${d.fam})"></i><span>cited by later judgements</span><span class="dots"></span><b>${esc(NE(d.cited_by))}</b></div>

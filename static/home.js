@@ -19,7 +19,10 @@
       s1h: "Search your way", s1p: "Type a topic, a section, a judge or a नि.नं. in Nepali, romanized Nepali or English. All find the same judgements.",
       s2h: "See what the court relies on", s2p: "The map puts the most-cited precedents for your topic first, with the citations between them drawn as lines.",
       s3h: "Read the judgement itself", s3p: "Open any case for its parties, judges, the laws it cites and where, and the full text exactly as published.",
-      trust: "Every word as published on nkp.gov.np.", judgements: "judgements", years: "NKP editions", updated: "last updated",
+      sources: "Where it all comes from", judgements: "judgements", updated: "last updated",
+      src_nkp: "Nepal Kanoon Patrika", src_court: "Supreme Court of Nepal", src_commission: "Nepal Law Commission", src_ministry: "Ministry of Law, Justice and Parliamentary Affairs", src_un: "United Nations", src_other: "Other sources", src_other_note: "mostly other government offices",
+      n_judgements: "judgements", n_bulletins: "bulletin summaries", n_laws: "laws", n_rules: "sets of rules", n_words: "legal dictionary entries", n_treaties: "treaties and declarations",
+      s_years: (a, b) => `published ${a} to ${b} BS`, s_issues: (n, a, b) => `${n} issues, ${a} to ${b} BS`, s_court: "not yet in Nepal Kanoon Patrika", s_laws: "acts, regulations, ordinances and constitutions",
       plans: "Plans", allplans: "All plans and prices →", vat: "Prices in Nepali rupees, VAT included. Searching is always free.",
       about: "About", manual: "Manual", terms: "Terms", privacy: "Privacy", refunds: "Refunds", contact: "Contact", nav_account: "Account", nav_admin: "Admin", source: "Source: nkp.gov.np ↗",
       note: "A research tool, not legal advice",
@@ -34,14 +37,17 @@
     ne: {
       nav_search: "खोज", nav_pricing: "मूल्य", nav_signin: "साइन इन", eyebrow: "नेपाल कानून पत्रिका · सर्वोच्च अदालत, नेपाल",
       h1: "सर्वोच्च अदालतका नजिर खोज्नुहोस्।", go: "खोज्नुहोस्", hint: "नेपाली, रोमन नेपाली, अंग्रेजी वा नम्बर (नि.नं., दर्ता नं., र.नं.)।",
-      shelf_label: "वर्षअनुसार फैसला", shelf_wait: "ठेलीहरू खुल्दै…",
+      shelf_label: "वर्षअनुसार फैसला", shelf_wait: "अङ्कहरू खुल्दै…",
       vol: (y, n) => `नेपाल कानून पत्रिका ${y}: ${n} फैसला`, vol_court: (y, n) => `${y}: सर्वोच्च अदालतको वेबसाइटबाट हालसम्म ${n} फैसला`,
       vol_bul: (y, n, i) => `सर्वोच्च अदालत बुलेटिन ${y}: ${i} अङ्कमा ${n} सारांश`,
       try: "यीमध्ये एउटा खोजेर हेर्नुहोस्", explore: "हेर्न लायक", how: "यसले कसरी मद्दत गर्छ",
       s1h: "आफ्नै तरिकाले खोज्नुहोस्", s1p: "विषय, दफा, न्यायाधीश वा नि.नं. नेपाली, रोमन वा अंग्रेजीमा लेख्नुहोस्। सबैले उही फैसला भेट्टाउँछन्।",
       s2h: "अदालत केमा भर पर्छ, हेर्नुहोस्", s2p: "नक्साले तपाईंको विषयका सबैभन्दा बढी उद्धृत नजिर अगाडि राख्छ, र तिनबीचका उद्धरण रेखाले देखाउँछ।",
       s3h: "फैसला आफैं पढ्नुहोस्", s3p: "कुनै पनि मुद्दा खोलेर पक्ष, न्यायाधीश, उद्धृत कानून र कहाँ उद्धृत भयो, र प्रकाशित पूर्ण पाठ हेर्नुहोस्।",
-      trust: "nkp.gov.np मा प्रकाशित भए जस्तै, शब्दशः।", judgements: "फैसला", years: "ने.का.प. वर्ष", updated: "पछिल्लो अद्यावधिक",
+      sources: "यी सामग्री कहाँबाट आए", judgements: "फैसला", updated: "पछिल्लो अद्यावधिक",
+      src_nkp: "नेपाल कानून पत्रिका", src_court: "सर्वोच्च अदालत", src_commission: "नेपाल कानून आयोग", src_ministry: "कानून, न्याय तथा संसदीय मामिला मन्त्रालय", src_un: "संयुक्त राष्ट्रसंघ", src_other: "अन्य स्रोत", src_other_note: "धेरैजसो अन्य सरकारी कार्यालय",
+      n_judgements: "फैसला", n_bulletins: "बुलेटिन सारांश", n_laws: "कानून", n_rules: "नियमावली", n_words: "कानूनी शब्दकोशका शब्द", n_treaties: "सन्धि र घोषणापत्र",
+      s_years: (a, b) => `${a} देखि ${b} सम्म प्रकाशित`, s_issues: (n, a, b) => `${a} देखि ${b} सम्मका ${n} अङ्क`, s_court: "नेपाल कानून पत्रिकामा अझै नआएका", s_laws: "ऐन, नियम, अध्यादेश र संविधान",
       plans: "योजना", allplans: "सबै योजना र मूल्य →", vat: "मूल्य नेपाली रुपैयाँमा, मू.अ.क. सहित। खोज सधैं निःशुल्क।",
       about: "बारेमा", manual: "सहायता", terms: "सर्तहरू", privacy: "गोपनीयता", refunds: "फिर्ता", contact: "सम्पर्क", nav_account: "खाता", nav_admin: "एडमिन", source: "स्रोत: nkp.gov.np ↗",
       note: "अनुसन्धानको साधन, कानूनी सल्लाह होइन",
@@ -152,10 +158,7 @@
     }
     tr.hidden = !tr.querySelector(".try-row");        // no examples (yet): no empty heading either
     shelf(d);
-    $("t-count").textContent = fmt(d.count);
-    $("t-years").textContent = d.years && d.years[0] ? `${lang === "ne" ? ne(d.years[0]) : d.years[0]}–${lang === "ne" ? ne(d.years[1]) : d.years[1]}` : "";
-    $("t-upd").textContent = d.updated ? (lang === "ne" ? ne(d.updated) : d.updated) : "";
-    $("t-upd-wrap").classList.toggle("hidden", !d.updated);
+    sources(d);
     const site = d.site || {};
     if (window.najirKoshContinue && !render.cont) { render.cont = true; window.najirKoshContinue($("continue"), { token: site.token, max: 4 }); savedCases(); }
     for (const el of document.querySelectorAll(".hosted")) el.classList.toggle("hidden", !site.hosted || (el.classList.contains("pricing") && !site.pricing));
@@ -209,6 +212,29 @@
     e.preventDefault();
     all[i].tabIndex = -1; all[to].tabIndex = 0; all[to].focus();
   });
+
+  // ------------------------------------------------------------------ the sources, and how much came from each
+  function sources(d) {
+    const s = d.sources || {}, bul = d.bulletins || [], site = d.site || {}, y = (v) => (lang === "ne" ? ne(v) : String(v));
+    const laws = !site.hosted || site.legal_texts;                   // law texts switched off on the website: not counted there
+    const add = (k) => bul.reduce((n, b) => n + b[k], 0);
+    const item = (n, what, note) => (n ? `<span><b>${esc(fmt(n))}</b>${esc(t(what))}${note ? `<small>${esc(note)}</small>` : ""}</span>` : "");
+    const row = (name, host, items) => {
+      const got = items.join("");
+      return got && `<div class="source"><dt>${esc(t(name))}${host ? `<a href="https://${host}/" target="_blank" rel="noopener">${host}</a>` : `<small>${esc(t(name + "_note"))}</small>`}</dt><dd>${got}</dd></div>`;
+    };
+    $("sourcelist").innerHTML = [
+      row("src_nkp", "nkp.gov.np", [item(d.count - (d.court || 0), "n_judgements", [d.years && d.years[0] ? t("s_years")(y(d.years[0]), y(d.years[1])) : "", d.updated ? `${t("updated")} ${y(d.updated)}` : ""].filter(Boolean).join(", "))]),
+      row("src_court", "supremecourt.gov.np", [item(add("n"), "n_bulletins", bul.length ? t("s_issues")(fmt(add("issues")), y(bul[0].y), y(bul[bul.length - 1].y)) : ""), item(d.court, "n_judgements", t("s_court")), laws ? item(s.court, "n_rules") : ""]),
+      ...(laws ? [
+        row("src_commission", "lawcommission.gov.np", [item(s.commission, "n_laws", t("s_laws")), item(s.words, "n_words")]),
+        row("src_ministry", "www.moljpa.gov.np", [item(s.ministry, "n_laws")]),
+        row("src_un", "www.un.org", [item(s.treaties, "n_treaties")]),
+        row("src_other", "", [item(s.other, "n_laws")]),
+      ] : []),
+    ].join("");
+    $("sources").classList.toggle("hidden", !$("sourcelist").innerHTML);      // no numbers (yet): no empty heading either
+  }
 
   // signed in (or a copy that keeps saved cases): the newest saved cases, how far each has been read, and a link to all of them
   async function savedCases() {

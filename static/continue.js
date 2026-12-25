@@ -76,12 +76,12 @@
     const st = document.createElement("style");
     st.id = "cr-style";
     st.textContent = `
-.cr-head .label { font-family: var(--grotesk); font-size: 12px; letter-spacing: .04em; color: var(--ink-3); }
+.cr-head .label { font-family: var(--grotesk); font-size: 12px; color: var(--ink-3); }
 .cr-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }   /* minmax(0): a long title is cut with …, not allowed to widen the list */
 .cr-list li { position: relative; }
 .cr-list a { display: block; padding: 9px 34px 9px 12px; border: 1px solid var(--rule); background: var(--surface); color: var(--ink); text-decoration: none; }
 .cr-list a:hover { border-color: var(--ink); }
-.cr-t { display: block; font-family: var(--serif); font-size: 15px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-t { display: block; font-family: var(--serif); font-size: 16px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cr-m { display: block; overflow-wrap: anywhere; font-family: var(--grotesk); font-size: 12px; color: var(--ink-3); margin-top: 2px; }
 .cr-bar { display: block; height: 3px; background: var(--rule); margin-top: 7px; }
 .cr-bar i { display: block; height: 100%; background: var(--ink); }

@@ -1,5 +1,6 @@
 """NajirKosh - local web app.  Run:  python app.py   then open http://127.0.0.1:5000"""
 import json
+from html import unescape as html_unescape
 import os
 import re
 import shlex
@@ -172,6 +173,10 @@ def row_to_case(r, full=False, written=True):
         from nkp import laterbench
         c["later_bench"] = laterbench.for_case(c["id"])     # a later full or larger bench on the same question
         c["overrules"] = laterbench.overrules(c["id"])      # and, on that later one, the rulings it overruled
+        goodlaw, oldlaws = laterbench.part("goodlaw"), laterbench.part("oldlaws")
+        c["old_note"] = oldlaws.note(c["id"])               # laws its headnote names that were replaced since
+        c["old_laws"] = oldlaws.of_laws(c["acts"])          # and every old law it cites, for the Laws tab
+        c["used"] = goodlaw.for_page(c.get("decision_no"))  # how the later judgements citing it used it
         c["marks"]["garbled"] = garbled.around(garbled.marks(r["full_text"] or ""),
                                                c["marks"]["cites"] + c["marks"]["laws"] + c["marks"]["unnumbered"] + c["marks"]["bulletins"])
     if pg:
@@ -611,9 +616,10 @@ def _page(name, extra=None):
         return f"{m.group(1)}?v={v}"
     if name in ("index.html", "home.html"):             # which rulings a later bench overruled: marked wherever a case is listed
         from nkp import laterbench
-        marks = laterbench.page_marks()                 # on the website: none, except for the administrator
-        if marks:
-            html = html.replace("</head>", "<script>window.NK_LATER = %s;</script>\n</head>" % json.dumps(marks, ensure_ascii=False).replace("<", "\\u003c"), 1)
+        oldlaws = laterbench.part("oldlaws")            # and those whose headnote names a law since replaced
+        for var, marks in (("NK_LATER", laterbench.page_marks()), ("NK_OLD", oldlaws.page_marks())):     # on the website: none, except for the administrator
+            if marks:
+                html = html.replace("</head>", "<script>window.%s = %s;</script>\n</head>" % (var, json.dumps(marks, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")), 1)
     html = re.sub(r'(/static/(app\.js|style\.css|home\.js|home\.css|suggest\.js|continue\.js))(\?v=[^"]*)?', stamp, html)
     resp = Response(html, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-cache"
@@ -822,17 +828,21 @@ def passages_as_written(cid, clean_text, found):
 @app.route("/api/case/<int:cid>/mentions")
 def case_mentions(cid):
     """Where and how this judgement cites an act (?act=) or a section (?section=act — दफा N)."""
+    act, section = request.args.get("act"), request.args.get("section")
+    if not (act or section):
+        abort(400)
+    return jsonify(mentions_of(cid, act, section))
+
+
+def mentions_of(cid, act=None, section=None):
     from nkp import citecontext
     con = db.connect()
     r = con.execute("SELECT *, (SELECT bench_tag FROM listing l WHERE l.id = cases.id) AS bench_tag FROM cases WHERE id=?", (cid,)).fetchone()
     if not r:
         abort(404)
-    act, section = request.args.get("act"), request.args.get("section")
-    if not (act or section):
-        abort(400)
     from nkp.scweb import shown as _sc
     if _sc.is_sc(cid):              # scanned pages: there is no text to quote a passage from
-        return jsonify({"mentions": [], "scan": case_link(cid)})
+        return {"mentions": [], "scan": case_link(cid)}
     c = row_to_case(r, full=True, written=False)
     lab = payload.labels() or {"act": {}}
     back = {v: k for k, v in lab["act"].items()}          # a label from the screen -> the standard name
@@ -844,7 +854,25 @@ def case_mentions(cid):
     from nkp import brackets
     c["full_text"] = brackets.reading(c.get("full_text") or "")     # "177910" is looked for as "177(1)"
     found = citecontext.mentions(c, act=act, section=section)
-    return jsonify({"mentions": passages_as_written(cid, r["full_text"], found)})
+    return {"mentions": passages_as_written(cid, r["full_text"], found)}
+
+
+app.extensions["nkp_mentions"] = mentions_of        # for an add-on (pro/) that quotes passages
+
+
+@app.route("/api/used/<int:dn>/<int:cid>")
+def used_passage(dn, cid):
+    """The sentence in which case `cid` used the ruling `dn`: what its label in the Precedents tab was read from."""
+    from nkp import laterbench, pages
+    got = laterbench.part("goodlaw").passage(dn, cid)
+    if not got:
+        abort(404)
+    m = passages_as_written(cid, got[0], [got[1]])[0]
+    spot = re.search(r'<mark class="cite">(.*?)</mark>', m["html"], re.S)           # the citation as the page has it: marked there
+    spot = html_unescape(re.sub(r"<[^>]+>", "", spot.group(1))).strip() if spot else str(dn)
+    resp = jsonify({"html": m["html"], "not_verbatim": bool(m.get("not_verbatim")), "path": pages.case_path(cid) + "?hl=" + pages._q(spot)})
+    resp.headers["Cache-Control"] = "no-store, private"
+    return resp
 
 
 @app.route("/api/citecontext/<int:cid>/<int:dn>")

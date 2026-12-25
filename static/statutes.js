@@ -79,14 +79,22 @@ window.najirKoshStatutes = (core) => {
       pre.innerHTML = html;
       if (pl) pl.innerHTML = r ? statuteHtml(r.prelim || { status: "unavailable" }) : html;
     };
-    const show = (r) => fill(statuteHtml(r), r);
+    // a treaty's card says when it is filled, so that something else on the page can add to it: whatever is put in
+    // "wait" is given a moment before the card is placed beside its word
+    const show = async (r) => {
+      fill(statuteHtml(r), r);
+      if (r.status !== "treaty") return;
+      const wait = [];
+      box.dispatchEvent(new CustomEvent("najirkosh:lawtext", { bubbles: true, detail: { r, wait } }));
+      if (wait.length) await Promise.race([Promise.allSettled(wait), new Promise((ok) => setTimeout(ok, 1500))]);
+    };
     if (LOCKED) { fill(lockedHtml(act != null ? "Official text of this act" : "Official text of this section"), { prelim: null }); box.querySelectorAll('[data-part="prelim"]').forEach((p) => { p.innerHTML = lockedHtml("Official text of the preliminary chapter"); }); return; }
-    if (ST_CACHE.has(url)) { show(ST_CACHE.get(url)); return; }
+    if (ST_CACHE.has(url)) { await show(ST_CACHE.get(url)); return; }
     fill(`<div class="st-why">Looking for the official text…</div>`);
     try {
       const r = await fetch(url).then((x) => x.json());
       if (!r.downloading) ST_CACHE.set(url, r);
-      if (box.isConnected) show(r);
+      if (box.isConnected) await show(r);
     } catch (e) {
       if (box.isConnected) fill(`<div class="st-na"><b>Official text: information unavailable</b><div class="st-why">The app couldn't look it up just now.</div></div>`);
     }

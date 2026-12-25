@@ -1,15 +1,15 @@
 /* NajirKosh: the legal dictionary (कानूनी शब्दकोश) */
 
-.dict-chip { position: fixed; z-index: 60; padding: 2px 8px; font-size: 12.5px; font-family: var(--sans); cursor: pointer;
+.dict-chip { position: fixed; z-index: 60; padding: 2px 8px; font-size: 13px; font-family: var(--sans); cursor: pointer;
   background: var(--ink); color: var(--paper); border: 0; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .dict-chip:hover { background: var(--red); }
 
 .dict-pop { position: fixed; z-index: 61; width: min(440px, calc(100vw - 16px)); max-height: min(70vh, 560px, calc(100vh - 16px)); display: flex; flex-direction: column;
   background: var(--surface); color: var(--ink); border: 1px solid var(--rule-strong); box-shadow: 0 8px 28px rgba(0, 0, 0, .22); }
 .dict-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px 6px; border-bottom: 1px solid var(--rule); }
-.dict-title { font-family: var(--serif); font-size: 15px; font-weight: 600; }
-.dict-sub { font-family: var(--grotesk); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; margin-left: 4px; }
-.dict-head .linkbtn { margin-left: auto; padding: 0; font-size: 18px; text-decoration: none; letter-spacing: 0; }
+.dict-title { font-family: var(--serif); font-size: 16px; font-weight: 600; }
+.dict-sub { font-family: var(--grotesk); font-size: 12px; color: var(--ink-3); font-weight: 600; margin-left: 4px; }
+.dict-head .linkbtn { margin-left: auto; padding: 0; font-size: 18px; text-decoration: none; }
 .dict-search { position: relative; padding: 8px 12px; }
 .dict-search input { width: 100%; box-sizing: border-box; padding: 5px 8px; font-size: 14px; background: var(--paper); color: var(--ink); border: 1px solid var(--rule-strong); }
 .dict-complete { position: absolute; left: 12px; right: 12px; top: calc(100% - 6px); z-index: 2; max-height: 240px; overflow: auto;
@@ -19,30 +19,30 @@
 .dict-body { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 12px 12px; }
 .dict-entry { border-top: 1px solid var(--rule); padding: 9px 0 4px; }
 .dict-entry:first-child, .dict-note + .dict-entry, .dict-uncertain + .dict-entry { border-top: 0; }
-.dict-entry p { margin: 0; font-family: var(--serif); font-size: 15px; line-height: 1.65; }
-.dict-cite { margin-top: 5px; font-size: 11.5px; color: var(--ink-3); font-family: var(--sans); }
+.dict-entry p { margin: 0; font-family: var(--serif); font-size: 16px; line-height: 1.65; }
+.dict-cite { margin-top: 5px; font-size: 12px; color: var(--ink-3); font-family: var(--sans); }
 .dict-cite a { color: var(--ink-2); }
-.dict-note { margin: 8px 0 4px; font-size: 12.5px; color: var(--ink-2); }
+.dict-note { margin: 8px 0 4px; font-size: 13px; color: var(--ink-2); }
 .dict-none { margin: 10px 0 6px; font-size: 14px; font-weight: 600; }
-.dict-uncertain { margin: 8px 0 2px; padding: 6px 8px; font-size: 12.5px; line-height: 1.5; border-left: 3px solid var(--gold, #A67410); background: var(--paper); }
+.dict-uncertain { margin: 8px 0 2px; padding: 6px 8px; font-size: 13px; line-height: 1.5; border-left: 3px solid var(--gold, #A67410); background: var(--paper); }
 .dict-lock { margin: 8px 0 4px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .dict-lock p { margin: 0 0 8px; }
-.dict-warn { margin: 6px 0; font-size: 12.5px; color: var(--red); }
+.dict-warn { margin: 6px 0; font-size: 13px; color: var(--red); }
 .dict-sugg { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
 .dict-wiki { margin: 6px 0 10px; padding: 2px 10px 8px; border-left: 3px solid var(--rule-strong); background: var(--paper); }
-.dict-wtext { margin: 0; font-family: var(--serif); font-size: 15px; line-height: 1.65; }
-.dict-pg { font-size: 11.5px; color: var(--ink-3); }
+.dict-wtext { margin: 0; font-family: var(--serif); font-size: 16px; line-height: 1.65; }
+.dict-pg { font-size: 12px; color: var(--ink-3); }
 .dict-web { margin: 10px 0 2px; font-size: 13px; }
 .dict-web a { color: var(--ink); overflow-wrap: anywhere; }
 
 /* romanized input: "sounds like" suggestions (adalat -> अदालत) */
-.dict-comp-label { padding: 6px 9px 2px; font-size: 11.5px; color: var(--ink-2); border-top: 1px solid var(--rule, rgba(0,0,0,.08)); }
+.dict-comp-label { padding: 6px 9px 2px; font-size: 12px; color: var(--ink-2); border-top: 1px solid var(--rule, rgba(0,0,0,.08)); }
 .dict-comp-label:first-child { border-top: 0; }
-.dict-rom { font-size: 11.5px; color: var(--ink-2); font-style: italic; }
+.dict-rom { font-size: 12px; color: var(--ink-2); font-style: italic; }
 
 /* touch screens: a chip big enough to tap */
 @media (pointer: coarse) {
   .dict-chip { padding: 7px 14px; font-size: 14px; }
   .dict-head { align-items: center; padding-top: 4px; padding-bottom: 4px; }
-  .dict-head .linkbtn { min-width: 40px; min-height: 36px; margin-right: -8px; font-size: 24px; }
+  .dict-head .linkbtn { min-width: 40px; min-height: 36px; margin-right: -8px; font-size: 26px; }
 }

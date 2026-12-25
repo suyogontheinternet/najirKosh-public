@@ -4,6 +4,7 @@ the "try one of these" suggestions (made by tools/make_home_suggestions.py into 
 Everything is worked out from the case index the app already has in memory, once per database version."""
 import json
 import os
+import sqlite3
 import threading
 from collections import Counter
 from datetime import date
@@ -82,6 +83,34 @@ def _bulletins():
         con.close()
 
 
+def _count(name, sql):
+    """Rows of a query on one of the other databases, [] where this machine doesn't have it (or not that table)."""
+    path = os.path.join(os.path.dirname(db.DB_PATH), name)
+    if not os.path.exists(path):
+        return []
+    con = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+    try:
+        return con.execute(sql).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        con.close()
+
+
+def _sources():
+    """How many laws, dictionary words and treaties came from where (the judgements and bulletins are counted elsewhere)."""
+    laws = {"lawcommission.gov.np": "commission", "moljpa.gov.np": "ministry", "supremecourt.gov.np": "court",
+            "supplied": "commission"}       # (copies of the Law Commission's own files that its site no longer lists)
+    out = Counter()
+    for source, n in _count("statutes.sqlite3", "SELECT source, COUNT(DISTINCT title) FROM docs WHERE file IS NOT NULL GROUP BY source"):
+        out[laws.get(source, "other")] += n
+    for (n,) in _count("statutes.sqlite3", "SELECT COUNT(DISTINCT key) FROM treaty_docs WHERE lang = 'en' AND file IS NOT NULL"):
+        out["treaties"] = n
+    for (n,) in _count("dictionary.sqlite3", "SELECT COUNT(*) FROM entries"):
+        out["words"] = n
+    return dict(out)
+
+
 def build(helpers):
     cases = payload.cases_list(helpers)
     cites = Counter(k["decision_no"] for c in cases for k in c["cited"])
@@ -108,7 +137,7 @@ def build(helpers):
     if pool:
         week = date.today().isocalendar()[1] + 53 * date.today().year
         cards.append(_card("week", pool[week % len(pool)], cites))
-    return {"count": len(cases), "updated": _updated(), "cards": cards, "volumes": _volumes(cases),
+    return {"count": len(cases), "court": sum(1 for c in cases if c.get("sc")), "updated": _updated(), "cards": cards, "volumes": _volumes(cases),
             "years": [min((c["nkp_year"] for c in cases if c.get("nkp_year")), default=None),
                       max((c["nkp_year"] for c in cases if c.get("nkp_year")), default=None)]}
 
@@ -134,4 +163,5 @@ def data(helpers):
         out = dict(_cache["data"])
     out["suggestions"] = suggestions()
     out["bulletins"] = _bulletins()
+    out["sources"] = _sources()
     return out

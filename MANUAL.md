@@ -13,20 +13,22 @@ This guide is written for law students and legal researchers. Each section answe
 - **The welcome page** has a search box and a few example searches. Type a topic and press Enter, or press Enter on the empty box, to open the map.
 - **The map page** has three parts. On the left is the **sidebar**: the search box and the **Key precedents** list. In the middle is the **graph**: the same precedents drawn as circles, with red arrows for citations. On the right, when you click a case, is the **details panel**.
 - **A guided tour** runs on your first visit. **Guided tour** in the **⋯** menu (top of the sidebar) plays it again.
-- **Your place is kept in the address bar.** Your search, filters, view and open case are all in the page address, so you can refresh, bookmark it, send it to a classmate or press Back and return to the same place.
+- **Your place is kept in the address bar.** Your search, filters, view and open case are all in the page address, so you can refresh, bookmark it, send it to a classmate or press Back and return to the same place. Opening a case is a step of its own: **Back** closes it and shows your results again, on a phone too.
 
 ## Find the leading precedents on a topic
 
 **Example: which decisions matter most on habeas corpus?**
 
 1. Type `habeas corpus` in the search box and press Enter. You could equally type `बन्दीप्रत्यक्षीकरण`; NajirKosh searches the Nepali word either way.
-2. The sidebar now shows **Key precedents for "habeas corpus"**, the most relied-on decisions first. Each line shows the नि.नं. and title, the year, the bench, the ने.का.प. issue, and on the right how many cases in your topic cite it.
+2. The sidebar now shows how many judgements match, and under that the **Key precedents**, the most relied-on decisions first. Each line shows the नि.नं. and title, the year, the bench, the ने.का.प. issue, and on the right how many cases in your topic cite it.
 3. The graph shows the same precedents. The **Show top 15** slider above the graph draws between 5 and 100 of them. Tick **all cases** to draw every matching case instead.
 4. Click a precedent to read it (see "Read a case quickly" below).
 
 **How the list is ranked.** A decision rises when the cases in your topic cite it, when the whole collection cites it often, when it was decided by a full or special bench, and when it uses your search words itself rather than only being cited by cases that do. Precedents that are cited but not yet in the collection are included too, because they are often the landmark ones. They are drawn as dashed circles.
 
-**Compact or Detailed.** The list starts in **Detailed** view, with the tags, the parties and the headnote. **Compact** shows one line per precedent, so more fit on screen. Your choice is remembered.
+**Compact or Detailed.** The list starts in **Compact** view, a line or two per precedent, so several fit on the first screen. **Detailed** adds the tags, the parties and the headnote. Your choice is remembered.
+
+**Results in new tabs.** Click a result to open it beside the map. Its title is also a link to the judgement's own page: hold **Ctrl** (⌘ on a Mac) while you click, use the middle mouse button, or press and hold on a phone, to open several in tabs of their own. Each tab has a line at the top that leads back to your results and to the result before and after.
 
 **Searching in other ways.** All of these work:
 
@@ -46,7 +48,7 @@ While you type, **suggestion chips** appear: topics, judges, acts, cases and peo
 
 **Recent searches** on the map's start screen repeats one of your last eight searches, with all of their parts, in one click.
 
-**Bulletin summaries (बुलेटिन सारांश).** The Supreme Court's fortnightly bulletin prints short summaries of decisions, many of which are not in Nepal Kanoon Patrika. When summaries from the issues of 2065 to 2082 match your search, they are listed in their own box above the key precedents. Click one to read it, see the printed page and open the court's PDF. They are the court's summaries, not full judgements, so they have no नि.नं. and are never counted as judgements. The laws, sections and judgements a summary names are links, as in a judgement: rest the mouse on a law or section for a card with its official text (a law's card shows its preamble, प्रस्तावना), click it for the judgements citing it, or click a cited case to open it. The same cards show in judgements and in the map's side panel. A ? marks a link NajirKosh is not sure of, and a dashed line a section whose law is not clear. They are searched like judgements: other spellings, romanized Nepali and judges' names work, each result shows the sentence that matched, and your judge and year filters apply (the other filters can't, because the bulletin doesn't print those details). On the map they are small open squares: up to 20 for your search, and the summary of any judgement in view, joined to it by a line. To hide them, untick **Bulletin summaries** in **Graph options**. When a judgement cites a bulletin, the link opens that issue's page in NajirKosh at the cited page, with buttons to turn the pages and to open the court's own file. All the issues are listed by year on the bulletins page (najirkosh.com/bulletins), which also has its own search; a bulletin booklet on the homepage's shelf opens that year. The issues before 2080 were typed in old fonts, so a letter may now and then be read wrongly: compare with the printed page beside the summary. A small ? marks a link whose printed details were unclear; hover over it to see why.
+**Bulletin summaries (बुलेटिन सारांश).** The Supreme Court's fortnightly bulletin prints short summaries of decisions, many of which are not in Nepal Kanoon Patrika. When summaries from the issues of 2065 to 2082 match your search, they are listed in their own box under the first five results. Click one to read it, see the printed page and open the court's PDF. They are the court's summaries, not full judgements, so they have no नि.नं. and are never counted as judgements. A summary's own page shows the court's printed page, with the summary tinted and the links marked on it; its words can be selected and copied. The laws, sections and judgements a summary names are links, as in a judgement: rest the mouse on a law or section for a card with its official text (a law's card shows its preamble, प्रस्तावना), click it for the judgements citing it, or click a cited case to open it. The same cards show in judgements and in the map's side panel. A ? marks a link NajirKosh is not sure of, and a dashed line a section whose law is not clear. They are searched like judgements: other spellings, romanized Nepali and judges' names work, each result shows the sentence that matched, and your judge and year filters apply (the other filters can't, because the bulletin doesn't print those details). On the map they are small open squares: up to 20 for your search, and the summary of any judgement in view, joined to it by a line. To hide them, untick **Bulletin summaries** in **Graph options**. When a judgement cites a bulletin, the link opens that issue's page in NajirKosh at the cited page, with buttons to turn the pages and to open the court's own file. All the issues are listed by year on the bulletins page (najirkosh.com/bulletins), which also has its own search; a bulletin booklet on the homepage's shelf opens that year. Rest the mouse on an issue to see what is in it, or on a summary's heading to read it without leaving the list. The issues before 2080 were typed in old fonts, so a letter may now and then be read wrongly: compare with the printed page. A small ? marks a link whose printed details were unclear; hover over it to see why.
 
 ## Narrow a topic: combine searches and filters
 
@@ -65,7 +67,7 @@ While you type, **suggestion chips** appear: topics, judges, acts, cases and peo
 
 **Words that find nothing.** When no judgement has every word you typed, NajirKosh searches again and says what it changed: a word spelled the way the judgements spell it (ब्लकमैलिङ is found as ब्ल्याकमेलिङ, `sarbhowansatta` as सार्वभौमसत्ता), filler words such as नजिर and सम्बन्धी left out, and then the one word that stops everything else from matching. **Search as typed** undoes it.
 
-**Start over.** **New search** above the row clears every part. **Undo** in the message that follows, or the browser's **Back**, brings the last search back: every search is a step in the browser's history. The **×** in the box empties the box first; pressed again with an empty box it is New search.
+**Start over.** **New search** at the end of the row clears every part. **Undo** in the message that follows, or the browser's **Back**, brings the last search back: every search is a step in the browser's history. The **×** in the box empties the box first; pressed again with an empty box it is New search.
 
 **Ratio only.** Click **Ratio only** under the search box to match only the ratio decidendi (मुख्य सिद्धान्त) of each judgement, not its full text. This is useful when a word appears in many judgements but is the point of only a few.
 
@@ -158,7 +160,7 @@ NajirKosh includes the Nepal Law Commission's **कानूनी शब्द�
 
 **Example: what does अपुताली mean?**
 
-1. Search `अपुताली`. If the word is in the dictionary, a **शब्दकोश** line under the search box offers its meaning. Click the word.
+1. Search `अपुताली`. If the word is in the dictionary, a **शब्दकोश** line under the first five results offers its meaning. Click the word.
 2. Or, while reading any judgement, select a word or phrase and press the black **शब्दकोश** chip that appears beside it.
 3. Or press **D**, or click **श** at the top of the sidebar, and type a word in Nepali or English.
 

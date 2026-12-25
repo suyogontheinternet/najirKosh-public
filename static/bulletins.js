@@ -4,7 +4,7 @@
 window.najirKoshBulletins = (core) => {
   const { $, NE, esc, trunc } = core;
   const ON = "nkp-bulletins", ROWS = 40, MAP_CAP = 20;
-  let linked = [], years = null, key = "", got = null, ready = false, seq = 0, shown = 5, open = false, number = "", drawn = 0;
+  let last = null, linked = [], years = null, key = "", got = null, ready = false, seq = 0, shown = 5, open = false, number = "", drawn = 0;
   const box = $("bulbox"), sw = $("e-bul");
   sw.checked = localStorage.getItem(ON) !== "0";
   sw.onchange = () => {
@@ -79,6 +79,7 @@ window.najirKoshBulletins = (core) => {
     // narrow the summaries too; other = a filter is on that can't; filtered = the map shows exact matches only, so no
     // summaries are added for the search itself. Adds the squares when they are switched on
     view(parts, by, other, filtered, data, mode) {
+      last = [parts, by, other];
       look(parts, by, other, true);
       drawn = data.nodes.filter((n) => n.kind === "bul").length;       // (a judgement in focus brings its own, see ofCase)
       if (!sw.checked || mode === "focus") return;
@@ -93,6 +94,7 @@ window.najirKoshBulletins = (core) => {
     },
     // a search no judgement answers: the summaries may still have it
     alone(q, byNumber) { open = true; number = byNumber ? q : ""; look([[q]], NOBY, false, false); },
+    again() { if (last) look(...last, false); },       // back from a search that found nothing: the list of the one before
     clear() { seq++; key = ""; got = null; open = false; number = ""; draw([], NOBY, false); },      // a new search has started
     ofCase: (id) => (sw.checked ? linked.filter((b) => b.cases.includes(id)) : []),
     open: openOne,

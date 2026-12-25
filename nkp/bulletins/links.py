@@ -59,6 +59,14 @@ def _laws(x, lines):
         law, sep, sec = m["name"].partition(" — ")
         if law not in shown and amap.get(law) in shown:
             m["name"] = amap[law] + sep + sec
+    for m in out:                       # a name that runs on into the next paragraph (one broken by the end of a column): a link in each
+        size = len(lines[m["line"]])
+        if lines[m["line"]][max(0, m["start"] - 2):m["start"] + 4] == "विनियम":         # a regulation's own number: the whole word
+            m["start"] -= 2
+        if m["end"] > size:
+            if m["line"] + 1 < len(lines) and m["end"] > size + 1:
+                out.append(dict(m, line=m["line"] + 1, start=0, end=m["end"] - size - 1))
+            m["end"] = size
     return out
 
 

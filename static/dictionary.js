@@ -168,13 +168,13 @@
   // a search of a few words that is (or contains) a dictionary headword: offer its meaning. Signed out on the hosted
   // site, the hint is a reason to create a free account (the look-up there shows the sign-up note).
   document.addEventListener("najirkosh:searched", async (e) => {
-    const { q, r, prov, seq, box, current } = e.detail;
+    const { q, r, prov, seq, box, below, current } = e.detail, host = below || box;     // under the first results
     const text = (r && r.converted ? r.converted.to : q).trim();
     // a law's name gets the official-text hint (statutes.js) instead
     if (prov || !text || text.split(/\s+/).length > 4 || /[0-9०-९]/.test(text) || /ऐन|संहिता|संविधान|नियमावली|अध्यादेश/.test(text)) return;
     const d = await fetch("/api/dictionary/has?q=" + encodeURIComponent(text)).then((x) => (x.ok ? x.json() : null)).catch(() => null);
     if (!d || !d.heads || !d.heads.length || current() !== seq || !box.isConnected) return;
-    const hints = box.querySelector(".lawhints") || box.appendChild(Object.assign(document.createElement("div"), { className: "lawhints" }));
+    const hints = host.querySelector(".lawhints") || host.appendChild(Object.assign(document.createElement("div"), { className: "lawhints" }));
     const btns = d.heads.map((h) => `<button class="linkbtn" type="button" data-head="${esc(h.q)}" lang="ne">${esc(h.head)}</button>`);
     const words = btns.length > 1 ? btns.slice(0, -1).join(", ") + " and " + btns[btns.length - 1] : btns[0];
     const mean = btns.length > 1 ? "mean" : "means";

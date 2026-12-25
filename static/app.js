@@ -61,7 +61,9 @@
   // the decision number (नि.नं.) is always shown as the same highlighted badge
   // a ruling that a later full or larger bench overruled or disagreed with says so beside its number (nkp/laterbench.py)
   const laterMark = (dn) => { const m = (window.NK_LATER || {})[dn]; return m ? `<span class="lbm lbm-${m.s}" title="${esc(NE(m.t))}">${esc(m.w)}</span>` : ""; };
-  const nn = (dn, cls = "") => (dn ? `<span class="nn ${cls}">नि.नं. ${NE(dn)}</span>${laterMark(dn)}` : "");
+  // a ruling whose headnote names a law since replaced: a grey mark, unlike the red one (nkp/oldlaws.py)
+  const oldMark = (dn) => { const o = window.NK_OLD, m = o && o.t[o.of[dn]]; return m ? `<span class="lbm lbm-old" title="${esc(NE(m[1]))}">${esc(m[0])}</span>` : ""; };
+  const nn = (dn, cls = "") => (dn ? `<span class="nn ${cls}">नि.नं. ${NE(dn)}</span>${laterMark(dn)}${oldMark(dn)}` : "");
   const trunc = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s || "");
   const id = (x) => (typeof x === "object" ? x.id : x);
   const instNames = (c) => c.institutions.map((i) => i.name);
@@ -123,6 +125,34 @@
         ${x.note ? `<div class="hint">${esc(x.note)}</div>` : ""}</li>`;
     }).join("")}</ul>`;
   }
+  // the laws its headnote names that were replaced since (nkp/oldlaws.py); a new law's name opens its official text
+  const newLaws = (r) => r.by.map((b) => `<span class="clickable" data-ent="act" data-v="${esc(b.v)}" title="Open its official text">${esc(b.t)}</span>`).join(", ");
+  const uncMark = (r) => (r.sure ? "" : ` <span class="cmark unc" title="${esc(NE(r.tip))}">uncertain</span>`);
+  function oldNote(c) {
+    const l = c.old_note || [];
+    if (!l.length) return "";
+    return `<div class="oldnote"><p>The headnote names ${l.length > 1 ? "laws that have" : "a law that has"} since been replaced. Check whether the rule is still the same.</p>
+      <ul>${l.map((r) => `<li title="${esc(NE(r.tip))}"><b>${esc(r.law)}</b>, ${esc(r.en)} ${newLaws(r)}${uncMark(r)}</li>`).join("")}</ul></div>`;
+  }
+  const oldMarkLaw = (c, a) => { const r = (c.old_laws || {})[a]; return r ? `<span class="oldby" title="${esc(NE(r.tip))}">${esc(r.en)} ${newLaws(r)}${uncMark(r)}</span>` : ""; };
+  // how each later judgement used this ruling (nkp/goodlaw.py): a count, and a label that opens the sentence
+  function usedSum(c, all) {
+    if (!c.used) return "";
+    const left = all - Object.keys(c.used.of).length;
+    return `<p class="usedsum">Used by ${NE(all)} later judgement${all === 1 ? "" : "s"}: ${c.used.sum.map(([k, en, n]) => `<span class="us-${k}">${esc(en)} <b>${NE(n)}</b></span>`).join(", ")}${left > 0 ? `, scanned and not read <b>${NE(left)}</b>` : ""}.</p>
+      <div class="hint">Labels are made by a program from the wording. Click one to read the sentence.</div>`;
+  }
+  const usedTag = (c, i) => { const u = c.used && c.used.of[i]; return u ? `<button type="button" class="usedtag us-${u[0]}" data-used="${c.decision_no}/${i}" title="${esc(u[2])}">${esc(u[1])}</button>` : ""; };
+  async function openUsed(b) {
+    const li = b.closest("li"), was = li.querySelector(".usedtext");
+    if (was) { was.remove(); b.setAttribute("aria-expanded", "false"); return; }
+    const box = document.createElement("div"); box.className = "usedtext"; box.textContent = "Loading…"; li.append(box);
+    b.setAttribute("aria-expanded", "true");
+    try {
+      const r = await fetch("/api/used/" + b.dataset.used).then((x) => { if (!x.ok) throw 0; return x.json(); });
+      box.innerHTML = `<blockquote lang="ne">${r.html}</blockquote>${r.not_verbatim ? `<div class="hint">From the app's cleaned copy, not the exact nkp.gov.np wording.</div>` : ""}<a href="${esc(r.path)}" target="_blank" rel="noopener">read it there ↗</a>`;
+    } catch (e) { box.textContent = "The sentence couldn't be loaded."; }
+  }
   // the other way round, on the later judgement: the rulings it overruled or disagreed with
   function overrulesList(c) {
     const l = c.overrules || [];
@@ -167,8 +197,10 @@
   let focus = null;               // {type, key}
   const history = [];
   let BUL = {};                   // summaries from the Supreme Court Bulletin (static/bulletins.js)
+  let TOOLS = {};                 // the same, from a second add-on script (window.najirKoshTools)
   let EXT = {};                   // hooks an add-on script provides (see "add-ons" near the end of this file)
   let LAWS = {};                  // the same for the official statute text (static/statutes.js)
+  let landing = false;            // the page is opening on a search handed over in its address (?q=, ?pick=)
   let restoring = location.hash.length > 1, panelPage = null;                  // the address keeps your place
                                                                                // (not rewritten until it is restored)
 
@@ -290,7 +322,7 @@
       $("keytitle").textContent = one ? (r.casenum ? trunc(PREFETCH.q, 40) : `नि.नं. ${NE(one.decision_no)}`) : `Leading matches for “${trunc(PREFETCH.q, 40)}”`;
       $("keylist").innerHTML = rows.map((c) => `
         <li class="quick${one ? " one" : ""}" data-key="${c.id}" tabindex="0">
-          <div class="kt">${nn(c.decision_no)} ${esc(one ? c.subject : trunc(c.subject, 60))}</div>
+          <div class="kt">${pageLinked(c, `${nn(c.decision_no)} ${esc(one ? c.subject : trunc(c.subject, 60))}`)}</div>
           <div class="kr">${nkpRef(c)}${c.decision_date_bs && !c.sc ? ` · ${NE(c.decision_date_bs.slice(0, 4))}` : ""}</div>
           ${c.party_line ? `<div class="kparty">${esc(c.party_line)}</div>` : ""}
           ${c.key_principle ? `<div class="kp${one ? " open" : ""}">${esc(c.key_principle)}</div>` : ""}
@@ -299,7 +331,7 @@
         `<li class="qnote" aria-live="polite">${one ? "Opening the case with its judges, laws and citations…" : "Ranking them by how often they are cited…"}</li>`;
       for (const li of $("keylist").querySelectorAll("li.quick")) {
         li.onclick = (e) => {
-          if (e.target.closest("a")) return;
+          if (e.target.closest(".qread") || toNewTab(e, li)) return;
           quickPending = +li.dataset.key;
           li.classList.add("opening");
           $("keylist").querySelector(".qnote").textContent = "Opening it as soon as the case index is in…";
@@ -323,13 +355,14 @@
     buildControls();
     if (qs.has("view")) { $("topn").value = qs.get("view"); mode = qs.get("view") === "all" ? "all" : "top"; }
     resolveFull();
-    if (location.hash.length > 1) Promise.resolve(restoreHash()).finally(() => { arrived(); quickOpen(); });   // a bookmarked or refreshed page: back to that place
-    else if (qs.has("q")) { $("q").value = qs.get("q"); // a search that drew nothing (no results, or no answer) still leaves the usual start map, not an empty one
-      doSearch().then(() => { if (ARRIVING && !Graph.graphData().nodes.length) refresh(); }).finally(() => { arrived(); quickOpen(); }); }
+    restoring = location.hash.length > 1;       // (Back meanwhile may have left the address without one)
+    if (restoring) Promise.resolve(restoreHash()).finally(() => { arrived(); quickOpen(); });   // a bookmarked or refreshed page: back to that place
+    else if (qs.has("q")) { $("q").value = qs.get("q"); landing = true;   // a search that drew nothing (no results, or no answer) still leaves the usual start map, not an empty one
+      doSearch().then(() => { if (ARRIVING && !Graph.graphData().nodes.length) refresh(); }).finally(() => { landing = false; arrived(); quickOpen(); }); }
     else if (qs.has("pick") && qs.get("v")) {         // a suggestion picked on the welcome page: the same as a click here
       const u = new URL(location.href); u.searchParams.delete("pick"); u.searchParams.delete("v");
       window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
-      refresh(); Promise.resolve(pickChip(qs.get("pick"), qs.get("v"))).finally(() => { arrived(); quickOpen(); });
+      landing = true; refresh(); Promise.resolve(pickChip(qs.get("pick"), qs.get("v"))).finally(() => { landing = false; arrived(); quickOpen(); });
     } else { refresh(); arrived(); quickOpen(); }
   }).catch(arrived);
 
@@ -477,6 +510,11 @@
   }
   function goTop() {
     if (guardFilters()) { refresh(); return; }   // a filter that leaves nothing: keep the level and view as they are
+    endNothing();
+    // another search: the page open from the last one closes (Back opens it again); left through a link on that page,
+    // its node stays in sight on the map, marked as where you came from
+    const viaPage = pageLink; pageLink = false;
+    if (!restoring && !landing && searchPart(stateHash()) !== drawnSearch && !$("panel").classList.contains("hidden")) closePanel(false, viaPage);
     leaveTrail();   // switching topic from a node's page: keep that node in sight
     if (clFocus && clFocus.rootPicked) { G.picked = new Set(clFocus.rootPicked); syncFactorBoxes(); saveGravity(); }
     DRILL.length = 0; clFocus = null;
@@ -926,6 +964,7 @@
     $("suggest").innerHTML = ""; hideReadAs();
     if (raw.startsWith("=")) { asTyped = true; raw = raw.slice(1).trim(); $("q").value = raw; }   // (an address's "as typed" topic)
     if (!raw) { goTop(); return; }        // an empty box keeps the search as it is (New search clears it)
+    if (!nothing) infoWas = [[...$("searchinfo").childNodes], [...belowHints.childNodes]];      // what stood under the box, for a way back from a search that finds nothing
     const how = opts.how || (restoring ? "and" : "new");
     const pn = parseNum(raw);
     if (pn && pn.dn) { openNumber(pn.dn); return; }
@@ -938,14 +977,15 @@
       // दर्ता नं. / रिट नं. / र.नं.: the judgements with that number. One alone opens, like a नि.नं.
       if (!cn.ids.length || (cn.ids.length === 1 && cn.casenum.own === 1 && !restoring)) {
         caseNoInfo(cn);
-        if (cn.ids.length) focusCase(cn.ids[0]);
-        else if (BUL.alone) BUL.alone(raw, true);      // no full judgement: the court's bulletin may have a summary
+        if (cn.ids.length) { endNothing(); focusCase(cn.ids[0]); return; }
+        if (BUL.alone) BUL.alone(raw, true);           // no full judgement: the court's bulletin may have a summary
+        showNothing(raw);
         return;
       }
       addPill(s, { kind: "q", q: raw, label: raw, ids: new Set(cn.ids), terms: (cn.terms || []).flat(), exact: true }, how);
       const n = countState(s);
       caseNoInfo(cn);
-      if (!n) { zeroNote(s); return; }
+      if (!n) { zeroNote(s); showNothing(raw, s); return; }
       setState(s); rememberSearch(); goTop();
       return;
     }
@@ -989,7 +1029,7 @@
     const n = countState(s);
     if (r) renderSearchInfo(q, r, onlyP, prov);
     else {
-      $("searchinfo").innerHTML = info || `${NE(n)} judgement(s)`;
+      $("searchinfo").innerHTML = "";
       if (!info) searched(raw, null, prov, actPart);
     }
     const ra = parts.length ? readAsLine(parts) : "";
@@ -998,15 +1038,19 @@
     if (!n && r && !r.ids.length && BUL.alone) BUL.alone(q);      // the court's bulletin may still have it
     if (!n) {
       // nothing left: keep the map and the search as they were, and say which part to drop
-      if (r && !r.ids.length) $("searchinfo").querySelector(".searchtip:last-child")?.insertAdjacentHTML("beforeend", " The map stays as it was.");
-      else zeroNote(s);
+      const none = r && !r.ids.length;
+      if (!none) zeroNote(s);
+      showNothing(raw, none ? null : s);
       return;
     }
     setState(s);
+    if (!restoring && searchPart(stateHash()) === drawnSearch) {     // the same search again: back to its results
+      if (navKinds[navKinds.length - 1] === "z") rewind(1);
+      else if (!$("panel").classList.contains("hidden")) closePanel(true);
+    }
     if (!r && !info) {
       const yr = parts.find((p) => p.k === "date" && p.bare);
-      $("searchinfo").innerHTML = (ra || "") + `<b>${NE(n)}</b> judgement(s) · drag the slider or remove a part to change it` +
-        (yr ? ` · <button class="linkbtn inline" id="yr-asdn">open नि.नं. ${NE(yr.from)} instead</button>` : "");
+      $("searchinfo").innerHTML = (ra || "") + (yr ? `<button class="linkbtn inline" id="yr-asdn">Open नि.नं. ${NE(yr.from)} instead</button>` : "");
       wireReadAsLine();
       if (yr) $("yr-asdn").onclick = () => { setYearFilter(null, null); refresh(); openNumber(yr.from); };
       searched(raw, null, prov, actPart);
@@ -1053,6 +1097,37 @@
   }
   let lastSearch = null;
 
+  // ---- a search that finds nothing looks like one: its words stand where the results were, with a way back to the
+  // search before. The map stays as it was. On screen it is a step of the browser's Back like any search ("z").
+  let nothing = null, infoWas = [[], []];
+  function showNothing(words, s) {
+    if (!restoring && !$("panel").classList.contains("hidden")) closePanel();      // a new search: the open case closes
+    const had = hasParts(), label = had ? topicLabel() : "", lastQ = [...STACK].reverse().find((p) => p.kind === "q");
+    if (!nothing) {
+      nothing = { info: infoWas, q: lastQ ? lastQ.q : "" };
+      if (!landing && !restoring) navPush("z");
+    }
+    $("nothing")?.remove();
+    $("keylist").insertAdjacentHTML("beforebegin", `<div id="nothing" role="status"><b>${s && partsOf(s).length > 1 ? "No judgement matches all of it" : `Nothing found for “${esc(trunc(words, 60))}”`}</b>` +
+      `<button type="button" class="btn">${had ? `← Back to ${esc(NE(trunc(label, 44)))} (${NE(CASES.filter(matches).length)})` : "Show the most cited precedents"}</button>` +
+      (had ? `<p class="hint">The map still shows ${esc(NE(trunc(label, 44)))}.</p>` : "") + `</div>`);
+    $("nothing").after(below);
+    document.body.classList.add("nothing");
+    $("nothing").querySelector("button").onclick = () => {
+      endNothing(true);
+      const at = navKinds.length - 1;
+      if (navKinds[at] !== "z") { if (new URLSearchParams(location.search).has("q")) window.history.replaceState(navState(), "", location.pathname + location.hash); }
+      else if (navKinds[at - 1] === "s") navKinds[at] = "s";     // (a case was open before it: the next Back opens that again)
+      else rewind(1);
+    };
+  }
+  // back: the search before is on show again, with its words in the box
+  function endNothing(back) {
+    if (!nothing) return;
+    if (back) { $("q").value = nothing.q; $("searchinfo").replaceChildren(...nothing.info[0]); belowHints.replaceChildren(...nothing.info[1]); syncClear(); if (BUL.again) BUL.again(); }
+    nothing = null; $("nothing")?.remove(); document.body.classList.remove("nothing"); placeBelow();
+  }
+
   // ---- nothing matches every part: name what ruled it all out, and offer to drop one part (with what it gives)
   function zeroNote(s) {
     const parts = partsOf(s);
@@ -1064,7 +1139,7 @@
       if (ys.length) cause = ` ${esc(judge)}'s judgements in the data were decided ${NE(Math.min(...ys))}–${NE(Math.max(...ys))}.`;
     }
     $("searchinfo").querySelector(".nores")?.remove();
-    $("searchinfo").insertAdjacentHTML("beforeend", `<div class="searchtip nores"><b>No judgements match all ${NE(parts.length)} parts.</b>${cause} The map stays as it was.` +
+    $("searchinfo").insertAdjacentHTML("beforeend", `<div class="searchtip nores"><b>No judgements match all ${NE(parts.length)} parts.</b>${cause}` +
       (drops.length ? `<div class="drops">${drops.map((d, i) => `<button class="chip ysdrop" data-i="${i}" title="Search without this part"><i>Drop</i>${esc(d.p.kind)}${d.p.label ? " " + esc(NE(trunc(d.p.label, 24))) : ""} <small>→ ${NE(d.n)}</small></button>`).join("")}</div>` : "") + `</div>`);
     for (const b of $("searchinfo").querySelectorAll(".ysdrop")) b.onclick = () => {
       const t = without(s, drops[+b.dataset.i].p);
@@ -1085,9 +1160,9 @@
     const en = r.english || {};
     const enWords = all.filter((a) => en[a]);
     const extra = all.filter((a) => !en[a]);
-    let html = `${NE(n)} judgement(s) ${onlyP ? "state a principle with" : "mention"} “${esc(cv ? cv.to : (r.query || q))}”` +
-      (r.judges && r.judges.length ? ` · ${r.judges.slice(0, 3).map((j) => `${NE(j.n)} heard by ${esc(j.v)}`).join(", ")}${r.judges.length > 3 ? ` and ${NE(r.judges.length - 3)} more judges` : ""} (on the bench)` : "") +
-      (r.party_ids && r.party_ids.length ? ` · ${NE(r.party_ids.length)} with it as a party name` : "");
+    // (how many judgements match is said once, over the list: renderTopicChips)
+    let html = [r.judges && r.judges.length ? `${r.judges.slice(0, 3).map((j) => `${NE(j.n)} heard by ${esc(j.v)}`).join(", ")}${r.judges.length > 3 ? ` and ${NE(r.judges.length - 3)} more judges` : ""} (on the bench)` : "",
+      r.party_ids && r.party_ids.length ? `${NE(r.party_ids.length)} with it as a party name` : ""].filter(Boolean).join(" · ");
     if (r.rescued) {
       // nothing had every word as typed: the server searched it by sound, without filler words or with fewer words
       const rs = r.rescued, bits = [];
@@ -1124,7 +1199,7 @@
     if (um.length && n < 25) {
       const words = q.split(/\s+/);
       const without = um.length < words.length ? words.filter((w) => !um.includes(w.toLowerCase())).join(" ") : "";
-      html += `<div class="searchtip"><b>Few results?</b> ${um.map((w) => `“${esc(w)}”`).join(", ")} ${um.length > 1 ? "aren't" : "isn't"} in the English–Nepali word list, so ${um.length > 1 ? "they were" : "it was"} searched only in English, and most judgements are in Nepali. Try the Nepali word (or romanized Nepali, like <i>jagga</i>, <i>mohi</i>).` +
+      html += `<div class="searchtip">${n ? "<b>Few results?</b> " : ""}${um.map((w) => `“${esc(w)}”`).join(", ")} ${um.length > 1 ? "aren't" : "isn't"} in the English–Nepali word list, so ${um.length > 1 ? "they were" : "it was"} searched only in English, and most judgements are in Nepali. Try the Nepali word (or romanized Nepali, like <i>jagga</i>, <i>mohi</i>).` +
         (without ? ` <button class="linkbtn" data-retry="${esc(without)}">Search “${esc(without)}” instead</button>` : "") + `</div>`;
     }
     if (r.maybe_judges) {
@@ -1135,7 +1210,7 @@
       const d = r.didyoumean;
       html += `<div class="searchtip">Did you mean <button class="linkbtn" data-retry="${esc(d.q)}" title="Search this instead">${esc(d.q)}</button>? (“${esc(d.word)}” is in ${NE(d.n)} judgements)</div>`;
     } else if (!n && !(um.length && n < 25)) {
-      html += `<div class="searchtip"><b>Nothing found.</b> Check the spelling, use fewer words${onlyP ? ", or untick “principles only”" : ""}. A suggestion chip above the list is often more precise.</div>`;
+      html += `<div class="searchtip">Check the spelling or use fewer words${onlyP ? ", or untick “principles only”" : ""}. A suggestion chip above the list is often more precise.</div>`;
     }
     $("searchinfo").innerHTML = html;
     searched(q, r, prov);
@@ -1158,8 +1233,14 @@
   // such as the official text of the act searched for, or the word's meaning in the legal dictionary
   let searchedSeq = 0;
   function searched(q, r, prov, act) {
-    document.dispatchEvent(new CustomEvent("najirkosh:searched", { detail: { q, r, prov, act, seq: ++searchedSeq, box: $("searchinfo"), current: () => searchedSeq } }));
+    belowHints.innerHTML = "";
+    document.dispatchEvent(new CustomEvent("najirkosh:searched", { detail: { q, r, prov, act, seq: ++searchedSeq, box: $("searchinfo"), below: belowHints, current: () => searchedSeq } }));
   }
+  // what goes along with the results stands under the first five of them, not before them: the word's meaning in the
+  // dictionary, and the summaries of the court's bulletin
+  const BELOW_AT = 5, below = document.createElement("div"), belowHints = document.createElement("div");
+  if ($("bulbox")) $("bulbox").before(below);
+  below.append(belowHints, ...[$("bulbox")].filter(Boolean));
   // ---- recent searches (this browser only), shown on the start screen
   const RECENT_KEY = "nkp-recent";
   // each entry is the whole search (every part, as the address writes it) with its label; older entries are words
@@ -1207,7 +1288,7 @@
     const had = hasParts();
     searchSeq++; busyN = 0; busy(0);              // a search still on its way is dropped
     searchDrop = { q: "", set: new Set() }; STACK = []; stackIds = null;
-    hideReadAs(); $("byrecent").checked = false;
+    hideReadAs(); $("byrecent").checked = false; if (TOOLS.setOrder) TOOLS.setOrder("");
     clearTopic();
     syncClear(); $("q").focus();
     if (had) toast("Search cleared", "Undo", () => window.history.back());
@@ -1349,15 +1430,16 @@
     if (!$("legend").classList.contains("hidden") && !e.target.closest("#legendbox")) $("legendtoggle").click();
   }, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("morepop").classList.contains("hidden")) { closeMore(); $("morebtn").focus(); } });
-  // ---- key precedents: detailed (tags, parties, headnote; the default) or compact (one line each); remembered
-  function setKeyView(v) {
+  // ---- key precedents: compact (a line or two each; where the page starts) or detailed (tags, parties, headnote).
+  // The reader's own choice is remembered; "detailed" stored without one is only the old starting view
+  function setKeyView(v, chosen) {
     $("keylist").classList.toggle("compact", v === "compact");
     $("kv-compact").classList.toggle("on", v === "compact"); $("kv-detailed").classList.toggle("on", v !== "compact");
-    localStorage.setItem("nkp-keyview", v === "compact" ? "compact" : "detailed");
+    if (chosen) localStorage.setItem("nkp-keyview", v === "compact" ? "compact" : "own detailed");
   }
-  $("kv-compact").onclick = () => setKeyView("compact");
-  $("kv-detailed").onclick = () => setKeyView("detailed");
-  setKeyView(localStorage.getItem("nkp-keyview") || "detailed");
+  $("kv-compact").onclick = () => setKeyView("compact", true);
+  $("kv-detailed").onclick = () => setKeyView("detailed", true);
+  setKeyView({ compact: "compact", "own detailed": "detailed" }[localStorage.getItem("nkp-keyview")] || $("keybox").dataset.view || "detailed");
 
   $("go").onclick = () => doSearch();
   $("q").addEventListener("input", suggest);
@@ -1479,12 +1561,12 @@
         const top = [...t].sort((a, b) => b[1] - a[1]);
         if (top.length > 1) {
           const other = top.slice(3).reduce((a, x) => a + x[1], 0);
-          outs = ` · Outcome: ${top.slice(0, 3).map(([v, n]) => `<button class="linkbtn inline" data-out="${esc(v)}" title="Only judgements with this outcome">${esc(v)} ${NE(n)}</button>`).join(" · ")}${other ? ` · other ${NE(other)}` : ""}`;
+          outs = ` · ${top.slice(0, 3).map(([v, n]) => `<button class="linkbtn inline" data-out="${esc(v)}" title="Only judgements with this outcome">${esc(v)} ${NE(n)}</button>`).join(" · ")}${other ? ` · other ${NE(other)}` : ""}`;
         }
       }
-      html = `<div class="yshead"><span class="label">Your search · तपाईंको खोजी</span><button class="linkbtn ysnew" title="Clear every part and start again (Undo brings it back)">New search</button></div>` +
-        `<div class="ysrow">${chips.join("")}<button class="chip ysadd" title="Add a judge, act, section, year, bench, outcome …">+ Add</button></div>` +
-        `<div class="yscount"><b>${NE(vis.length)}</b> judgement(s) ${many ? `match all ${NE(parts.length)} parts` : "match"}${outs}</div>`;
+      html = `<div class="ysrow" role="group" aria-label="Your search · तपाईंको खोजी">${chips.join("")}<button class="chip ysadd" title="Add a judge, act, section, year, bench, outcome …">+ Add</button>` +
+        `<button class="linkbtn ysnew" title="Clear every part and start again (Undo brings it back)">New search</button></div>` +
+        `<div class="yscount"><b>${NE(vis.length)}</b> judgement${vis.length === 1 ? "" : "s"}${many ? ` match${vis.length === 1 ? "es" : ""} all ${NE(parts.length)} parts` : ""}${outs}</div>`;
     }
     $("topic").innerHTML = html;
     syncYearSlider();
@@ -1596,25 +1678,32 @@
     keyCluster = cl || null;
     if (!cl) viewKeys = { ranked, n };
     $("keytitle").textContent = cl ? `Key precedents in cluster “${trunc(cl.label, 40)}”`
-      : recentOn() ? (topicActive() ? `Most recent for ${trunc(topicLabel(), 50)}` : "Most recent judgements")
-      : topicActive() ? `Key precedents for ${trunc(topicLabel(), 50)}` : "Most-cited precedents overall";
+      : recentOn() ? "Most recent judgements" : TOOLS.sortTitle && TOOLS.sortTitle() ? TOOLS.sortTitle()
+      : topicActive() ? "Key precedents" : "Most-cited precedents overall";      // (what was searched stands just above it)
     $("keyreset").classList.toggle("hidden", !cl);
     const where = cl ? "cluster" : "topic";
+    // several with the same title (five times "चेक अनादर"): the compact list shows their parties too, to tell them apart
+    const titles = new Map();
+    for (const x of ranked.slice(0, n)) if (x.c) titles.set(x.c.subject, (titles.get(x.c.subject) || 0) + 1);
     const items = ranked.slice(0, n).map((x) => `
       <li class="${x.c ? "" : "ext"}" data-key="${x.key}" tabindex="0" title="Cited by ${x.topic} case(s) in this ${where}, ${x.all} in the whole database. Click to read.">
-        <div class="kt">${nn(x.dn)} ${x.c ? esc(trunc(x.c.subject, 60)) : ""}</div>
+        <div class="kt">${pageLinked(x.c, `${nn(x.dn)} ${x.c ? esc(trunc(x.c.subject, 60)) : ""}`)}</div>
         ${x.c ? aboutLine(x.c) : ""}
         <div class="kr">${nkpRef(x.c, x.ref)}${x.c && x.c.decision_date_bs && !x.c.sc ? ` · ${NE(x.c.decision_date_bs.slice(0, 4))}` : ""}${x.c && benchNe(x.c) ? ` · ${esc(benchNe(x.c))}` : ""}</div>
         <div class="km"><i class="fam" style="background:${x.c ? catColour(x.c.categories[0] || "") : "transparent"}"></i>${keyMeta(x)}</div>
         <div class="kc${!cl && recentOn() && x.c ? " kdate" : ""}">${!cl && recentOn() && x.c ? `<span>decided</span><span class="dots"></span><b>${NE(decDate(x.c).replace("/00/00", "")) || "?"}</b>` : `<span>cited in ${where}</span><span class="dots"></span><b>${NE(x.topic)}</b>`}</div>
-        ${x.c && x.c.party_line ? `<div class="kparty${genericSubject(x.c.subject) ? " kgen" : ""}">${esc(x.c.party_line)}</div>` : ""}
+        ${x.c && x.c.party_line ? `<div class="kparty${genericSubject(x.c.subject) || titles.get(x.c.subject) > 1 ? " kgen" : ""}">${esc(x.c.party_line)}</div>` : ""}
         ${x.c ? (x.c.key_principle ? `<div class="kp" title="Click to expand">${esc(x.c.key_principle)}${x.c.kp_unmatched ? " (not matched word for word to the page)" : ""}</div>` : "") : `<div class="kr">not downloaded yet — click to ${EXT.fetchButton ? "fetch it" : "see who cites it"}</div>`}
       </li>`);
+    if (items.length) items.splice(BELOW_AT, 0, `<li class="inlist"></li>`);
     if (ranked.length > n) items.push(`<li class="more" data-more="1" tabindex="0"><span>Show more ${!cl && recentOn() ? "judgements" : "precedents"}</span></li>`);
     $("keylist").innerHTML = items.join("") || `<li class="more">${cl ? "The cases in this cluster cite no precedents we could detect." : "No cases match this topic."}</li>`;
-    for (const li of $("keylist").children) li.onkeydown = (e) => { if (e.key === "Enter") li.click(); };
+    if (!nothing) placeBelow();
+    listed = { ranked, label: cl ? cl.label : topicActive() ? topicLabel().replace(/[“”]/g, "") : "", title: $("keytitle").textContent };
+    for (const li of $("keylist").children) li.onkeydown = rowKey;
     for (const kp of $("keylist").querySelectorAll(".kp")) kp.onclick = (e) => { e.stopPropagation(); kp.classList.toggle("open"); };
-    for (const li of $("keylist").children) li.onclick = () => {
+    for (const li of $("keylist").children) li.onclick = (e) => {
+      if (li.dataset.key && toNewTab(e, li)) return;
       if (li.dataset.more) { if (cl) { renderKeyList(ranked, n + 15, cl); return; } const t = $("topn"); if (t.value !== "all") { t.value = String(Math.min(100, +t.value + 15)); t.onchange(); } return; }
       const k = li.dataset.key; if (!k) return;
       clearTrail();   // picked from the list: a fresh start, not a step on from the open page
@@ -1623,6 +1712,41 @@
     markKeyList();
   }
 
+  // ---- a result's title is a link to the judgement's own page. A plain click opens the case beside the map; Ctrl/⌘ click,
+  // the middle button or a long press opens the page in a tab of its own, as links do
+  function pageHref(c) { return `/c/${c.id}`; }
+  function pageLinked(c, html) { return c ? `<a data-page="${c.id}" href="${pageHref(c)}" tabindex="-1">${html}</a>` : html; }
+  function toNewTab(e, li) {
+    const a = li.querySelector("a[data-page]"), on = e.target.closest("a[data-page]");
+    if (!(e.ctrlKey || e.metaKey || e.shiftKey)) { if (on) e.preventDefault(); return false; }
+    if (!on && a) { withResults(a); window.open(a.href, "_blank", "noopener"); }     // beside the title: the same
+    return !!a;
+  }
+  function rowKey(e) {
+    const li = e.currentTarget;
+    if (e.key !== "Enter" || e.target !== li) return;       // (a link or a button inside does its own)
+    if ((e.ctrlKey || e.metaKey) && li.querySelector("a[data-page]")) toNewTab(e, li); else li.click();
+  }
+  // the link takes along which list it stands in, so the page can lead to the result before and after and back to the
+  // search (viewer.js). The last eight lists are kept, in this browser only
+  let listed = null;
+  function withResults(a) {
+    const id = +a.dataset.page, at = listed ? listed.ranked.findIndex((x) => x.c && x.c.id === id) : -1;
+    a.href = a.getAttribute("href").split("#")[0];
+    if (at < 0 || at >= 1000) return;
+    const ids = listed.ranked.slice(0, 1000).map((x) => (x.c ? x.c.id : 0)), h = searchPart(stateHash()), q = listed.label, sig = [q, h, ids.length, ids.slice(0, 30)].join();
+    let all = [];
+    try { all = JSON.parse(localStorage.getItem("nkp-lists") || "[]"); } catch (e) { /* start again */ }
+    let x = all.find((y) => y.sig === sig);
+    if (!x) x = { k: Date.now().toString(36), q, title: listed.title, h, ids, sig };
+    try { localStorage.setItem("nkp-lists", JSON.stringify([x, ...all.filter((y) => y !== x)].slice(0, 8))); } catch (e) { return; }
+    a.href += "#r=" + x.k;
+  }
+  for (const ev of ["pointerdown", "click", "keydown"]) document.addEventListener(ev, (e) => {
+    const a = e.target.closest && e.target.closest("a[data-page]");
+    if (a) withResults(a);
+  }, true);
+  function placeBelow() { const li = $("keylist").querySelector(".inlist"); if (li) li.append(below); }
   $("keyreset").onclick = () => showClusterKeys(null);
   // ------------------------------------------------------------------ graph data per mode
   const isRecent = (c) => { const n = +$("recentN").value || 0; return n > 0 && c.pub_order && c.pub_order > maxPub - n; };
@@ -2392,10 +2516,10 @@
     });
   }
   function focusNode(n) {
-    if (n.kind === "case") { if (!(mode === "focus" && focus.type === "case" && focus.key === n.c.id)) enterFocus("case", n.c.id); openCase(n.c.id); }
-    else if (n.kind === "ext") { if (!(mode === "focus" && focus.type === "ext" && focus.key === n.ref.decision_no)) enterFocus("ext", n.ref.decision_no); openExt(n.ref.decision_no); }
+    if (n.kind === "case") { if (!(mode === "focus" && focus.type === "case" && focus.key === n.c.id)) enterFocus("case", n.c.id, !pageOpen(n.id)); openCase(n.c.id); }
+    else if (n.kind === "ext") { if (!(mode === "focus" && focus.type === "ext" && focus.key === n.ref.decision_no)) enterFocus("ext", n.ref.decision_no, !pageOpen(n.id)); openExt(n.ref.decision_no); }
     else if (n.kind === "bul") BUL.open(n.b.id);
-    else if (n.kind === "ent") { if (!(mode === "focus" && focus.type === n.ent && focus.key === n.label)) enterFocus(n.ent, n.label); openEntity(n.ent, n.label); }
+    else if (n.kind === "ent") { if (!(mode === "focus" && focus.type === n.ent && focus.key === n.label)) enterFocus(n.ent, n.label, !pageOpen(n.id)); openEntity(n.ent, n.label); }
   }
   function singleClick(n) {
       if (n.kind === "case") openCase(n.c.id);
@@ -3857,8 +3981,10 @@
     $("searchinfo").insertAdjacentHTML("beforeend", `<div class="searchtip nores"><b>No judgements match that filter</b> with everything else applied, so it wasn't applied. The map stays as it was.</div>`);
     return true;
   }
+  let drawnSearch = "";          // the search the map and the list show, as the address writes it
   function refresh(restore) {
     guardFilters();
+    drawnSearch = searchPart(stateHash());
     updateFilterCounts();
     renderTopicChips();
     const vis = CASES.filter(matches);
@@ -3868,6 +3994,7 @@
     fewHits = !!searchIds && vis.length <= FEW_HITS;
     if (filterActive()) { const vs = new Set(vis.map((c) => c.id)); ranked = ranked.filter((x) => x.c && vs.has(x.c.id)); }
     if (recentOn()) { const vs = new Set(vis.map((c) => c.id)); ranked = ranked.filter((x) => x.c && vs.has(x.c.id)).sort((a, b) => newerFirst(a.c, b.c)); }
+    else if (TOOLS.sort) ranked = TOOLS.sort(ranked, vis);
     rankIndex = new Map(ranked.map((x) => [x.key, x]));
     const n = $("topn").value === "all" ? 15 : +$("topn").value;
     renderKeyList(ranked, Math.max(10, Math.min(n, 30)));
@@ -4072,9 +4199,12 @@
       grav: { picked: [...G.picked], weight: G.weight, pull: G.pull },
     };
   }
-  function enterFocus(type, key) {
+  function enterFocus(type, key, withPage) {   // withPage: its page opens in the panel too, and one Back undoes both
+    flushHash();
     history.push(snapshot());
-    window.history.pushState({ nkpDepth: history.length }, ""); navKinds.push("g");
+    if (restoring) {   // from an address: its browser step is there already, unless the link leads straight to this view (then the view under it gets one)
+      if (!navKinds.some((k) => k[0] === "g")) { window.history.replaceState(navState(), "", hashUrl(stateHash())); navPush("g"); }
+    } else if (!landing) { navPush(withPage ? "gp" : "g"); if (withPage) covered = selSeq + 1; }
     mode = "focus"; focus = { type, key }; WOPEN.clear();
     refresh();
   }
@@ -4097,8 +4227,8 @@
   let clFocus = null;
   function focusCluster(cl) {
     const ids = cl.members.map((m) => m.c.id);
-    history.push(snapshot());
-    window.history.pushState({ nkpDepth: history.length }, ""); navKinds.push("g");
+    flushHash();
+    history.push(snapshot()); navPush("g");
     // a focused cluster starts ungrouped, its cases spread out; Group by then takes one factor at a time.
     // Back (prevPicked) and Start over (rootPicked) bring back the factors picked before
     const prevPicked = [...G.picked], rootPicked = clFocus ? clFocus.rootPicked : prevPicked;
@@ -4111,19 +4241,35 @@
     refresh();
     if (explorerOpen) setTimeout(() => openExplorer(true), 400);   // the table now lists the sub-groups inside this cluster
   }
-  // browser Back steps this app added, newest last: "g" = a graph view (focus, cluster), "p" = a panel page (a section's page)
-  const navKinds = [];
-  window.addEventListener("popstate", () => {
+  // ---- the browser's Back. Within one search, every page opened in the panel (a case, a judge, a section …) and every
+  // view of the map is a step of its own. navKinds lists the steps up to here, oldest first: "p" = a page, "g" = a view
+  // (focus, a cluster), "gp" = both at once (a case that wasn't on the map), "s" = a step whose page is closed already.
+  // Each browser entry keeps its own list, so the app knows what a Back undoes, also after a refresh or a Forward;
+  // whatever can't be undone from memory is opened from the entry's address (the hashchange handler).
+  const navOf = (st) => ((st || {}).nav || "").split(",").filter(Boolean);
+  const navKinds = navOf(window.history.state), navState = () => ({ nav: navKinds.join(",") });
+  window.history.replaceState(navState(), "");
+  function navPush(kind) { navKinds.push(kind); window.history.pushState(navState(), ""); }
+  let rewinding = false;     // × closed the pages; the browser is on its way back over their steps
+  let pageOnWay = null;      // a page being loaded again after a Back
+  window.addEventListener("popstate", (e) => {
+    const had = navKinds.splice(0), known = !!e.state && e.state.nav != null;
+    navKinds.push(...navOf(e.state));
+    if (rewinding) { rewinding = false; pagesClosed(); saveNow(); return; }
+    if (restoring) { restoreAgain = restoreOn; return; }      // still opening the entry just left: this one's address instead
     // Back to an earlier search (or Undo): put that search back
-    if (fullReady && searchPart(location.hash.slice(1)) !== searchPart(stateHash())) { navKinds.length = 0; crumbTo = null; restoreHash(); return; }
-    if (crumbTo != null) { const d = crumbTo; crumbTo = null; history.length = d + 1; goBack(); return; }
-    if (navKinds.pop() === "p") { panelBackNow(); return; }
-    if (history.length || mode === "focus") goBack();
+    if (fullReady && searchPart(location.hash.slice(1)) !== searchPart(stateHash())) { restoreHash(); return; }
+    if (!known || navKinds.length >= had.length) return;      // Forward, or an address typed in
+    const undo = had.slice(navKinds.length), pages = undo.filter((k) => k.endsWith("p")).length, views = undo.filter((k) => k[0] === "g").length;
+    if (undo.includes("z")) endNothing(true);
+    if (pages) pagesBack(pages);
+    if (views && (history.length || mode === "focus")) { history.length = Math.min(history.length, Math.max(1, history.length - views + 1)); goBack(); }
+    if (fullReady && location.hash.length <= 1 && stateHash()) restoreHash();
   });
-  const requestBack = () => { if (history.length) window.history.back(); else goBack(); };
+  // the graph's ← Back: the view before this one, with the pages opened since undone too
+  const requestBack = () => { if (history.length) crumbBack(history.length - 1); else goBack(); };
   // ---- the trail above the graph: ⌖ (start over) › your search › each view you opened › the case you are reading.
   // Every earlier step is a link back to exactly that view (and the browser's Back goes the same way, one step at a time).
-  let crumbTo = null;
   function viewLabel(v) {
     if (v.mode === "focus" && v.focus) {
       const f = v.focus;
@@ -4162,9 +4308,8 @@
     if (depth >= history.length) return;
     let g = history.length - depth, steps = 0;
     // the browser steps to undo: each graph view down to `depth`, and the panel pages opened in between
-    while (g > 0 && navKinds.length) { const k = navKinds.pop(); steps++; if (k === "g") g--; }
-    if (!steps) { history.length = depth + 1; goBack(); return; }
-    crumbTo = depth;               // restored in the popstate handler, once the address is back on that step
+    while (g > 0 && steps < navKinds.length) { steps++; if (navKinds[navKinds.length - steps][0] === "g") g--; }
+    if (g > 0) { history.length = depth + 1; goBack(); return; }     // a view with no step of its own (the page arrived at it)
     window.history.go(-steps);
   }
   // ---- the first visit from the welcome page: one small card on reading the map (instead of the full tour)
@@ -4363,7 +4508,7 @@
   // centred, with its page in the panel. A case that isn't in the current view opens in Focus view (Back returns).
   function focusCase(cid) {
     const n = Graph.graphData().nodes.find((x) => x.id === cid);
-    if (!n) { enterFocus("case", cid); openCase(cid); return; }
+    if (!n) { enterFocus("case", cid, !pageOpen(cid)); openCase(cid); return; }
     if (isCollapsed(n)) { CL.state = "off"; updateCollapseBtn(); setTimeout(() => { if (CL.state === "off") CL.state = "auto"; updateCollapseBtn(); }, 1500); }
     if (n.x != null) camTo(n.x, n.y, Math.max(Graph.zoom(), 1.6), 600);
     openCase(cid);
@@ -4443,8 +4588,10 @@
     Graph.graphData(data); applyForces();
   }
   // leaving through anything on a node's page that leads somewhere else
+  let pageLink = false;      // the topic now being set comes from a link on the open page
   $("detail").addEventListener("click", (e) => {
     if (e.target.closest(".pback, #keybox, .focusbtn")) return;
+    pageLink = !!e.target.closest("[data-filter], [data-aq], [data-af]");
     if (e.target.closest("[data-case], [data-ext], [data-ent], [data-mention], [data-filter], [data-aq], [data-af], .ft-cite, .ft-law")) leaveTrail();
   }, true);
   const trailName = (n) => (n.kind === "case" ? "नि.नं. " + NE(n.c.decision_no || "?") : n.kind === "ext" ? "नि.नं. " + NE(n.ref.decision_no) : trunc(n.label, 28));
@@ -4478,10 +4625,14 @@
   // or null for pages about no single node (clusters, the key list). Every panel page records its selection so
   // panel Back restores both together; `selSeq` drops a slow case fetch once something else has been picked.
   let selSeq = 0, mentionsSel = null;   // mentionsSel: the "how this case cites it" page showing, if any
+  // which selection's page has its Back step already (or needs none), and which one the panel shows
+  let covered = -1, shownSeq = -1;
   function select(id) {
+    flushHash();             // the place being left keeps its own address
     selected = id == null ? null : id;
     if (mentionsSel && mentionsSel.id !== selected) mentionsSel = null;
     selSeq++;
+    if (restoring || landing) covered = selSeq;
     if (!hoverNode) setHighlight(selNode());
     markKeyList();
     renderCrumbs();
@@ -4518,8 +4669,18 @@
     restoreKeybox();
     const top = panelStack[panelStack.length - 1];
     if (!again && top && !$("panel").classList.contains("hidden")) top.place = panelPlace();
-    if (!again && top && top.sel != null && top.sel === selected && (top.page || null) === (page || null) && (top.kind || null) === (kind || null)) panelStack[panelStack.length - 1] = { html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster, nav: top.nav };   // the same page again (a double-click): no duplicate Back step
-    else if (!again) { panelStack.push({ html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster }); if (panelStack.length > 30) panelStack.shift(); }
+    const wasPage = panelPage;
+    panelPage = again ? wasPage : page || null;
+    const same = !again && !!top && (top.page || null) === (page || null) && (top.kind || null) === (kind || null) &&
+      (top.sel != null ? top.sel === selected : !!page && !$("panel").classList.contains("hidden") && pagePart(stateHash()) === pagePart(location.hash.slice(1)));   // (a page drawn again after a change on it)
+    if (!again && !same) {   // a new page is a step of the browser's Back
+      if (page && page === pageOnWay) pageOnWay = null;
+      else if (covered !== selSeq) navPush("p");
+      covered = -1;
+    }
+    shownSeq = selSeq;
+    if (same) panelStack[panelStack.length - 1] = { html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster, nav: true };   // the same page again (a double-click): no duplicate Back step
+    else if (!again) { panelStack.push({ html, sel: selected, page: page || null, kind: kind || null, keys: keyCluster, nav: true }); if (panelStack.length > 30) panelStack.shift(); }
     panelPage = again ? (panelStack[panelStack.length - 1] || {}).page || null : page || null;
     const back = panelStack.length > 1 ? `<button class="btn small pback" title="Back to the previous page (Esc)">← Back</button>` : "";
     const c0 = camState(), sn = recentClicked() || selNode();
@@ -4533,18 +4694,28 @@
     holdInPlace(sn, c0);
     wirePanel();
   }
-  // in-app Back (button, Esc): a page that added a browser Back step goes back through the browser, so both stay in step
+  const pageOpen = (nid) => { const top = panelStack[panelStack.length - 1]; return !$("panel").classList.contains("hidden") && !!top && top.sel === nid && !top.page && !top.kind; };
+  // in-app Back (button, Esc): a page that is the browser's last step goes back through the browser, so both stay in step
   function panelBack() {
     if (panelStack.length < 2) return;
-    const top = panelStack[panelStack.length - 1];
-    if (top.nav && navKinds[navKinds.length - 1] === "p") { window.history.back(); return; }
+    if ((navKinds[navKinds.length - 1] || "").endsWith("p")) { window.history.back(); return; }
     panelBackNow();
+  }
+  // the browser went back over n pages: show the one before them, or close the panel
+  function pagesBack(n) {
+    if (panelStack.length > n) { panelStack.length -= n - 1; panelBackNow(); }
+    else if (!pagePart(location.hash.slice(1))) closePanel();      // (else, after a refresh, that page is opened from its address)
   }
   function panelBackNow() {
     if (panelStack.length < 2) return;
     panelStack.pop();
     const p = panelStack[panelStack.length - 1];
-    if (p.page && EXT.pageBack && EXT.pageBack(p.page)) return;
+    if (p.page) {
+      pageOnWay = p.page; setTimeout(() => { if (pageOnWay === p.page) pageOnWay = null; }, 8000);
+      if (EXT.pageBack && EXT.pageBack(p.page)) return;
+      if (TOOLS.pageBack && TOOLS.pageBack(p.page)) return;
+      pageOnWay = null;
+    }
     clearTrail();
     showClusterKeys(p.keys || null);
     mentionsSel = p.ms || null;   // back on a "how this case cites it" page: its address says so again
@@ -4593,7 +4764,9 @@
     wireClusters(d);
     for (const bar of d.querySelectorAll(".citebar")) drawCiteBar(bar);
     for (const b of d.querySelectorAll("[data-bulopen]")) b.onclick = () => BUL.open(+b.dataset.bulopen);
+    for (const b of d.querySelectorAll("[data-used]")) b.onclick = (ev) => { ev.stopPropagation(); openUsed(b); };
     if (EXT.wirePanel) EXT.wirePanel(d);
+    if (TOOLS.wirePanel) TOOLS.wirePanel(d);
     if (LAWS.wirePanel) LAWS.wirePanel(d);
   }
   const tabs = (list) => `<div class="tabs">${list.map(([k, l], i) => `<button class="tab ${i ? "" : "on"}" data-tab="${k}">${l}</button>`).join("")}</div>`;
@@ -4628,7 +4801,7 @@
       const t = byDec.get(k.decision_no);
       return t ? caseRow(t) : `<li>${nn(k.decision_no)}<span class="clickable" data-ext="${k.decision_no}">${nkpRef(null, k)}<span class="sub">not downloaded yet · cited by ${citeAll.get(k.decision_no) || 1} downloaded case(s)</span></span></li>`;
     });
-    const by = (citedBy.get(cid) || []).map((x) => caseRow(byId.get(x)));
+    const by = (citedBy.get(cid) || []).map((x) => caseRow(byId.get(x), usedTag(c, x)));
     // lists name a judge, Act or institution one way everywhere; say so when this judgement words it differently
     const asWritten = (name) => {
       if (!c.written || !(name in c.written)) return "";
@@ -4643,7 +4816,7 @@
     // by number (दफा 2, 2(1), 3 … 10), the first 20 in view and the rest one click away
     const bySection = (x, y) => (x.split(" — ")[1] || x).localeCompare(y.split(" — ")[1] || y, "ne", { numeric: true });
     const secChips = (chips) => chips.slice(0, 20).join("") + (chips.length > 22 ? `<button type="button" class="badge clickable" data-allsecs>+${NE(chips.length - 20)} more</button><span hidden>${chips.slice(20).join("")}</span>` : chips.slice(20).join(""));
-    const lawRow = ([a, ps]) => `<li style="display:block"><span class="clickable" data-mention="act" data-cid="${c.id}" data-v="${esc(a)}" title="Show where and how this judgement cites it"><b>${esc(a)}</b></span>${constMark(c, a)}${yearMark(c, a)}${asWritten(a)}
+    const lawRow = ([a, ps]) => `<li style="display:block"><span class="clickable" data-mention="act" data-cid="${c.id}" data-v="${esc(a)}" title="Show where and how this judgement cites it"><b>${esc(a)}</b></span>${constMark(c, a)}${yearMark(c, a)}${asWritten(a)}${oldMarkLaw(c, a)}
         <div>${secChips(ps.sort(bySection).map((p) => `<span class="badge clickable" data-mention="prov" data-cid="${c.id}" data-v="${esc(p)}" title="Show where and how this judgement cites it">${esc(p.split(" — ")[1] || p)}</span>`))}</div></li>`;
     const own = [...acts].filter(([a]) => !isTreaty(a)).map(lawRow), treaties = [...acts].filter(([a]) => isTreaty(a));
     const decl = treaties.filter(([a]) => a.includes("घोषणापत्र")).map(lawRow), conv = treaties.filter(([a]) => !a.includes("घोषणापत्र")).map(lawRow);
@@ -4669,7 +4842,8 @@
       <div class="nnhead">${nn(c.decision_no, "big")}${scMark(c)}<button class="btn small focusbtn" data-focus="case|${c.id}" title="Focus in graph: this case with its judges, laws, institutions and citations">◎ Focus</button><a class="nkplink" href="${c.url}" target="_blank" rel="noopener" title="Open on ${c.sc ? "supremecourt.gov.np" : "nkp.gov.np"}">↗</a></div>
       <h2>${esc(c.subject)}</h2>
       ${recordNotes(c)}
-      ${laterBench(c)}${overrulesList(c)}
+      ${laterBench(c)}${overrulesList(c)}${oldNote(c)}
+      ${TOOLS.caseLine ? TOOLS.caseLine(c) : ""}
       ${c.not_verbatim && !c.sc ? `<p class="cnote">The original page for this judgement couldn't be matched, so the text below is the app's cleaned copy, not the exact nkp.gov.np wording. Check it on nkp.gov.np (↗).</p>` : ""}
       ${citeBar("c:" + c.id, citeOf(c), c.decision_no)}
       <div class="abouttags">${aboutTags({ ...c, about: c.about && c.about.length ? c.about : (lc && lc.about) || [] }).map((t) => aboutChip(t)).join("")}</div>
@@ -4678,7 +4852,7 @@
       ${c.sc ? scBlock(c) : matchBlock(c) + ratioBlock(c)}
       ${tabs([["sum", "Summary"], ["prec", `Precedents (${cites.length}↗ ${by.length}↙)`], ["judges", `Judges (${c.judges.length})`], ["laws", `Laws (${acts.size})`], ["inst", `Institutions (${c.institutions.length})`]])}
       ${pane("sum", summary, true)}
-      ${pane("prec", `<h3>This case cites (${cites.length})</h3><ul class="rows">${cites.join("") || "<li>—</li>"}</ul><h3>Cited by downloaded cases (${by.length})</h3><ul class="rows">${by.join("") || "<li>—</li>"}</ul>`)}
+      ${pane("prec", `<h3>This case cites (${cites.length})</h3><ul class="rows">${cites.join("") || "<li>—</li>"}</ul><h3>Cited by downloaded cases (${by.length})</h3>${usedSum(c, by.length)}<ul class="rows">${by.join("") || "<li>—</li>"}</ul>`)}
       ${pane("judges", judges)}
       ${pane("laws", `${laws}<div class="hint">Click an act or section to see the passages where this judgement cites it; from there you can open all cases citing it.</div>`)}
       ${pane("inst", insts)}`);
@@ -4975,7 +5149,7 @@
         <h3>Laws in its cases</h3><ul class="rows">${(rel.act || []).slice(0, 6).map(([a, n]) => entLink("act", a, n)).join("")}</ul>${caseList}`;
     }
     showPanel(`
-      <div class="nnhead"><span class="etag" style="--tc:${st.color}">${kindLabel(type, v)}</span><button class="btn small focusbtn" data-focus="${type}|${esc(v)}" title="Focus in graph: show it with its cases and related entities">◎ Focus</button><button class="btn small" data-filter="${type}" data-v="${esc(v)}" title="Make these cases the current topic (key precedents update)">Use as topic</button></div>
+      <div class="nnhead"><span class="etag" style="--tc:${st.color}">${kindLabel(type, v)}</span><button class="btn small focusbtn" data-focus="${type}|${esc(v)}" title="Focus in graph: show it with its cases and related entities">◎ Focus</button><button class="btn small" data-filter="${type}" data-v="${esc(v)}" title="Make these cases the current topic (key precedents update)">Use as topic</button>${TOOLS.entityButtons ? TOOLS.entityButtons(type, v, cases.length) : ""}</div>
       <h2>${esc(v)}</h2>
       <div class="meta">${sub ? esc(sub) + " · " : ""}${cases.length} downloaded judgement(s)</div>${body}`);
   }
@@ -5003,14 +5177,27 @@
   }
   $("close").onclick = () => {
     if (document.body.classList.contains("fs")) { showKeyInPanel(); return; }   // split view: back to the key list
+    closePanel(true);
+  };
+  function rewind(k) { rewinding = true; setTimeout(() => { rewinding = false; }, 1500); window.history.go(-k); }
+  // the pages closed in the panel have nothing left to undo
+  function pagesClosed() { navKinds.forEach((k, i) => { navKinds[i] = k === "p" ? "s" : k === "gp" ? "g" : k; }); }
+  // stepsBack: the browser goes back over the steps of the pages closed (×), so the next Back is the one before them.
+  // forNew: another search is about to be drawn (true keeps the node of the page left in sight, as `cameFrom`)
+  function closePanel(stepsBack, cameFrom) {
+    const forNew = cameFrom !== undefined;
     const c0 = camState();   // before the drawer slides: that takes the panel out of the layout and widens the map
     drawerOut();
-    $("panel").classList.add("hidden"); panelPage = null; clearTrail(); showClusterKeys(null); select(null); panelStack.length = 0;
+    $("panel").classList.add("hidden"); panelPage = null; if (!cameFrom) clearTrail(); showClusterKeys(null); select(null); panelStack.length = 0;
+    let k = 0;
+    while (stepsBack && !restoring && navKinds[navKinds.length - 1 - k] === "p") k++;
+    if (k) rewind(k); else pagesClosed();
+    if (forNew) { setTimeout(() => Graph.width(el.clientWidth), 0); return; }     // the new view is framed when it is drawn
     // the graph widens again: everything stays where it was on screen; then, if the reader hasn't panned or zoomed
     // since this view was framed, one smooth glide frames it for the wider area. Nothing moves if the width didn't
     // change (phones, where the case page covers the map).
     setTimeout(() => { Graph.width(el.clientWidth); if (holdView(c0) && userPannedAt <= fitSince) setTimeout(() => recentre(false, false, true), 60); }, 0);
-  };
+  }
 
   // "where and how does this judgement cite this act / section?"
   async function openMentions(cid, type, v) {
@@ -5038,10 +5225,8 @@
         <button class="btn" data-focus="${type}|${esc(v)}">◎ Focus on it</button>
       </div>
       ${r.scan ? `<p class="cnote">A program read this citation from the court's scanned pages, so it isn't quoted here and may be wrong. <a href="${esc(r.scan)}#pdf" target="_blank" rel="noopener">Check the PDF ↗</a></p>` : items.join("") || `<div class="hint" style="margin-top:12px">No passage in the stored text mentions it under this spelling. It may be cited through a variant or an abbreviation — check the full text on the Summary tab.</div>`}`, false, null, "mentions");
-    // a section's page (with its official text) is its own Back step, in the panel and in the browser
     const top = panelStack[panelStack.length - 1];
     if (top && top.kind === "mentions") top.ms = mentionsSel;
-    if (top && top.kind === "mentions" && !top.nav && panelStack.length > 1) { top.nav = true; window.history.pushState(window.history.state, ""); navKinds.push("p"); }
   }
 
   // ------------------------------------------------------------------ citing a case
@@ -5056,7 +5241,7 @@
   function citeBar(key, cite, dn) { return `<div class="citebar" data-key="${key}" data-cite="${esc(cite)}" data-dn="${dn || ""}"></div>`; }
   function drawCiteBar(bar) {
     // a judgement in NajirKosh ("c:<id>") also gets its own page: the judgement viewer (nkp/pages.py), easy to share
-    const page = bar.dataset.key.startsWith("c:") ? `<a class="btn small" href="/c/${bar.dataset.key.slice(2)}" target="_blank" rel="noopener" title="The whole judgement on a page of its own (annotated), to read, print or share">Read full judgement ↗</a>` : "";
+    const page = bar.dataset.key.startsWith("c:") ? `<a class="btn small" data-page="${bar.dataset.key.slice(2)}" href="/c/${bar.dataset.key.slice(2)}" target="_blank" rel="noopener" title="The whole judgement on a page of its own (annotated), to read, print or share">Read full judgement ↗</a>` : "";
     const lm = (window.NK_LATER || {})[bar.dataset.dn];
     bar.innerHTML = `<div class="citerow"><button class="btn small cite-copy" title="Copy: ${esc(bar.dataset.cite)}">Copy citation</button>${page}</div>${lm ? `<div class="citewarn lbm-${lm.s}">Before citing: ${esc(NE(lm.t.charAt(0).toLowerCase() + lm.t.slice(1)))}</div>` : ""}`;
     const b = bar.querySelector(".cite-copy");
@@ -5083,6 +5268,7 @@
   const CORE = {
     $, NE, esc, trunc, toast, nkpRef, nn, aboutLine, showPanel, select, saveHash, goTop, reloadCases, showSet,
     openCase, drawCiteBar, markKeyList, panelStack, FILTERS, openEntity, selCase,
+    inPlace: () => { covered = selSeq + 1; },        // the page about to open takes the place of the one showing: no Back step of its own
     actCounts: () => counts((c) => c.acts),
     lawTest: (text) => { const ws = lawWords(ASCII(lawQuery(text))), t = lawTest(ws); return (act) => ws.length > 0 && t(ASCII(act)); },   // is this act the law the text names?
     // reloading the cases replaces these maps, so they are looked up through functions
@@ -5090,6 +5276,8 @@
     showAll: () => { mode = "all"; $("topn").value = "all"; },
     clusters: () => ({ CL, DRILL, G, FIELD_LABEL, describe, pct, topicActive, topicLabel }),
   };
+  if (window.najirKoshTools) TOOLS = window.najirKoshTools({ ...CORE, caseRow, entLink, precRow, counts, casesOfEntity, notGeneric, rankPrecedents, openMentions, decYear, benchNe, benchUnc,
+    kindOf, citedBy: (i) => citedBy.get(i) || [], citeCount: (dn) => citeAll.get(dn) || 0, matches, topicActive, topicLabel, goTop, full: () => FULL, unclear }) || {};
   if (window.najirKoshExt) EXT = window.najirKoshExt(CORE) || {};
   if (window.najirKoshBulletins) BUL = window.najirKoshBulletins({ ...CORE, refresh: () => refresh(), refreshIfSearched: () => { if (STACK.length) refresh(); } }) || {};
   if (window.najirKoshStatutes) LAWS = window.najirKoshStatutes(CORE) || {};
@@ -5116,34 +5304,44 @@
     if ($("f-from").value) p.set("from", $("f-from").value);
     if ($("f-to").value) p.set("to", $("f-to").value);
     if (recentOn()) p.set("sort", "recent");
+    else if (TOOLS.order && TOOLS.order()) p.set("sort", TOOLS.order());
     if ($("topn").value !== "15") p.set("n", $("topn").value);
     if (mode === "focus" && focus) p.set("focus", focus.type + ":" + focus.key);
     if (mentionsSel && mentionsSel.id === selected) { p.set("case", mentionsSel.cid); p.set("cites", mentionsSel.type + ":" + mentionsSel.v); }
     else if (typeof selected === "number") p.set("case", selected);
     else if (typeof selected === "string" && selected.startsWith("x:")) p.set("ext", selected.slice(2));
     else if (typeof selected === "string" && selected.startsWith("e:")) p.set("ent", selected.slice(2));
+    else if (panelPage && TOOLS.pageHash && TOOLS.pageHash(panelPage, p)) { /* done */ }
     else if (panelPage && EXT.pageHash) EXT.pageHash(panelPage, p);
     return p.toString();
   }
+  const PAGE_KEYS = new Set(["case", "cites", "ext", "ent", "page", "tab", "folder", "law", "wide", "section", "parts", "all", "judges", "only"]);
+  const pagePart = (h) => new URLSearchParams([...new URLSearchParams(h)].filter(([k]) => PAGE_KEYS.has(k))).toString();   // what the panel shows
+  const hashUrl = (h) => location.pathname + location.search + (h ? "#" + h : "");
   function saveHash() {
     if (restoring) return;
     clearTimeout(saveHash.t);
-    saveHash.t = setTimeout(() => {
-      if (restoring) return;
-      const h = stateHash(), url = location.pathname + location.search + (h ? "#" + h : "");
-      if (url === location.pathname + location.search + location.hash) return;
-      // a different search is a step of its own, so the browser's Back (and Undo) returns to the one before;
-      // anything else (the case open, the view) only updates the address
-      const was = searchPart(location.hash.slice(1));
-      if (was && was !== searchPart(h)) window.history.pushState({ nkpSearch: 1 }, "", url);
-      else window.history.replaceState(window.history.state, "", url);
-    }, 150);
+    saveHash.t = setTimeout(saveNow, 150);
+  }
+  function flushHash() { if (saveHash.t) saveNow(); }
+  function saveNow() {
+    clearTimeout(saveHash.t); saveHash.t = 0;
+    if (restoring) return;
+    const h = stateHash(), was = searchPart(location.hash.slice(1));
+    // a different search is a step of its own, so the browser's Back (and Undo) returns to the one before; so is a
+    // page of the panel (showPanel, or here when it is still loading). Anything else only updates the address
+    const zero = navKinds[navKinds.length - 1] === "z" && !nothing;       // (the entry of a search that found nothing: this one takes its place)
+    if ((was || zero) && was !== searchPart(h)) {
+      navKinds.length = 0; window.history[zero ? "replaceState" : "pushState"](navState(), "", hashUrl(h)); covered = selSeq; return;
+    }
+    if (covered !== selSeq && shownSeq !== selSeq && pagePart(h) && pagePart(h) !== pagePart(location.hash.slice(1))) { navPush("p"); covered = selSeq; }
+    if (hashUrl(h) !== hashUrl(location.hash.slice(1))) window.history.replaceState(navState(), "", hashUrl(h));
   }
   // an address typed or pasted into this tab: go there
   // (Back between our own views changes the address too; then the view already matches it and nothing more happens)
   const sameParams = (a, b) => { const s = (x) => [...new URLSearchParams(x)].map((kv) => kv.join("=")).sort().join("&"); return s(a) === s(b); };
   window.addEventListener("hashchange", () => setTimeout(() => {
-    if (fullReady && location.hash.length > 1 && !sameParams(location.hash.slice(1), stateHash())) restoreHash();
+    if (fullReady && !pageOnWay && location.hash.length > 1 && !sameParams(location.hash.slice(1), stateHash())) restoreHash();
   }, 60));
   function setSelect(sel, v) {
     sel.value = v;
@@ -5154,7 +5352,15 @@
     window.history.replaceState(window.history.state, "", location.pathname);
     restoreHash();
   }
+  let restoreOn = false, restoreAgain = false;      // Back or another address while one is still being opened: that one next
   async function restoreHash() {
+    if (restoreOn) { restoreAgain = true; return; }
+    restoreOn = true;
+    do { restoreAgain = false; await restoreOnce(); } while (restoreAgain);
+    restoreOn = false;
+    saveHash();
+  }
+  async function restoreOnce() {
     const p = new URLSearchParams(location.hash.slice(1));
     restoring = true;
     clearTimeout(saveHash.t);    // a pending update of the address must not overwrite the one being opened
@@ -5168,6 +5374,7 @@
       searchIds = null; searchTerms = []; searchLabel = ""; $("q").value = "";
       if (!p.get("case") && !p.get("ext") && !p.get("ent") && !p.get("page") && !$("panel").classList.contains("hidden")) $("close").click();
       $("q-principles").checked = p.get("scope") === "p"; $("byrecent").checked = p.get("sort") === "recent";
+      if (TOOLS.setOrder) TOOLS.setOrder(p.get("sort") === "recent" ? "" : p.get("sort"));
       STACK = []; combineStack();
       const qs = p.getAll("q").filter(Boolean), anyMode = p.get("match") === "any";   // (older addresses: match=any)
       let searched = false;
@@ -5176,8 +5383,10 @@
         $("q").value = v;
         if (p.get("drop") && v === qs[qs.length - 1]) searchDrop = { q: v.replace(/^=/, "").trim(), set: new Set(p.get("drop").split("|").filter(Boolean)) };
         await doSearch({ how: k === "or" || (anyMode && searched) ? "or" : "and" }); searched = true;
+        if (restoreAgain) return;
       }
       if (!searched) $("searchinfo").textContent = "";
+      if (!qs.length || STACK.length) endNothing();
       refresh();                 // once more with every pill in place (a picked topic may come after the last search)
       const pair = (v) => { const i = (v || "").indexOf(":"); return i < 0 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)]; };
       if (p.get("focus")) {
@@ -5189,10 +5398,10 @@
       else if (p.get("case") && byId.has(+p.get("case"))) openCase(+p.get("case"));
       else if (p.get("ext") && +p.get("ext")) openExt(+p.get("ext"));
       else if (p.get("ent")) { const [t, v] = pair(p.get("ent")); if (ENT[t] && v) openEntity(t, v); }
+      else if (p.get("page") && TOOLS.restorePage && await TOOLS.restorePage(p)) { /* done */ }
       else if (p.get("page") && EXT.restorePage) await EXT.restorePage(p);
     } catch (e) { refresh(); }
     finally { restoring = false; }
-    saveHash();
   }
 
   // ------------------------------------------------------------------ first-run guide

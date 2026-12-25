@@ -12,7 +12,7 @@ import shutil
 import threading
 
 from .. import casenum, db, spelling, textfind
-from . import cite as cite_, links, store
+from . import cite as cite_, links, places, store
 
 DEV = str.maketrans("0123456789", "०१२३४५६७८९")
 _lock, _state = threading.Lock(), {}
@@ -527,6 +527,26 @@ def render_issue(frame, number):
                  crumbs=[("बुलेटिन", "/bulletins"), (issue_name(i), "/bulletin/%d" % number)], robots="noindex")
 
 
+def peek(number, seq=None, some=6):
+    """What the card over a link shows (static/viewer.js): a summary as printed, or what is in an issue. HTML, or None."""
+    d = _load()
+    if seq is not None:
+        x = _one(number * 1000 + seq)
+        return x and '<p class="bp-head" lang="ne">%s</p><div class="bp-text" lang="ne">%s</div>' % (E(x["head"]), "".join("<p>%s</p>" % E(p) for p in x["body"]))
+    here, benches = _of_issue(d, number), {}
+    if not here:
+        return None
+    for x in here:
+        benches[x["bench"] or ""] = benches.get(x["bench"] or "", 0) + 1
+    named = [(b, n) for b, n in benches.items() if b]
+    rows = "".join('<li>%s%s</li>' % (E(x["subject"] or x["head"]), ' <span>%s</span>' % E(x["parties"]) if x["parties"] else "") for x in here[:some])
+    more = len(here) - some
+    return ('<p class="bp-head" lang="ne">%s <span lang="en">%s summar%s</span></p>%s<ul class="bp-list" lang="ne">%s</ul>%s'
+            % (E(issue_name(d["issues"][number])), ne(len(here)), "y" if len(here) == 1 else "ies",
+               '<p class="bp-bench" lang="ne">%s</p>' % " · ".join("%s (%s)" % (E(b), ne(n)) for b, n in named) if len(named) > 1 else "",
+               rows, '<p class="bp-more" lang="en">and %s more</p>' % ne(more) if more > 0 else ""))
+
+
 def linked_text(x):            # x with its "body"
     """[[mark, ...] for each paragraph of the summary]: links.marks with where each leads and what it says when pointed at."""
     from .. import pages
@@ -579,6 +599,45 @@ def printed(x):
     return sorted(out.items())
 
 
+def _on_print(x):
+    """{pdf page: [(box, HTML)]} for a summary's printed pages: its words, to select and copy, and over them the links of linked_text().
+    None when the places of its words aren't known (nkp/bulletins/places.py)."""
+    rows = places.of(x["id"], x["body"])
+    if rows is None:
+        return None
+    out = {}
+    put = lambda n, b, h: out.setdefault(n, []).append((b, h.replace("@", "left:%.2f%%;top:%.2f%%;width:%.2f%%;height:%.2f%%" % (b[1], b[2], b[3] - b[1], b[4] - b[2]), 1)))
+    for k, p in enumerate(x["body"]):
+        for m in re.finditer(r"\S+", p):
+            if m[0] != "▪":
+                for b in places.find(x["body"], rows, k, m.start(), m.end()):
+                    put(b[0], b, '<span class="bw" style="@">%s </span>' % E(m[0]))
+    for k, row in enumerate(linked_text(x)):
+        for m in row:
+            tip = E(m.get("title") or "")
+            for j, b in enumerate(places.find(x["body"], rows, k, m["start"], m["end"])):
+                again = ' aria-hidden="true" tabindex="-1"' if j else ' aria-label="%s"' % tip      # the rest of a link that runs over two lines
+                if m["t"] in ("act", "sec"):
+                    h = ('<span class="pm pm-unclear" style="@" title="%s"></span>' % tip if m.get("unclear") else
+                         '<span class="pm pm-%s ft-law %s%s" style="@" data-law="%s" data-v="%s"%s role="button" title="%s"%s></span>'
+                         % (m["t"], m["t"], " guess" if m.get("guess") else "", "act" if m["t"] == "act" else "prov", E(m["v"]),
+                            ' data-guess="%s"' % E(m["guess"]) if m.get("guess") else "", tip, again if j else ' tabindex="0"' + again))
+                elif m.get("path"):
+                    unsure = m.get("guess") or (m["t"] == "case" and not m["sure"])
+                    h = '<a class="pm pm-cite%s" style="@" href="%s" title="%s"%s></a>' % (" guess" if unsure else "", E(m["path"]), tip, again)
+                else:
+                    h = '<span class="pm pm-cite" style="@" title="%s"></span>' % tip
+                put(b[0], b, h)
+    return out
+
+
+def _shapes(i, numbers):
+    """{pdf page: width / height}"""
+    import fitz
+    with fitz.open(_pdf(i)) as doc:
+        return {n: doc[n - 1].rect.width / doc[n - 1].rect.height for n in numbers}
+
+
 def _one(bid):
     """A summary with its text and places, or None."""
     x = _load()["by"].get(bid)
@@ -603,16 +662,35 @@ def render_summary(frame, fact, number, seq, describe):
         fact("प्रकाशन", "Published in", '<a href="/bulletin/%d">सर्वोच्च अदालत बुलेटिन, %s</a> (पूर्णाङ्क %s)' % (number, E(issue_name(i)), ne(number))),
         fact("पूर्ण फैसला", "Full judgement", full or '<span class="en" lang="en">not in NajirKosh</span>'),
     ])
-    paras = "".join('<p%s>%s</p>' % (' class="bu-same"' if p.startswith("▪") else "", _marked(p, row)) for p, row in zip(x["body"], linked_text(x)))
     have = i["file"] and os.path.exists(os.path.join(store.PDF_DIR, i["file"]))
-    pages = ""
+    pages, over = "", _on_print(x) if have else None
+    shape = _shapes(i, {b[0] for b in x["boxes"]}) if over is not None else {}
     for n, boxes in printed(x) if have else []:
         marks = "".join('<i style="left:%s%%;top:%s%%;width:%.2f%%;height:%.2f%%"></i>' % (v[0], v[1], v[2] - v[0], v[3] - v[1]) for v in boxes)
-        pages += ('<figure><div class="bu-page"><img src="/bulletin-page/%d/%d.jpg" alt="Page %d of the bulletin as printed">%s</div>'
+        img = '<img src="/bulletin-page/%d/%d.jpg" alt="Page %d of the bulletin as printed">' % (number, n, n - (i["offset"] or 0))
+        strips = ""         # on a phone: only this summary's columns, as wide as the screen
+        if over is not None:
+            on = over.get(n, [])
+            marks += "".join(h for _, h in on)
+            for x0, y0, x1, y1 in boxes:
+                w, h = x1 - x0, y1 - y0
+                strips += ('<div class="bu-strip" style="aspect-ratio:%.4f"><div class="bu-page" style="width:%.2f%%;left:%.2f%%;top:%.2f%%">%s%s</div></div>'
+                           % (shape[n] * w / h, 10000 / w, -100 * x0 / w, -100 * y0 / h, img.replace("<img ", '<img loading="lazy" '),
+                              "".join(t for b, t in on if x0 - 1 <= (b[1] + b[3]) / 2 <= x1 + 1 and y0 <= (b[2] + b[4]) / 2 <= y1)))
+        pages += ('<figure>%s<div class="bu-page">%s%s</div>'
                   '<figcaption lang="en"><a href="%s" target="_blank" rel="noopener">Page %s in the court\'s PDF ↗</a></figcaption></figure>'
-                  % (number, n, n - (i["offset"] or 0), marks, E(court_url(x, i, n)), ne(n - (i["offset"] or 0))))
+                  % ('<div class="bu-strips">%s</div>' % strips if strips else "", img, marks, E(court_url(x, i, n)), ne(n - (i["offset"] or 0))))
     if pages:
         pages = '<section class="bu-pages"><h2><span lang="ne">छापिएको पृष्ठ</span> <span class="en" lang="en">As printed</span></h2>%s</section>' % pages
+    paras = "".join('<p%s>%s</p>' % (' class="bu-same"' if p.startswith("▪") else "", _marked(p, row)) for p, row in zip(x["body"], linked_text(x)))
+    text = f"""<section><h2><span lang="ne">सारांश</span> <span class="en" lang="en">Summary, as printed</span></h2>
+<div class="fulltext bu-text"><p class="bu-head">{E(x['head'])}</p>{paras}</div>
+<p class="vw-source" lang="en">Text read from the court's PDF; the links were added by NajirKosh{'' if not pages else '; the printed page is beside it to check against'}.</p></section>"""
+    if over is not None:            # the court's own page is the text; only without its PDF, or the words' places, the text read from it
+        kinds = {m["t"] for row in linked_text(x) for m in row}
+        key = "".join('<span class="k k-%s">%s</span>' % (c, t) for c, t, of in (("act", "Act", {"act"}), ("sec", "Section", {"sec"}), ("cite", "Cited judgement", {"dn", "case", "bul"})) if kinds & of)
+        text, pages = "", pages.replace("</h2>", '</h2><p class="pg-key" lang="en">%s<span class="pg-why">%s<span class="bu-tinted">The summary is the tinted part of the page.</span></span></p>' % (
+            key, "The links were added by NajirKosh. " if key else ""), 1)
     prev, nxt = d["by"].get(x["id"] - 1), d["by"].get(x["id"] + 1)
     nav = "".join('<a href="%s">%s</a>' % (path(o), t) for o, t in ((prev, "← Previous summary"), (nxt, "Next summary →")) if o)
     title = b["subject"] or b["head"]
@@ -632,9 +710,7 @@ def render_summary(frame, fact, number, seq, describe):
   <p class="vw-note" lang="en">{NOTE}</p>
 </header>
 <dl class="vw-facts">{facts}</dl>
-<div class="bu-grid"><section><h2><span lang="ne">सारांश</span> <span class="en" lang="en">Summary, as printed</span></h2>
-<div class="fulltext bu-text"><p class="bu-head">{E(x['head'])}</p>{paras}</div>
-<p class="vw-source" lang="en">Text read from the court's PDF; the links were added by NajirKosh{'' if not pages else '; the printed page is beside it to check against'}.</p></section>{pages}</div>
+<div class="bu-grid">{text}{pages}</div>
 <nav class="bu-nav" lang="en">{nav}</nav></article>"""
     return frame(path(x), "%s | %s | NajirKosh" % (title[:70], b["cite"]), (x["body"] or [""])[0][:155], body,
                  crumbs=[("बुलेटिन", "/bulletins"), (issue_name(i), "/bulletin/%d" % number), (ne(seq), path(x))], robots="noindex")
@@ -696,6 +772,13 @@ def register(app, terms, frame, fact, describe):
             abort(404)
         i = d["issues"][x["number"]]
         return jsonify(dict(brief(x, d), body=x["body"], marks=linked_text(x), url=court_url(x, i), page=ne(x["page"] or ""), full=describe(d["case_of"].get(bid, []))))
+
+    @app.route("/api/bulletin-peek/<int:number>")
+    @app.route("/api/bulletin-peek/<int:number>/<int:seq>")
+    def bulletin_peek(number, seq=None):
+        r = jsonify({"html": peek(number, seq) or abort(404)})
+        r.headers["Cache-Control"] = "private, max-age=600"
+        return r
 
     @app.route("/bulletins")
     def bulletins_page():
